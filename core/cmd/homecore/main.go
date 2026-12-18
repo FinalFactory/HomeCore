@@ -1,0 +1,67 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/homecore/homecore/core/internal/bus"
+	"github.com/homecore/homecore/core/internal/config"
+	"github.com/homecore/homecore/core/internal/db"
+	"github.com/homecore/homecore/core/internal/modules"
+	"github.com/homecore/homecore/core/internal/server"
+	"github.com/homecore/homecore/core/internal/vault"
+)
+
+func main() {
+	cfg := config.Load()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	v, err := vault.New(cfg.MasterKey)
+	if err != nil {
+		log.Fatalf("init vault: %v", err)
+	}
+
+	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("connect postgres: %v", err)
+	}
+	defer pool.Close()
+
+	eventBus, err := bus.StartEmbedded(cfg.NATSHost, cfg.NATSPort, cfg.NATSDataDir)
+	if err != nil {
+		log.Fatalf("start embedded nats: %v", err)
+	}
+	defer eventBus.Close()
+	log.Printf("Embedded NATS JetStream listening at %s", eventBus.Server.ClientURL())
+
+	modMgr := modules.NewManager(pool, cfg.MasterKey, cfg.DockerSock)
+	if err := modMgr.DiscoverLocalManifests(ctx, cfg.ModulesDir, cfg.MailURL); err != nil {
+		log.Printf("WARN: module discovery: %v", err)
+	}
+
+	srv := server.New(cfg, pool, v, eventBus, modMgr)
+	httpServer := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           srv.Routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		log.Printf("HomeCore Core listening on %s", cfg.ListenAddr)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("http server error: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("Shutting down HomeCore Core...")
+	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(shutCtx)
+}

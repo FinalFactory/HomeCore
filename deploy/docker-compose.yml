@@ -1,0 +1,69 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: homecore
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-homecore}
+      POSTGRES_DB: homecore
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U homecore"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - homecore-net
+
+  core:
+    build:
+      context: ..
+      dockerfile: core/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:-homecore}@postgres:5432/homecore?sslmode=disable
+      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY}
+      HOMECORE_MAIL_URL: http://mail:8081
+      HOMECORE_DOCKER_SOCK: /var/run/docker.sock
+    volumes:
+      - nats_data:/data/nats
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - homecore-net
+
+  mail:
+    build:
+      context: ..
+      dockerfile: modules/mail/Dockerfile
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: "core.mail"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      core:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:-homecore}@postgres:5432/homecore?sslmode=disable
+      NATS_URL: nats://core:4222
+      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY}
+    volumes:
+      - mail_blobs:/data/mail-blobs
+    networks:
+      - homecore-net
+
+volumes:
+  pg_data:
+  nats_data:
+  mail_blobs:
+
+networks:
+  homecore-net:
+    driver: bridge

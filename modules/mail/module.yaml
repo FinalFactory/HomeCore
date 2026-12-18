@@ -1,0 +1,49 @@
+id: core.mail
+name: Mail Hub
+version: 0.1.0
+description: Unified multi-account IMAP IDLE + direct SMTP mail module with PostgreSQL pg_trgm substring search and Tier-1 rules.
+
+runtime:
+  type: container
+  image: homecore/mod-mail:0.1.0
+  endpoint: http://mail:8081
+  port: 8081
+  health_path: /healthz
+  resources:
+    memory_limit_mb: 128
+    gpu: false
+
+dependencies:
+  database: true
+  blob_store: true
+
+permissions:
+  api:
+    - notifications:send
+    - approvals:create
+  events:
+    publish:
+      - mail.received
+      - mail.updated
+      - notify.push
+    subscribe:
+      - mail.enriched
+      - approvals.resolved
+  network:
+    egress:
+      - description: Upstream IMAP and SMTP mail servers (Gmail and custom domains)
+        ports: [993, 465, 587]
+        configurable_host: true
+  secrets:
+    - mail_account_credentials
+
+search:
+  enabled: true
+  endpoint: /search
+
+ui:
+  nav_items:
+    - label: Mail
+      icon: mail
+      path: /mail
+      mobile_mode: native

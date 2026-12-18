@@ -1,0 +1,3 @@
+homecore.yourdomain.de {
+    reverse_proxy core:8080
+}

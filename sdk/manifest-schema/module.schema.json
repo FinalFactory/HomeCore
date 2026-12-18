@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://homecore.local/schemas/module.schema.json",
+  "title": "HomeCore Module Manifest",
+  "type": "object",
+  "required": ["id", "name", "version", "runtime", "permissions"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+\\.[a-z0-9-]+$",
+      "description": "Namespaced module ID, e.g. core.mail or community.zeroaggro"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 80
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[a-zA-Z0-9.-]+)?$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "runtime": {
+      "type": "object",
+      "required": ["type", "port", "health_path"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["container", "external"]
+        },
+        "image": {
+          "type": "string",
+          "description": "OCI container image when runtime.type is container"
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Base URL when runtime.type is external"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "health_path": {
+          "type": "string",
+          "default": "/healthz"
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "memory_limit_mb": { "type": "integer", "minimum": 16 },
+            "gpu": { "type": "boolean", "default": false }
+          }
+        }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "properties": {
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string" },
+              "version": { "type": "string" }
+            }
+          }
+        },
+        "database": { "type": "boolean", "default": false },
+        "blob_store": { "type": "boolean", "default": false }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "properties": {
+        "api": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "events": {
+          "type": "object",
+          "properties": {
+            "subscribe": { "type": "array", "items": { "type": "string" } },
+            "publish": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "network": {
+          "type": "object",
+          "properties": {
+            "egress": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["description"],
+                "properties": {
+                  "description": { "type": "string" },
+                  "ports": { "type": "array", "items": { "type": "integer" } },
+                  "configurable_host": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "secrets": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "search": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "endpoint": { "type": "string" }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "properties": {
+        "nav_items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "path"],
+            "properties": {
+              "label": { "type": "string" },
+              "icon": { "type": "string" },
+              "path": { "type": "string" },
+              "mobile_mode": { "type": "string", "enum": ["native", "webview"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}
