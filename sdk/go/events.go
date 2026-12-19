@@ -41,16 +41,29 @@ func NewEnvelope(id, eventType, source string, payload any) ([]byte, error) {
 }
 
 type MailReceivedEvent struct {
-	MessageID   string   `json:"message_id"`
-	AccountID   string   `json:"account_id"`
-	AccountAddr string   `json:"account_addr"`
-	From        string   `json:"from"`
-	To          []string `json:"to"`
-	Subject     string   `json:"subject"`
-	Snippet     string   `json:"snippet"`
-	HasAttach   bool     `json:"has_attachments"`
-	Labels      []string `json:"labels,omitempty"`
+	MessageID   string    `json:"message_id"`
+	AccountID   string    `json:"account_id"`
+	AccountAddr string    `json:"account_addr"`
+	From        string    `json:"from"`
+	To          []string  `json:"to"`
+	Subject     string    `json:"subject"`
+	Snippet     string    `json:"snippet"`
+	HasAttach   bool      `json:"has_attachments"`
+	Labels      []string  `json:"labels,omitempty"`
+	Backfill    bool      `json:"backfill,omitempty"`
 	ReceivedAt  time.Time `json:"received_at"`
+}
+
+type MailEnrichedEvent struct {
+	MessageID               string          `json:"message_id"`
+	AccountID               string          `json:"account_id,omitempty"`
+	Category                string          `json:"category"`
+	Labels                  []string        `json:"labels,omitempty"`
+	Summary                 string          `json:"summary"`
+	PossiblePromptInjection bool            `json:"possible_prompt_injection"`
+	Provider                string          `json:"provider,omitempty"`
+	Model                   string          `json:"model,omitempty"`
+	Extracted               json.RawMessage `json:"extracted,omitempty"`
 }
 
 type PushNotificationEvent struct {

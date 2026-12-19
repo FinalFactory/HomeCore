@@ -112,6 +112,40 @@ func ParseSkin(data []byte) (*SkinManifest, error) {
 	if s.DefaultScheme == "" {
 		s.DefaultScheme = "dark"
 	}
+	// Apply schema defaults when optional layout/shape fields are omitted.
+	if s.Layout.NavPosition == "" {
+		s.Layout.NavPosition = "top-bar"
+	}
+	if s.Layout.MobileNav == "" {
+		s.Layout.MobileNav = "bottom-bar"
+	}
+	if s.Layout.ShellWidth == "" {
+		s.Layout.ShellWidth = "contained"
+	}
+	if s.Layout.Density == "" {
+		s.Layout.Density = "balanced"
+	}
+	if s.Layout.MasterDetail == "" {
+		s.Layout.MasterDetail = "list-left"
+	}
+	if s.Layout.RailWidth == "" {
+		s.Layout.RailWidth = "standard"
+	}
+	if s.Layout.SheetPresentation == "" {
+		s.Layout.SheetPresentation = "centered-modal"
+	}
+	if s.Layout.HeroStyle == "" {
+		s.Layout.HeroStyle = "illustrated-banner"
+	}
+	if s.Shape.RadiusProfile == "" {
+		s.Shape.RadiusProfile = "rounded"
+	}
+	if s.Shape.CardSurface == "" {
+		s.Shape.CardSurface = "bordered-flat"
+	}
+	if s.Shape.FontFamily == "" {
+		s.Shape.FontFamily = "system-sans"
+	}
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
@@ -218,12 +252,14 @@ func validateScheme(name string, sc *SkinColorScheme) error {
 		}
 	}
 
-	// Enforce minimum WCAG AA readability across primary surfaces.
+	// Enforce minimum WCAG AA readability across all primary surfaces (including hover/selected).
 	surfaces := []struct{ label, hex string }{
 		{"base", sc.Surfaces.Base},
 		{"bar", sc.Surfaces.Bar},
 		{"panel", sc.Surfaces.Panel},
 		{"raised", sc.Surfaces.Raised},
+		{"hover", sc.Surfaces.Hover},
+		{"selected", sc.Surfaces.Selected},
 	}
 	texts := []struct{ label, hex string }{
 		{"text.strong", sc.Text.Strong},
@@ -237,6 +273,21 @@ func validateScheme(name string, sc *SkinColorScheme) error {
 				return fmt.Errorf("scheme %s fails WCAG AA contrast floor: %s (%s) on surface.%s (%s) is %.2f:1 (minimum 4.5:1)",
 					name, tx.label, tx.hex, sf.label, sf.hex, ratio)
 			}
+		}
+	}
+	roles := []struct{ label, hex string }{
+		{"roles.accent", sc.Roles.Accent},
+		{"roles.positive", sc.Roles.Positive},
+		{"roles.warning", sc.Roles.Warning},
+		{"roles.danger", sc.Roles.Danger},
+		{"roles.info", sc.Roles.Info},
+		{"roles.ai", sc.Roles.AI},
+	}
+	for _, rl := range roles {
+		ratio := ContrastRatio(rl.hex, sc.Surfaces.Panel)
+		if ratio < 4.5 {
+			return fmt.Errorf("scheme %s fails WCAG AA role contrast floor: %s (%s) on surface.panel (%s) is %.2f:1 (minimum 4.5:1)",
+				name, rl.label, rl.hex, sc.Surfaces.Panel, ratio)
 		}
 	}
 	return nil
