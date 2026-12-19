@@ -1,0 +1,23 @@
+id: core.calendar
+name: Calendar
+version: 0.1.0
+runtime:
+  type: container
+  image: homecore/mod-calendar:0.1.0
+  endpoint: http://calendar:8082
+  port: 8082
+  health_path: /healthz
+dependencies:
+  database: true
+permissions:
+  events:
+    subscribe: [approvals.resolved]
+search:
+  enabled: true
+  endpoint: /search
+ui:
+  nav_items:
+    - label: Calendar
+      icon: calendar
+      path: /calendar
+      mobile_mode: webview
