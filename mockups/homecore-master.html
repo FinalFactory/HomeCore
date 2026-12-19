@@ -1,0 +1,3488 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeCore · Linden House</title>
+<style>
+/* ==========================================================================
+   HomeCore design tokens
+   Single source of truth for web/ (React) and android/ (Kotlin Compose).
+
+   How to lift
+   · Names are semantic and identical on both clients:
+       --surface-panel  ->  HomeCoreColors.surfacePanel
+       --type-title     ->  HomeCoreType.title
+       --space-3        ->  HomeCoreSpace.s3
+   · CSS px map 1:1 to dp (geometry) and sp (type sizes).
+   · :root is the dark scheme (default). :root.light overrides colour only;
+     type, spacing, radius and motion are theme-independent.
+   · Every surface is opaque. A hue is tinted over its owning surface with
+     --tint-fill (background) and --tint-border (hairline), never stacked alpha.
+   · Component-local hue: set --c on an element (avatar, chip, event) to one
+     of the --hue-* tokens; it defaults to --success.
+   ========================================================================== */
+:root {
+  color-scheme: dark;
+
+  /* 1 · Surfaces — darkest to lightest */
+  --surface-base: #0c1316; /* app background, input wells, code wells */
+  --surface-bar: #101a1e; /* header, toolbars, rails, read mail rows */
+  --surface-panel: #162125; /* cards, reader, sheets, unread mail rows */
+  --surface-raised: #1b292e; /* outline buttons, composer chrome */
+  --surface-hover: #213338; /* hover on any of the above */
+  --surface-selected: #20372f; /* selected mail row */
+
+  /* 2 · Borders */
+  --border: #384b50; /* dividers, card and button outlines */
+  --border-strong: #637d7d; /* inputs and quote rails, >= 3:1 on surfaces */
+  --scrollbar: #58716f;
+
+  /* 3 · Text — strongest to quietest */
+  --text-strong: #ffffff; /* unread sender, headings, key figures */
+  --text: #eef3f1; /* default UI text */
+  --text-body: #d3dcd8; /* paragraphs, read mail rows */
+  --text-muted: #afc0bb; /* metadata, labels, timestamps */
+  --text-subtle: #9fb3ac; /* previews, placeholders, zero counts */
+
+  /* 4 · Brand accent — emerald */
+  --accent: #bcee91; /* primary actions, active nav, focus ring */
+  --on-accent: #142b1a; /* text and icons on --accent */
+  --accent-wash: #263f30; /* active and toggled backgrounds */
+
+  /* 5 · Hues — account colours, categories, events (text-safe on surfaces) */
+  --hue-green: #77e4b7;
+  --hue-blue: #92c7ff;
+  --hue-purple: #cbb6ff;
+  --hue-gold: #ffd08a;
+  --hue-rose: #ffacb7;
+  --hue-cyan: #7ddfe8;
+  --hue-peach: #ffba92;
+
+  /* 6 · Semantic roles — aliases, so a role can change hue in one place */
+  --success: var(--hue-green); /* healthy, verified, granted */
+  --warning: var(--hue-gold); /* pending, review, blocked */
+  --danger: var(--hue-rose); /* reject, discard, errors */
+  --ai: var(--hue-purple); /* local LLM provenance */
+  --link: var(--hue-cyan); /* links in mail bodies and drafts */
+
+  /* 7 · Tints, highlight, identity, depth */
+  --tint-fill: 13%; /* hue share in a badge background */
+  --tint-border: 34%; /* hue share in a badge hairline */
+  --mark-bg: #ffe197; /* search-hit marker */
+  --mark-text: #352007; /* text on the marker */
+  --profile-bg: #ffcfaa; /* signed-in user avatar */
+  --profile-text: #62311c;
+  --shadow: #00000077; /* sheet and toast elevation */
+  --scrim: #03090baf; /* modal backdrop */
+
+  /* 8 · Hero landscape and device frame (illustration only) */
+  --scene-bg: #152f2c;
+  --scene-sky-top: #163037;
+  --scene-sky-end: #578479;
+  --scene-ridge: #386061;
+  --scene-hill: #285252;
+  --scene-wood: #1a4042;
+  --scene-bank: #276052;
+  --scene-water: #568581;
+  --scene-near: #102f31;
+  --device-frame: #090e10;
+  --device-rim: #647479;
+
+  /* 9 · Typography
+     Sans carries names, addresses and prose. Mono is reserved for machine
+     data (codes, IDs, metrics, manifests). Numerals are tabular everywhere. */
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  /* Size scale (sp)            role                              Material 3 */
+  --type-caption: 12px; /*      badges, labels, timestamps        labelMedium */
+  --type-meta: 13px; /*         metadata, previews, small buttons bodySmall */
+  --type-body: 14px; /*         default UI text                   bodyMedium */
+  --type-reading: 15px; /*      mail body, list sender            bodyLarge */
+  --type-title-sm: 16px; /*     section heading, compact widths   titleSmall */
+  --type-title: 18px; /*        card and sheet headings           titleMedium */
+  --type-title-lg: 20px; /*     toolbar title, brand, subject     titleLarge */
+  --type-headline: 22px; /*     open mail subject, key figures    headlineSmall */
+  --type-display-sm: 24px; /*   greeting, compact widths          headlineMedium */
+  --type-display: 28px; /*      greeting                          headlineLarge */
+
+  --weight-regular: 400; /* prose, read mail */
+  --weight-medium: 500; /* metadata that must hold its own */
+  --weight-semibold: 600; /* buttons, headings, unread subject */
+  --weight-bold: 700; /* unread sender, key figures, search hits */
+
+  --leading-tight: 1.25; /* headings */
+  --leading-normal: 1.45; /* UI text */
+  --leading-relaxed: 1.6; /* mail body and composer */
+
+  --tracking-tight: -0.02em; /* display and toolbar titles */
+  --tracking-snug: -0.01em; /* headings */
+  --tracking-label: 0.07em; /* uppercase labels */
+
+  /* 10 · Geometry (dp) and motion */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-xs: 5px; /* badges, events, code */
+  --radius-sm: 8px; /* buttons, inputs */
+  --radius: 12px; /* cards */
+  --radius-lg: 16px; /* composer, notifications */
+  --radius-pill: 999px; /* account pills, recipient chips */
+  --shell-height: 820px; /* fixed mockup shell; panes scroll internally */
+  --header-height: 56px;
+  --duration-fast: 150ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.25, 1);
+}
+
+/* Light scheme — colour overrides only, same order as above. */
+:root.light {
+  color-scheme: light;
+
+  /* 1 · Surfaces */
+  --surface-base: #edf3f0;
+  --surface-bar: #f8fbf9;
+  --surface-panel: #ffffff;
+  --surface-raised: #f1f6f3;
+  --surface-hover: #e6efeb;
+  --surface-selected: #d9eddf;
+
+  /* 2 · Borders */
+  --border: #c2d1cb;
+  --border-strong: #71877e;
+  --scrollbar: #79938a;
+
+  /* 3 · Text */
+  --text-strong: #091b16;
+  --text: #132922;
+  --text-body: #2c453d;
+  --text-muted: #435e56;
+  --text-subtle: #4d665e;
+
+  /* 4 · Brand accent */
+  --accent: #155f3d;
+  --on-accent: #ffffff;
+  --accent-wash: #def1e4;
+
+  /* 5 · Hues */
+  --hue-green: #006045;
+  --hue-blue: #174e90;
+  --hue-purple: #60349b;
+  --hue-gold: #754400;
+  --hue-rose: #9e2341;
+  --hue-cyan: #005e68;
+  --hue-peach: #903708;
+
+  /* 7 · Tints, highlight, identity, depth */
+  --tint-fill: 9%;
+  --tint-border: 30%;
+  --mark-bg: #ffdc7a;
+  --mark-text: #342303;
+  --shadow: #192e2826;
+  --scrim: #14292270;
+
+  /* 8 · Hero landscape (device frame keeps its dark values) */
+  --scene-bg: #dfefde;
+  --scene-sky-top: #bedee4;
+  --scene-sky-end: #fff1b7;
+  --scene-ridge: #91b9ae;
+  --scene-hill: #679e91;
+  --scene-wood: #468879;
+  --scene-bank: #86b876;
+  --scene-water: #96ccbd;
+  --scene-near: #286957;
+}
+/* Shared primitives */
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+body {
+  margin: 0;
+  background: var(--surface-base);
+  color: var(--text);
+  font: var(--type-body)/var(--leading-normal) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-size-adjust: 100%;
+}
+#shell {
+  height: var(--shell-height);
+  max-width: 1680px;
+  margin: auto;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+}
+header,
+nav,
+.row,
+.tools,
+.chip,
+button,
+.ico,
+.avatar,
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+header {
+  height: var(--header-height);
+  padding: 0 2%;
+  gap: 3%;
+  background: var(--surface-bar);
+  border-bottom: 1px solid var(--border);
+}
+main {
+  height: calc(100% - var(--header-height));
+}
+main,
+.scroll,
+.day {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  min-width: 0;
+  scroll-behavior: smooth;
+}
+strong,
+b,
+h1,
+h2,
+h3 {
+  font-weight: var(--weight-semibold);
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1,
+h2,
+h3 {
+  line-height: var(--leading-tight);
+}
+h1 {
+  font-size: var(--type-title-lg);
+  letter-spacing: var(--tracking-tight);
+}
+h2 {
+  font-size: var(--type-title);
+  letter-spacing: var(--tracking-snug);
+}
+h3 {
+  font-size: var(--type-reading);
+}
+p {
+  margin: 7px 0;
+  color: var(--text-body);
+}
+small,
+.small {
+  font-size: var(--type-meta);
+  line-height: 1.4;
+  color: var(--text-muted);
+  font-weight: var(--weight-regular);
+}
+.label {
+  font-size: var(--type-caption);
+  letter-spacing: var(--tracking-label);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+button {
+  border: none;
+  cursor: pointer;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-weight: var(--weight-semibold);
+  justify-content: center;
+  text-align: left;
+  transition:
+    background var(--duration-fast),
+    color var(--duration-fast),
+    border-color var(--duration-fast);
+}
+button:hover,
+.msg:hover {
+  background: var(--surface-hover);
+}
+button:active {
+  transform: translateY(1px);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.primary,
+.primary:hover {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.primary:hover {
+  box-shadow: inset 0 0 0 2px var(--on-accent);
+}
+.primary:focus-visible {
+  outline-color: var(--on-accent);
+  outline-offset: -4px;
+}
+.outline {
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+.outline:hover,
+.module:hover {
+  border-color: var(--border-strong);
+}
+.link {
+  color: var(--accent);
+  font-size: var(--type-meta);
+  padding: var(--space-1) 6px;
+}
+.danger {
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) var(--tint-border), transparent);
+}
+.danger:hover {
+  background: color-mix(in srgb, var(--danger) var(--tint-fill), transparent);
+}
+.active,
+.active:hover {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+nav {
+  gap: 3px;
+  height: 100%;
+}
+nav button {
+  color: var(--text-muted);
+  white-space: nowrap;
+  height: 100%;
+  border-radius: 0;
+  padding: 0 14px;
+  position: relative;
+}
+nav .active,
+nav .active:hover {
+  background: linear-gradient(transparent, color-mix(in srgb, var(--accent) 7%, transparent));
+}
+nav .active:after {
+  content: "";
+  position: absolute;
+  inset: auto 9px 0;
+  height: 2px;
+  background: var(--accent);
+}
+.brand {
+  font-size: var(--type-title-lg);
+  letter-spacing: var(--tracking-tight);
+  font-weight: var(--weight-bold);
+  gap: 7px;
+}
+.brand svg {
+  width: 29px;
+  height: 29px;
+  color: var(--accent);
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.end {
+  margin-left: auto;
+}
+.between {
+  justify-content: space-between;
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.clip {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+.avatar,
+.ico,
+.chip,
+.event {
+  background: color-mix(in srgb, var(--c, var(--success)) var(--tint-fill), transparent);
+  color: var(--c, var(--success));
+  flex: none;
+  font-weight: var(--weight-semibold);
+  justify-content: center;
+}
+.avatar,
+.ico {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+}
+.avatar {
+  border-radius: 50%;
+  font-size: var(--type-meta);
+  letter-spacing: 0.02em;
+}
+.ico svg {
+  width: 19px;
+  height: 19px;
+}
+header .avatar {
+  background: var(--profile-bg);
+  color: var(--profile-text);
+  width: 32px;
+  height: 32px;
+}
+.find {
+  color: var(--text-muted);
+  font-weight: var(--weight-regular);
+  width: 220px;
+  font-size: var(--type-meta);
+  padding: 6px 9px;
+}
+kbd {
+  font: var(--type-caption) var(--font-mono);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 2px 5px;
+  color: var(--text-muted);
+}
+header > .tools {
+  gap: var(--space-3);
+}
+.card {
+  background: var(--surface-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.pad {
+  padding: 14px;
+}
+.heading {
+  margin-bottom: var(--space-2);
+}
+/* Badges: hue text on a hue tint, with a hairline in the same hue so the
+   edge stays crisp on every surface. */
+.chip {
+  display: inline-flex;
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  gap: 5px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--success)) var(--tint-border), transparent);
+}
+.chip svg,
+.link svg,
+small svg {
+  width: 14px;
+  height: 14px;
+}
+.dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: var(--c, var(--success));
+  border-radius: 50%;
+  flex: none;
+}
+.amber {
+  --c: var(--warning);
+}
+.line {
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+}
+.line:last-child {
+  padding-bottom: 0;
+}
+/* Mono is reserved for machine data: codes, IDs, metrics and manifests.
+   Names and addresses stay in the sans face, where they read faster. */
+code,
+pre,
+.mono,
+.network .line h2 {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+code,
+.mono {
+  font-size: var(--type-meta);
+}
+/* Search hit: an opaque marker with its own ink, so a match reads the same
+   inside bold unread subjects, muted previews and tinted pills. */
+mark {
+  background: var(--mark-bg);
+  border-radius: 3px;
+  color: var(--mark-text);
+  box-shadow: 0 0 0 1.5px var(--mark-bg);
+  font-weight: var(--weight-bold);
+}
+/* Core */
+.home {
+  padding: var(--space-3) 2%;
+  max-width: 1500px;
+  margin: auto;
+}
+.hero {
+  background: var(--scene-bg);
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius);
+  padding: 11px var(--space-5);
+  isolation: isolate;
+  border: 1px solid color-mix(in srgb, var(--hue-green) 15%, var(--border));
+}
+.hero h1 {
+  font-size: var(--type-display);
+  font-weight: var(--weight-bold);
+  margin: 3px 0;
+}
+.hero .label {
+  color: var(--hue-green);
+}
+.hero .row {
+  gap: 6px;
+}
+.hero button {
+  padding: 1px 5px 1px 0;
+  font-size: var(--type-body);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.hero button:hover {
+  color: var(--text);
+  background: none;
+  text-decoration: underline;
+}
+.scene {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: min(670px, 62%);
+  height: 100%;
+  z-index: -1;
+  mask-image: linear-gradient(to right, transparent, #000 26%);
+}
+.light .stars {
+  display: none;
+}
+.grid {
+  display: grid;
+  grid-template-columns: 1.85fr 1fr;
+  gap: var(--space-3);
+  margin: 10px 0;
+}
+.queue .line {
+  padding: var(--space-2) 0;
+}
+.queue .line:last-child {
+  padding-bottom: 0;
+}
+.action button {
+  font-size: var(--type-meta);
+  padding: 7px 10px;
+}
+.action {
+  gap: var(--space-3);
+}
+.action small {
+  display: block;
+  margin-top: 1px;
+}
+.action .tools {
+  gap: 5px;
+}
+.action .source {
+  color: var(--text-muted);
+  padding: 1px 3px 0 0;
+  font-weight: var(--weight-medium);
+  gap: 5px;
+}
+.source svg {
+  width: 14px;
+  height: 14px;
+}
+.source:hover {
+  color: var(--accent);
+}
+.action .active {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) var(--tint-border), transparent);
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-top: 10px;
+  padding: 10px 0;
+}
+.stats button {
+  position: relative;
+  justify-content: start;
+  padding: 1px 5%;
+  gap: var(--space-3);
+  min-width: 0;
+  border-radius: 0;
+}
+.stats button + button {
+  border-left: 1px solid var(--border);
+}
+.stats strong {
+  font-size: var(--type-headline);
+  font-weight: var(--weight-bold);
+  line-height: 1.15;
+  letter-spacing: var(--tracking-snug);
+  color: var(--text-strong);
+}
+.stats small,
+.module small {
+  display: block;
+  margin-top: 2px;
+}
+.network {
+  overflow: hidden;
+}
+.graph {
+  display: block;
+  width: 100%;
+  height: 90px;
+  flex: 1;
+  min-height: 60px;
+  margin: 5px 0 2px;
+  color: var(--hue-green);
+}
+.network .line {
+  margin-top: auto;
+}
+.network .times {
+  font-size: var(--type-caption);
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+.modules {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.module {
+  padding: 9px var(--space-3);
+  justify-content: flex-start;
+  min-width: 0;
+  gap: 6px;
+}
+.module .ico {
+  width: 30px;
+  height: 30px;
+}
+.module .row {
+  width: 100%;
+}
+.module .dot {
+  margin-left: auto;
+}
+.module .mono {
+  margin: 0;
+  font-size: var(--type-caption);
+  color: var(--text-muted);
+}
+.module b {
+  font-size: var(--type-reading);
+}
+.module .meta {
+  width: 100%;
+  font-size: var(--type-meta);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+}
+.meta svg {
+  width: 14px;
+  height: 14px;
+}
+.meta .row {
+  gap: 6px;
+  margin-top: 2px;
+}
+.module .clip {
+  min-width: 0;
+}
+.storeTile {
+  border-style: dashed;
+  color: var(--accent);
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+.bar {
+  padding: 10px 1.5%;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-bar);
+  min-height: 56px;
+  flex: none;
+}
+.bar h1 {
+  font-size: var(--type-title-lg);
+}
+input,
+textarea,
+select,
+.search {
+  width: 100%;
+  min-width: 0;
+  background: var(--surface-base);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) 10px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-subtle);
+}
+.search {
+  max-width: 495px;
+  background: var(--surface-panel);
+  padding: 0 10px;
+  color: var(--text-muted);
+}
+.search input {
+  padding: 7px 0;
+  background: none;
+  color: var(--text);
+  border: 0;
+  outline: none;
+}
+.search:focus-within,
+.field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 1px var(--accent);
+}
+/* Mail */
+.mail {
+  display: grid;
+  grid-template-columns: clamp(225px, 19%, 265px) clamp(340px, 31%, 440px) minmax(0, 1fr);
+  background: var(--surface-panel);
+  grid-template-rows: minmax(0, 1fr);
+}
+.rail {
+  background: var(--surface-bar);
+  padding: 9px 7px;
+}
+.rail button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 7px var(--space-2);
+  gap: 7px;
+}
+.rail .label {
+  padding: 13px var(--space-2) 5px;
+}
+.rail .account {
+  font-weight: var(--weight-regular);
+  font-size: var(--type-meta);
+  padding: 6px var(--space-2);
+  color: var(--text-body);
+}
+.rail .account.active {
+  font-weight: var(--weight-semibold);
+  color: var(--accent);
+}
+/* Unread counts: non-zero counts carry weight, zeros recede. */
+.rail small {
+  font-size: var(--type-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+.rail small.zero {
+  font-weight: var(--weight-regular);
+  color: var(--text-subtle);
+}
+.rail .active small {
+  color: inherit;
+}
+.compactOnly {
+  display: none;
+}
+.list {
+  border-inline: 1px solid var(--border);
+  background: var(--surface-bar);
+}
+.msg {
+  display: flex;
+  align-items: flex-start;
+  padding: 10px var(--space-3);
+  border-bottom: 1px solid var(--border);
+  position: relative;
+  gap: 10px;
+  background: var(--surface-bar);
+  color: var(--text-body);
+  user-select: none;
+  isolation: isolate;
+}
+/* Read rows recede (bar surface, medium weight, body colour). Unread rows
+   lift: panel surface, accent dot, bold sender, accent timestamp. */
+.msg.unread {
+  background: var(--surface-panel);
+}
+.msg.unread:hover {
+  background: var(--surface-hover);
+}
+.msg.selected {
+  background: var(--surface-selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.msg .chip {
+  padding: 2px 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* "To" account pill: the receiving account's hue, label light, address strong. */
+.chip.address {
+  border-radius: var(--radius-pill);
+  font-weight: var(--weight-semibold);
+}
+.address .to {
+  font-weight: var(--weight-regular);
+  margin-right: 5px;
+}
+.msg button {
+  padding: 3px;
+  color: var(--text-muted);
+}
+.msg .open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border-radius: 0;
+  background: none;
+  z-index: 1;
+}
+.msg .flag {
+  position: relative;
+  z-index: 2;
+  min-width: 25px;
+  min-height: 25px;
+}
+button.star {
+  color: var(--hue-gold);
+}
+.star svg {
+  fill: currentColor;
+}
+.msg .row {
+  gap: 5px;
+}
+.msg .dot {
+  background: var(--accent);
+  width: 8px;
+  height: 8px;
+}
+.msg .avatar {
+  margin-top: 2px;
+  width: 32px;
+  height: 32px;
+  font-size: var(--type-caption);
+}
+.msg .sender {
+  font-size: var(--type-reading);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  color: var(--text-body);
+}
+.msg .subject {
+  margin: 2px 0 1px;
+  color: var(--text-body);
+}
+.msg.unread .sender {
+  font-weight: var(--weight-bold);
+  color: var(--text-strong);
+}
+.msg.unread .subject {
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+.msg.unread .preview small {
+  color: var(--text-muted);
+}
+.msg time,
+.tags small {
+  font-size: var(--type-caption);
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.unread time {
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+}
+.msg .tags {
+  margin-top: 5px;
+}
+.tags svg {
+  width: 14px;
+  height: 14px;
+}
+.tags small {
+  color: var(--ai);
+  font-weight: var(--weight-medium);
+  gap: 3px;
+}
+.preview small {
+  color: var(--text-subtle);
+}
+.resultsCount {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+  font-weight: var(--weight-medium);
+  border-bottom: 1px solid var(--border);
+}
+.reader {
+  padding: 0 clamp(var(--space-4), 2.1vw, 34px) var(--space-5);
+  overflow-wrap: anywhere;
+}
+.reader h2 {
+  font-size: var(--type-headline);
+  line-height: 1.28;
+  letter-spacing: var(--tracking-snug);
+  color: var(--text-strong);
+  margin: 17px 0 14px;
+}
+.reader .grow > b {
+  font-size: var(--type-reading);
+  color: var(--text);
+}
+.body {
+  white-space: pre-wrap;
+  line-height: var(--leading-relaxed);
+  margin: 19px 0;
+  font-size: var(--type-reading);
+  color: var(--text-body);
+  max-width: 72ch;
+}
+.body a {
+  color: var(--link);
+  text-underline-offset: 2px;
+}
+.body code {
+  background: var(--surface-raised);
+  border-radius: var(--radius-xs);
+  padding: 1px 5px;
+}
+/* Local LLM metadata card: AI hue marks provenance, content stays neutral. */
+.llm {
+  background: color-mix(in srgb, var(--ai) 7%, var(--surface-panel));
+  border: 1px solid color-mix(in srgb, var(--ai) 38%, var(--surface-panel));
+  border-radius: var(--radius);
+  padding: var(--space-3) 14px;
+  margin-top: var(--space-4);
+}
+.llm p {
+  color: var(--text);
+  line-height: 1.5;
+}
+.llm b,
+.purple {
+  color: var(--ai);
+}
+.llm code {
+  background: var(--surface-base);
+  border-radius: var(--radius-xs);
+  padding: 2px 6px;
+  color: var(--text-strong);
+  letter-spacing: 0.02em;
+}
+.llm .line {
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.llm .link {
+  padding: var(--space-1);
+}
+.reader .tools {
+  border-bottom: 1px solid var(--border);
+  padding: var(--space-2) 0;
+  gap: 5px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  background: var(--surface-panel);
+  z-index: 1;
+}
+.reader .tools button {
+  padding: 7px;
+  font-size: var(--type-meta);
+}
+.reader .tools .end {
+  display: flex;
+}
+.reader .chip {
+  flex-shrink: 1;
+}
+.reader .address {
+  font-size: var(--type-meta);
+}
+.pin {
+  font: var(--weight-bold) var(--type-title) var(--font-mono);
+  letter-spacing: 0.06em;
+  color: var(--text-strong);
+}
+#results button {
+  width: 100%;
+  justify-content: start;
+}
+#results button span {
+  min-width: 0;
+}
+#results .label {
+  margin-top: var(--space-4);
+}
+/* Calendar */
+.cal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(265px, 24%, 330px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+.days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(100px, 1fr);
+  gap: 1px;
+  background: var(--border);
+  border-top: 1px solid var(--border);
+}
+.day {
+  background: var(--surface-panel);
+  padding: var(--space-1);
+}
+.day.chosen {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface-panel));
+}
+.day > button:first-child {
+  padding: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: var(--type-meta);
+}
+.day.dim {
+  background: var(--surface-bar);
+  color: var(--text-subtle);
+}
+.weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  padding: 10px 0;
+}
+/* Events: the hue lives in the rail and the time; the title stays in
+   neutral text so a full month still scans. */
+.event {
+  padding: 5px 7px;
+  width: 100%;
+  font-size: var(--type-meta);
+  color: var(--text);
+  margin-top: var(--space-1);
+  display: block;
+  overflow-wrap: anywhere;
+  border-left: 3px solid var(--c, var(--success));
+  border-radius: var(--radius-xs);
+}
+.event:hover {
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px var(--c, var(--success));
+}
+.event span {
+  color: var(--c, var(--success));
+  font-weight: var(--weight-bold);
+}
+.day .event {
+  line-height: 1.3;
+  white-space: normal;
+  padding-block: 3px;
+}
+.days:not(.week) {
+  grid-auto-rows: minmax(min-content, 1fr);
+}
+.days:not(.week) .day {
+  min-height: 84px;
+  overflow: visible;
+}
+.day .event span {
+  display: block;
+  font-size: var(--type-caption);
+}
+.event small {
+  color: var(--text-body);
+  margin-top: 2px;
+}
+.schedule {
+  padding: var(--space-3);
+}
+.schedule .event {
+  margin: 5px 0;
+}
+.proposal {
+  background: color-mix(in srgb, var(--warning) 7%, var(--surface-panel));
+  border: 1px solid color-mix(in srgb, var(--warning) 36%, var(--surface-panel));
+  border-radius: var(--radius-sm);
+  padding: 11px;
+  margin-top: 10px;
+}
+.proposal button {
+  font-size: var(--type-meta);
+  padding: 6px;
+}
+.proposal p {
+  font-size: var(--type-meta);
+}
+.week .day {
+  padding: 6px;
+}
+.week .event {
+  padding: var(--space-2) 5px;
+  margin: 6px 0;
+  white-space: normal;
+}
+.week .event span {
+  display: block;
+}
+.week .day > small {
+  display: block;
+  font-size: var(--type-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-subtle);
+}
+.week.days {
+  grid-template-rows: repeat(4, 1fr);
+}
+/* Dialogs, permission changes and composer */
+.layer {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--scrim);
+  backdrop-filter: blur(3px);
+  z-index: 6;
+}
+.layer:empty,
+[hidden] {
+  display: none !important;
+}
+.sheet {
+  width: min(520px, 94%);
+  max-height: 680px;
+  color: inherit;
+  padding: var(--space-5);
+  box-shadow: 0 20px 70px var(--shadow);
+  overflow-wrap: anywhere;
+}
+.sheet form label {
+  display: block;
+  font-size: var(--type-meta);
+  font-weight: var(--weight-semibold);
+  margin: var(--space-3) 0;
+}
+.sheet form input {
+  margin-top: 5px;
+  font-weight: var(--weight-regular);
+}
+.sheet .line {
+  padding: 10px 0;
+}
+.sheet pre {
+  white-space: pre-wrap;
+  background: var(--surface-base);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-body);
+  font-size: var(--type-meta);
+  line-height: var(--leading-relaxed);
+  overflow-wrap: anywhere;
+}
+.diff {
+  background: var(--surface-base);
+  border-radius: var(--radius-sm);
+  padding: 6px var(--space-3);
+  margin: var(--space-3) 0;
+}
+.scope {
+  display: grid;
+  grid-template-columns: 98px 1fr;
+  gap: var(--space-2);
+  padding: 6px 0;
+  color: var(--text-body);
+}
+.scope.new,
+.yamlKey {
+  color: var(--success);
+}
+.scope .label {
+  color: inherit;
+  letter-spacing: 0.02em;
+}
+.sheet summary {
+  color: var(--accent);
+  font-size: var(--type-body);
+  font-weight: var(--weight-semibold);
+  padding: 6px 0;
+}
+.sheet .module {
+  padding: 10px;
+}
+.review {
+  color: var(--warning);
+  font-weight: var(--weight-medium);
+}
+#toast {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: var(--surface-base);
+  border-radius: var(--radius-sm);
+  padding: 10px 15px;
+  font-size: var(--type-meta);
+  font-weight: var(--weight-semibold);
+  box-shadow: 0 5px 25px var(--shadow);
+  pointer-events: none;
+  z-index: 9;
+  width: max-content;
+  max-width: 90%;
+}
+.writer {
+  width: min(674px, 95%);
+  height: 650px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  animation: open 0.18s ease-out;
+}
+.writer > div {
+  flex: none;
+}
+.writer > .draft {
+  flex: 1;
+  padding: 0 var(--space-5);
+}
+.writer input,
+.writer select {
+  border: 0;
+  background: transparent;
+  padding: 5px 0;
+  outline: none;
+  border-radius: 0;
+}
+.writer option {
+  background: var(--surface-panel);
+}
+.writer select {
+  width: auto;
+  font-size: var(--type-body);
+  font-weight: var(--weight-semibold);
+  color: var(--text-strong);
+  cursor: pointer;
+  max-width: 85%;
+}
+.writeHead,
+.sendBar {
+  padding: 11px var(--space-4);
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border);
+}
+.sendBar {
+  border: 0;
+  border-top: 1px solid var(--border);
+  padding: 13px 18px;
+}
+.sendBar .primary {
+  padding: 9px 18px;
+}
+.field {
+  border-bottom: 1px solid var(--border);
+  padding: 7px 0;
+  gap: 7px;
+}
+.field:focus-within {
+  border-color: var(--accent);
+}
+/* Field labels (From / To / Cc / Bcc) share one column. */
+.field small:first-child {
+  width: 40px;
+  flex: none;
+  font-weight: var(--weight-medium);
+}
+/* Recipient chips: neutral text, hue only in the tint and hairline. */
+.recipient {
+  padding: 2px 3px 2px 10px;
+  border-radius: var(--radius-pill);
+  gap: 3px;
+  font-size: var(--type-meta);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  word-break: break-all;
+}
+.recipient button {
+  padding: 3px;
+  border-radius: 50%;
+  color: var(--text-muted);
+}
+.field input {
+  min-width: 100px;
+}
+.field .link {
+  padding: 5px;
+}
+.writer .subject {
+  font-size: var(--type-title-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-snug);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+/* Sender authentication: pass state in the success hue, route in neutral. */
+.writer .verified {
+  margin: 3px 0 3px 48px;
+  gap: 6px;
+}
+.verified .route {
+  --c: var(--text-muted);
+}
+.verified svg {
+  width: 13px;
+  height: 13px;
+}
+.editor {
+  min-height: 180px;
+  padding: var(--space-4) 0;
+  outline: none;
+  cursor: text;
+  font-size: var(--type-reading);
+  line-height: var(--leading-relaxed);
+  white-space: pre-wrap;
+}
+.editor:empty:before {
+  content: attr(data-placeholder);
+  color: var(--text-subtle);
+}
+.editor code,
+.editor a {
+  color: var(--link);
+  background: var(--surface-raised);
+}
+details {
+  margin: 6px 0;
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+summary {
+  cursor: pointer;
+}
+/* Quoted reply: a firm rail and body-colour text keep the original legible. */
+blockquote {
+  white-space: pre-wrap;
+  margin: var(--space-2) 0;
+  border-left: 3px solid var(--border-strong);
+  padding-left: var(--space-3);
+  color: var(--text-body);
+  line-height: var(--leading-normal);
+}
+.writer summary {
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+.format {
+  gap: 3px;
+  padding: var(--space-2) 15px;
+}
+.format button {
+  padding: 8px;
+}
+.format .rule {
+  height: 17px;
+  border-left: 1px solid var(--border);
+  margin: 0 var(--space-1);
+}
+.format .assist {
+  background: color-mix(in srgb, var(--ai) var(--tint-fill), transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai) var(--tint-border), transparent);
+  color: var(--ai);
+  font-size: var(--type-meta);
+  padding: 7px 10px;
+}
+.format .assist:hover {
+  background: var(--surface-hover);
+}
+.attach {
+  padding: 3px 19px;
+}
+.attach button {
+  font-size: var(--type-meta);
+}
+.attach:empty {
+  display: none;
+}
+.error {
+  color: var(--danger);
+  padding: var(--space-1) 17px;
+  font-size: var(--type-meta);
+  font-weight: var(--weight-medium);
+}
+.error:empty {
+  display: none;
+}
+.writer .linkBox {
+  padding: 7px var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--surface-bar);
+}
+.writer .linkBox button {
+  padding: 5px var(--space-2);
+}
+.writer .linkBox input {
+  font-size: var(--type-meta);
+}
+.phone .linkBox {
+  padding: 5px 9px;
+}
+.writer .verified .chip {
+  flex-shrink: 1;
+}
+/* An empty, unfocused recipient input tucks in beside its chips instead of
+   claiming a blank second line; it regains its width on focus or with text. */
+.writer .field .grow:has(.recipient) input:placeholder-shown:not(:focus) {
+  min-width: 24px;
+  flex-basis: 24px;
+}
+/* Multi-line recipient rows keep the label and Cc/Bcc on the first line. */
+.writer .field.row {
+  align-items: flex-start;
+}
+.writer .field.row > small {
+  padding-top: 6px;
+}
+.writer .field .row {
+  min-width: 0;
+}
+.writer .field .grow {
+  cursor: text;
+}
+.writer .subject:focus {
+  border-bottom-color: var(--accent);
+}
+.writer .editor:focus {
+  box-shadow: inset 0 1px var(--accent);
+}
+.writer .draft {
+  scroll-behavior: auto;
+}
+.writer .verified {
+  flex-wrap: wrap;
+}
+.writer .subject,
+.writer .editor {
+  color: var(--text);
+}
+/* Android portrait */
+.android {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7%;
+  background: radial-gradient(ellipse at 42% 48%, var(--scene-bg), var(--surface-base) 72%);
+  padding: var(--space-3);
+}
+.phone {
+  width: 382px;
+  height: 732px;
+  background: var(--surface-panel);
+  border: 7px solid var(--device-frame);
+  border-radius: 37px;
+  overflow: hidden;
+  box-shadow:
+    0 18px 48px var(--shadow),
+    0 0 0 2px var(--device-rim);
+  position: relative;
+}
+.status {
+  padding: 6px 22px;
+  font-size: var(--type-meta);
+  font-weight: var(--weight-bold);
+  background: var(--surface-bar);
+}
+.status:before {
+  content: "";
+  position: absolute;
+  left: 49%;
+  width: 13px;
+  height: 13px;
+  border-radius: 100%;
+  background: var(--device-frame);
+}
+.bottom {
+  background: var(--surface-raised);
+  padding: 5px var(--space-2) 14px;
+  gap: 3px;
+  border-top: 1px solid var(--border);
+}
+.bottom:after {
+  content: "";
+  position: absolute;
+  bottom: 5px;
+  left: 35%;
+  width: 30%;
+  height: 4px;
+  background: var(--text-muted);
+  border-radius: 4px;
+}
+.bottom button {
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--type-caption);
+  border-radius: 19px;
+  padding: 6px 3px;
+  white-space: nowrap;
+  min-height: 48px;
+}
+.bottom button:not(.active) {
+  color: var(--text-muted);
+}
+.push {
+  margin: 6px 9px;
+  padding: 6px 10px;
+  background: var(--accent-wash);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: var(--radius-lg);
+  animation: open 0.24s;
+  position: relative;
+}
+.push button {
+  padding: 5px;
+  font-size: var(--type-meta);
+  min-height: 32px;
+}
+.push .jump {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding-right: var(--space-6);
+}
+.push .jump strong {
+  font-size: var(--type-reading);
+}
+.push .close {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  width: 32px;
+}
+.push small {
+  font-size: var(--type-caption);
+  color: var(--accent);
+  display: block;
+  margin-bottom: 3px;
+}
+.push .tools {
+  gap: var(--space-1);
+}
+.push .tools button {
+  flex: 1;
+  white-space: nowrap;
+}
+.push .tools .primary {
+  flex: 1.45;
+}
+@keyframes open {
+  from {
+    transform: translateY(-8px);
+  }
+}
+.swipe {
+  overflow: hidden;
+  position: relative;
+  background: var(--accent-wash);
+}
+.swipe > .row {
+  position: absolute;
+  inset: 0;
+  padding: 13px;
+  color: var(--accent);
+  font-size: var(--type-meta);
+}
+.swipe.ready {
+  background: var(--accent);
+}
+.swipe.ready > .row {
+  color: var(--on-accent);
+}
+.phone .msg {
+  touch-action: pan-y;
+  padding: 7px 10px;
+  transition: transform 0.19s var(--ease);
+}
+.phone .msg.drag {
+  transition: none;
+}
+.phone .msg .tags {
+  margin-top: var(--space-1);
+}
+.phone .msg .avatar {
+  margin-top: var(--space-1);
+}
+.phone .msg .flag {
+  width: 32px;
+  height: 30px;
+}
+.phone .reader {
+  padding: 0 13px var(--space-3);
+}
+.phone .llm .wrap > small {
+  flex-basis: 100%;
+}
+.phone .writer .subject {
+  font-size: var(--type-title);
+}
+.phone .action {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.phone .action .grow {
+  min-width: 200px;
+}
+.phone .action .tools {
+  margin-left: 40px;
+}
+.phone .search {
+  border-radius: var(--radius-pill);
+}
+.phone .rail {
+  padding: var(--space-2) 10px;
+}
+.phone .rail button {
+  width: auto;
+}
+.phone .rail select {
+  font-size: var(--type-meta);
+  padding: 6px;
+}
+.phone .bar {
+  min-height: 0;
+  padding: 9px;
+}
+.phone .push,
+.phone .rail,
+.phone .status,
+.bottom {
+  flex: none;
+}
+.phone .reader .tools {
+  gap: 2px;
+}
+.phone .reader .tools button {
+  font-size: var(--type-meta);
+  padding: 7px 5px;
+  gap: var(--space-1);
+}
+.phone .reader .tools button:nth-child(3) svg {
+  display: none;
+}
+.phone .sheet {
+  width: 96%;
+  padding: 13px;
+}
+.phone .writer {
+  height: 100%;
+  max-height: none;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+.phone .writer > .draft {
+  padding: 0 13px;
+}
+.phone .writer .field .grow:has(.recipient) input:placeholder-shown:not(:focus) {
+  min-width: 4px;
+  flex-basis: 4px;
+}
+.phone .verified {
+  margin-left: 0;
+}
+.phone .format {
+  padding: 6px;
+  gap: 1px;
+}
+.phone .format button {
+  padding: 7px;
+}
+.phone .format .assist {
+  padding: 7px 8px;
+}
+.phone .format .rule {
+  margin: 0;
+}
+.phone .format .assist {
+  font-size: var(--type-caption);
+  gap: var(--space-1);
+}
+.phone .sendBar {
+  padding: 10px var(--space-3) 18px;
+}
+.phone .sendBar kbd {
+  display: none;
+}
+.phone .writeHead {
+  padding: 6px 10px;
+}
+.phone .editor {
+  min-height: 200px;
+}
+.info {
+  width: 288px;
+}
+.info h1 {
+  font-size: var(--type-display);
+  margin: var(--space-2) 0;
+}
+.info .card {
+  padding: 14px;
+  margin: 17px 0;
+}
+.info .line {
+  font-size: var(--type-meta);
+  color: var(--text-body);
+}
+.info p {
+  line-height: var(--leading-relaxed);
+}
+@media (max-width: 1150px) {
+  header {
+    gap: 1.5%;
+    padding: 0 1.6%;
+  }
+  .find {
+    width: auto;
+    background: none;
+    border: 0;
+  }
+  .find span,
+  .find kbd {
+    display: none;
+  }
+  .home {
+    padding: var(--space-3) 1.6%;
+  }
+  .grid {
+    gap: 10px;
+    grid-template-columns: 1.7fr 1fr;
+  }
+  .pad {
+    padding: var(--space-3);
+  }
+  .modules {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mail {
+    grid-template-columns: 213px 318px minmax(0, 1fr);
+  }
+  .cal {
+    gap: 9px;
+    padding: 9px;
+  }
+  .day {
+    padding: 3px;
+  }
+  .bar {
+    gap: 5px;
+  }
+  .bar button {
+    font-size: var(--type-meta);
+    padding: 7px;
+  }
+  .bar h1 {
+    font-size: var(--type-title);
+  }
+  .reader .tools {
+    gap: 2px;
+  }
+  .stats button {
+    gap: var(--space-2);
+  }
+  .action {
+    gap: 7px;
+  }
+  .action button {
+    padding: 5px 7px;
+  }
+  .graph {
+    height: 82px;
+  }
+}
+@media (max-width: 1020px) {
+  .mail {
+    grid-template-columns: 42% minmax(0, 1fr);
+  }
+  .mail > .rail,
+  .cal > aside {
+    display: none;
+  }
+  .compactOnly {
+    display: flex;
+  }
+  .cal {
+    grid-template-columns: 1fr;
+  }
+  .bar .tools {
+    gap: 2px;
+  }
+  .rail .account {
+    padding: 7px 9px;
+  }
+  .bar .search {
+    max-width: 380px;
+  }
+  .stats button > .ico {
+    display: none;
+  }
+  .stats button {
+    padding-left: 9%;
+  }
+  .reader {
+    padding: 0 14px 14px;
+  }
+  .day .event {
+    padding-inline: var(--space-1);
+  }
+}
+@media (max-width: 875px) {
+  nav button {
+    font-size: var(--type-meta);
+    padding: 0 9px;
+    gap: 5px;
+  }
+  nav {
+    gap: 0;
+  }
+  .brand {
+    font-size: var(--type-title);
+  }
+  header > .tools {
+    gap: var(--space-1);
+  }
+  .hero {
+    padding: var(--space-3) 14px;
+  }
+  .hero h1 {
+    font-size: var(--type-display-sm);
+  }
+  .hero .scene {
+    width: 57%;
+  }
+  .grid h2 {
+    font-size: var(--type-title-sm);
+  }
+  .module {
+    padding: 9px;
+  }
+  .day .event {
+    padding: var(--space-1) 3px;
+  }
+  .cal .pad {
+    padding: 10px;
+  }
+  .mail .tags small svg,
+  .mail .msg .avatar {
+    display: none;
+  }
+  .phone + .info {
+    max-width: 254px;
+  }
+  .android {
+    gap: 4%;
+  }
+  .reader h2 {
+    font-size: var(--type-title-lg);
+  }
+  .network {
+    padding: 11px;
+  }
+  .network .row {
+    gap: 5px;
+  }
+  .action > .ico {
+    display: none;
+  }
+  .action .tools {
+    gap: 2px;
+  }
+  .action .tools svg {
+    display: none;
+  }
+  .stats {
+    margin-top: 9px;
+  }
+  .msg {
+    padding: var(--space-2) 10px;
+  }
+  .llm {
+    padding: 10px;
+  }
+  .week .day {
+    padding: 3px;
+  }
+  .info h1 {
+    font-size: var(--type-display-sm);
+  }
+  .network .chip {
+    padding: 3px 5px;
+  }
+  .network .line h2 {
+    font-size: var(--type-reading);
+  }
+  .network .line small,
+  .stats small {
+    font-size: var(--type-caption);
+  }
+  .module .mono {
+    font-size: var(--type-caption);
+  }
+  .network .chip svg {
+    display: none;
+  }
+  .bar .tools {
+    gap: 0;
+  }
+  .bar button {
+    gap: var(--space-1);
+  }
+}
+@media (max-width: 705px) {
+  nav svg,
+  .info,
+  header .avatar,
+  .brand span {
+    display: none;
+  }
+  .grid {
+    grid-template-columns: 1fr;
+  }
+  .modules,
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mail,
+  .cal {
+    min-width: 680px;
+  }
+  .bar {
+    flex-wrap: wrap;
+  }
+  .hero .scene {
+    width: 45%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  main,
+  .scroll,
+  .writer,
+  .push,
+  .day,
+  .phone .msg {
+    scroll-behavior: auto;
+    transition: none;
+    animation: none;
+  }
+}
+</style></head>
+<body>
+<div id="shell">
+  <header></header>
+  <main></main>
+  <div id="overlay" class="layer"></div>
+  <div id="toast" hidden role="status"></div>
+</div>
+<script>
+const $ = (s) => document.querySelector(s),
+  main = $('main')
+
+const paths = {
+  home: 'M3 10 12 3l9 7v11h-7v-7h-4v7H3z',
+  mail: 'M3 5h18v14H3z M3 6l9 7 9-7',
+  cal: 'M3 5h18v16H3z M7 3v4m10-4v4M3 10h18M8 14h2m4 0h2m-8 3h2',
+  phone: 'M6 2h12v20H6z M11 19h2',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+  check: 'm4 12 5 5L20 6',
+  close: 'M6 6l12 12M18 6 6 18',
+  right: 'm9 6 6 6-6 6',
+  left: 'm15 6-6 6 6 6',
+  plus: 'M5 12h14M12 5v14',
+  star: 'm12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',
+  archive: 'M2 4h20v5H2zM4 9v11h16V9m-10 4h4',
+  reply: 'M9 5 2 12l7 7v-5q9-1 12 5Q21 9 9 9z',
+  spark: 'M10 3Q10 12 2 12q8 0 8 9 0-9 8-9-8 0-8-9M19 2v6m-3-3h6',
+  shield: 'm12 2 9 4v5q0 7-9 11-9-4-9-11V6z M8 12l3 3 5-6',
+  cloud: 'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 14 1 4.5 4.5 0 0 1-1 9z',
+  box: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  bolt: 'M14 2 4 14h7l-1 8 10-13h-7z',
+  net: 'M4 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M14 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M9 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0M8 14l3-5m2 0 3 5m-6 3h4',
+  edit: 'm4 16 13-13 4 4L8 20l-5 1z M14 6l4 4',
+  book: 'M5 3h14v18H5zM9 3v18m3-13h4',
+  signal: 'M4 19v-3m5 3v-7m5 7V8m5 11V4',
+}
+const i = (k) =>
+  k
+    ? '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+      paths[k] +
+      '"/></svg>'
+    : ''
+const esc = (x) =>
+  String(x).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+const btn = (k, label, fn, cls = '', title = '') =>
+  `<button type="button" class="${cls}" onclick="${fn}" ${title ? 'title="' + title + '" aria-label="' + title + '"' : ''}>${i(k)}${label}</button>`
+const icon = (k, n) => `<span class="ico" ${tone(n)}>${i(k)}</span>`
+const chip = (label, k = '') => '<span class="chip">' + i(k) + label + '</span>'
+let timer
+function toast(t) {
+  let el = $('#toast')
+  el.textContent = t
+  el.hidden = false
+  clearTimeout(timer)
+  timer = setTimeout(() => (el.hidden = true), 2300)
+}
+const modules = [
+  [
+    'Mail',
+    'mail',
+    '30 accounts',
+    'secrets:read_smtp, notifications:send',
+    'mail.send',
+    'mail.received',
+    'Configured IMAP & SMTP hosts',
+    'Core',
+  ],
+  ['Calendar', 'cal', 'CalDAV', 'calendar:write', 'calendar.approved', 'calendar.changed', '', 'Core'],
+  [
+    'ZeroAggro',
+    'bolt',
+    'Webhooks',
+    'approvals:create',
+    'mail.enriched',
+    'zeroaggro.sent',
+    'hooks.zeroaggro.local',
+    'LLM Sorter',
+  ],
+  ['Hausbuch', 'book', 'Household', 'household:read', 'calendar.changed', 'hausbuch.updated', '', 'Core'],
+  ['Cloud', 'cloud', 'Sync-point', 'files:write', 'files.sync', 'cloud.synced', '', 'Core'],
+  [
+    'LLM Sorter',
+    'spark',
+    'Local Ollama',
+    'mail:read_body, mail:write_labels, approvals:create',
+    'mail.received',
+    'mail.enriched, mail.suspicious_prompt',
+    'ollama.lan:11434',
+    'core.mail ≥ 0.1.0',
+  ],
+  [
+    'Tailscale',
+    'net',
+    'Private access',
+    'network:manage',
+    'core.ready',
+    'tailscale.online',
+    'Tailscale control & peers',
+    'Core',
+  ],
+]
+const accounts = [
+  'lena.m',
+  'mika.l',
+  'linden.home',
+  'studio.lm',
+  'lena.shop',
+  'mika.dev',
+  'lena.travel',
+  'lm.archive',
+  'family.lm',
+  'lm.news',
+]
+  .map((x) => x + '@gmail.com')
+  .concat(
+    'lindenhaus.de werkstatt.de nordlicht.io atelier.de fichte.net wiese.de kiesel.org punkt.de linde.design berg.dev hafen.de dorf.at waldrand.de gruen.io kiste.de sonne.net dach.de wolke.de raum.eu tal.de'
+      .split(' ')
+      .map((x, n) => ['post', 'lena', 'hi', 'info'][n % 4] + '@' + x),
+  )
+let seed = [
+  [
+    'Baumarkt Berlin',
+    'Your Holzleiste is on its way',
+    'Your 240 cm oak strip has shipped via DHL. Delivery is expected tomorrow.',
+    11,
+    'Package',
+    'Hallo Lena,\n\nwir haben deine Bestellung #48291 verschickt. Deine Holzleiste aus Eiche (240 cm) ist unterwegs.\n\nVoraussichtliche Zustellung: Samstag, 19. Dezember.\nDHL · 00340434161094042557\n\nVielen Dank für deinen Einkauf!\nDein Baumarkt-Team',
+  ],
+  [
+    'Praxis Weber',
+    'Terminbestätigung · 21. Dezember',
+    'Dental check-up on Monday, 21 December at 10:30.',
+    0,
+    'Appointment',
+    'Hallo Lena,\n\nwir bestätigen deinen Termin am 21. Dezember um 10:30 Uhr zur Zahnkontrolle. Bitte bring deine Versichertenkarte mit.\n\nPraxis Weber',
+  ],
+  [
+    'Forgejo',
+    'Your login code · 482 916',
+    'Use 482 916 to sign in. The code expires in five minutes.',
+    12,
+    'Security code',
+  ],
+  [
+    'Forsthof Keller',
+    'Brennholz für den Winter',
+    'Your firewood is ready for collection on Saturday.',
+    10,
+    'Personal',
+  ],
+  [
+    'Werkraum',
+    'Workshop · Holzbearbeitung',
+    'The woodworking studio has three open spots this weekend.',
+    3,
+    'Newsletter',
+  ],
+  ['Mika Lange', 'Dinner tonight?', 'I booked a table at Otto for seven. See you there!', 2, 'Personal'],
+  ['Stadtwerke', 'December invoice', 'Your electricity bill of €84.20 is due next week.', 1, 'Invoice'],
+  ['Studio Nord', 'Winter print proofs', 'The new proof sheets are ready to review.', 4, 'Personal'],
+]
+let messages = seed
+  .concat(
+    accounts.map((a, j) => [
+      ['Klara Wolf', 'Linden Café', 'Kiezpost', 'Bergbahn', 'Mika Lange'][j % 5],
+      [
+        'Photos from Sunday',
+        'Reservation confirmed',
+        'Your weekly digest',
+        'Tickets for January',
+        'Weekend plans',
+      ][j % 5],
+      [
+        'I added the lake photos to our shared album.',
+        'Your table for four is confirmed.',
+        'Here are the latest updates from the neighborhood.',
+        'The winter timetable is now available.',
+        'Let’s meet at the station at noon.',
+      ][j % 5],
+      j,
+      'Personal',
+    ]),
+  )
+  .map(([from, sub, sum, acc, cat, body], id) => ({
+    id,
+    from,
+    sub,
+    sum,
+    acc,
+    cat,
+    body: body || 'Hi Lena,\n\n' + sum + '\n\n' + from,
+    email: 'hello@' + from.toLowerCase().replace(/[^a-z]/g, '') + '.example',
+    read: id === 0 || (id > 2 && id % 3 === 2),
+    star: id === 4,
+    arch: id === 37,
+    time:
+      id < 8
+        ? ['09:41', '09:38', '09:32', '09:16', '08:57', '08:20', '07:54', '07:10'][id]
+        : 17 - Math.floor(id / 4) + ' Dec',
+  }))
+let account = -1,
+  folder = 0,
+  q = '',
+  selected = 0,
+  phoneOpen = false
+const includes = (s, v) => s.toLowerCase().includes(v.toLowerCase())
+const match = (m, v) => includes([m.from, m.email, m.sub, m.body, m.sum, accounts[m.acc]].join(' '), v)
+function hi(s, query = q) {
+  let q = query
+  if (!q) return esc(s)
+  let out = '',
+    n
+  while ((n = s.toLowerCase().indexOf(q.toLowerCase())) >= 0) {
+    out += esc(s.slice(0, n)) + '<mark>' + esc(s.slice(n, n + q.length)) + '</mark>'
+    s = s.slice(n + q.length)
+  }
+  return out + esc(s)
+}
+const filtered = () =>
+  messages.filter(
+    (m) =>
+      (account < 0 || m.acc === account) && [!m.arch && !m.sent, m.star, m.arch, m.sent][folder] && match(m, q),
+  )
+const badge = (m) =>
+  `<span class="chip address" title="${esc(m.sent ? m.email : accounts[m.acc])}" ${tone(m.acc)}><span class="to">To</span>${hi(m.sent ? m.email : accounts[m.acc])}</span>`
+const avatar = (m) =>
+  `<span class="avatar" ${tone(m.acc)}>${esc(
+    m.from
+      .split(' ')
+      .map((x) => x[0])
+      .join('')
+      .slice(0, 2),
+  )}</span>`
+const today = '2026-12-18'
+let cursor = today,
+  mode = 0,
+  detail = null
+let events = [
+  [1, '09:00', 'Budget review'],
+  [4, '18:00', 'Dinner'],
+  [7, '13:00', 'Studio call'],
+  [10, '12:30', 'Lunch'],
+  [14, '08:30', 'School run'],
+  [16, '16:00', 'Piano'],
+  [18, '11:00', 'Team sync'],
+  [18, '19:00', 'Dinner at Otto'],
+  [19, '09:00', 'Market'],
+  [22, '13:00', 'Train to Köln'],
+  [24, '17:00', 'Family dinner'],
+  [28, '10:00', 'Hike'],
+  [31, '20:00', 'New Year’s Eve'],
+].map(([d, time, title], j) => ({
+  date: '2026-12-' + String(d).padStart(2, '0'),
+  time,
+  title,
+  place: ['Linden House', 'Berlin', 'Studio'][j % 3],
+}))
+const dateObj = (d) => new Date(d + 'T12:00:00Z'),
+  iso = (d) => d.toISOString().slice(0, 10),
+  add = (d, n) => iso(new Date(+dateObj(d) + 86400000 * n)),
+  fmt = (d, o = { weekday: 'short', day: 'numeric', month: 'short' }) =>
+    dateObj(d).toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' })
+const sorted = () => events.slice().sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
+const month = (d) => d.slice(0, 7),
+  monday = (d) => add(d, -((dateObj(d).getUTCDay() + 6) % 7))
+function shift(n) {
+  let d = dateObj(cursor)
+  d.setUTCMonth(d.getUTCMonth() + n, 1)
+  cursor = mode === 1 ? add(cursor, n * 7) : iso(d)
+  detail = null
+  render()
+}
+function focusEvent(e) {
+  cursor = e.date
+  detail = e
+}
+
+Object.assign(paths, {
+  sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+  moon: 'M20 15A9 9 0 0 1 9 3a9.5 9.5 0 1 0 11 12',
+  key: 'M14 8a5 5 0 1 0-3 5l3 3h3v3h4v-4zM7 8h.1',
+  history: 'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',
+  store: 'M3 10v11h18V10M2 10l2-7h16l2 7Q20 14 17 10Q14 14 12 10Q9 14 7 10Q4 14 2 10M9 21v-6h6v6',
+  arrow: 'M6 18 18 6H8m10 0v10',
+  db: 'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
+  send: 'M3 4l18 8-18 8 3-8zM6 12h15',
+  clip: 'M20 11 11 20a6 6 0 0 1-8-8l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 1 1-3-3l8-8',
+  bold: 'M6 4h8a4 4 0 1 1 0 8H6zM6 12h9a4 4 0 1 1 0 8H6z',
+  italic: 'M10 4h9M5 20h9M15 4 9 20',
+  list: 'M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1',
+  code: 'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+  link: 'M9 15l6-6m-4-3 2-2a5 5 0 1 1 7 7l-2 2m-5 5-2 2a5 5 0 1 1-7-7l2-2',
+  trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
+  down: 'm6 9 6 6 6-6',
+  pulse: 'M2 12h5l3-9 4 18 3-9h5',
+})
+const palette = ['blue', 'purple', 'peach', 'green', 'rose', 'cyan', 'gold']
+const tint = (n) => 'var(--hue-' + palette[n % palette.length] + ')'
+const tone = (n) => 'style="--c:' + tint(n) + '"'
+const range = (n) => Array.from({ length: n }, (_, j) => j)
+let page = 0,
+  tab = 0,
+  web = -1,
+  push = true
+function themeButton() {
+  let light = document.documentElement.classList.contains('light')
+  return btn(
+    light ? 'moon' : 'sun',
+    '',
+    'theme()',
+    'outline',
+    light ? 'Switch to dark mode' : 'Switch to light mode',
+  )
+}
+function theme() {
+  document.documentElement.classList.toggle('light')
+  $('#theme').innerHTML = themeButton()
+  $('#theme button').focus()
+}
+function go(n) {
+  closeSheet()
+  if (n === 1 && !filtered().some((m) => m.id === selected)) selected = filtered()[0]?.id
+  if (n === 3 && page !== 3) {
+    phoneOpen = false
+    tab = 0
+    web = -1
+  }
+  page = n
+  $('header').innerHTML =
+    `<div class="brand row"><svg viewBox="0 0 32 32"><path fill="currentColor" d="M2 13 16 2l14 11v15H2z"/><path fill="var(--surface-bar)" d="M9 15h5v6H9zm9 0h5v6h-5z"/></svg><span>HomeCore</span></div>
+ <nav>${['Core', 'Mail', 'Calendar', 'Android App'].map((t, j) => btn(['home', 'mail', 'cal', 'phone'][j], t, 'go(' + j + ')', page === j ? 'active' : '')).join('')}</nav>
+ <div class="tools end">${btn('search', '<span>Search all</span><kbd class="end">Ctrl K</kbd>', 'globalSearch()', 'find outline', 'Search all')}<div id="theme">${themeButton()}</div><span class="avatar" title="Lena Meyer">LM</span></div>`
+  main.scrollTop = 0
+  render()
+}
+function render() {
+  main.innerHTML = [home, inbox, calendar, android][page]()
+  $('nav button.active')?.setAttribute('aria-current', 'page')
+}
+let returnFocus
+function closeSheet() {
+  const layer = $('.layer:not(:empty)')
+  if (!layer) return
+  layer.replaceChildren()
+  for (const node of document.querySelectorAll('[inert]')) node.inert = false
+  if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true })
+}
+function sheet(html, writer = false, local = page === 3) {
+  closeSheet()
+  returnFocus = document.activeElement
+  const layer = $(local ? '#mobileOverlay' : '#overlay')
+  layer.innerHTML = `<section class="sheet card ${writer ? 'writer stack' : 'scroll'}" role="dialog" aria-modal="true" aria-labelledby="modalHeading">${html}</section>`
+  for (const el of document.querySelectorAll(local ? 'header,.info,#screen,.bottom,.push' : 'header,main'))
+    el.inert = true
+  const focus = layer.querySelector('[autofocus],input:not([type=hidden])') || layer.querySelector('button')
+  focus?.focus({ preventScroll: true })
+}
+function trapTab(e) {
+  let focusable = [
+    ...$('.sheet').querySelectorAll('button,input,textarea,select,summary,[contenteditable],a[href]'),
+  ].filter((el) => el.getClientRects().length && !el.disabled)
+  const start = focusable.at(0),
+    end = focusable.at(-1)
+  if ((e.shiftKey && document.activeElement === start) || (!e.shiftKey && document.activeElement === end)) {
+    e.preventDefault()
+    ;(e.shiftKey ? end : start)?.focus()
+  }
+}
+function modal(t, s, local) {
+  sheet(
+    '<div class="row between heading"><h2 id="modalHeading">' +
+      esc(t) +
+      '</h2>' +
+      btn('close', '', 'closeSheet()', '', 'Close') +
+      '</div>' +
+      s,
+    false,
+    local,
+  )
+}
+function dismiss() {
+  if ($('.writer')) {
+    discard()
+    return
+  }
+  closeSheet()
+}
+document.addEventListener('click', (e) => {
+  if (e.target.matches('.layer')) dismiss()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && $('.sheet')) trapTab(e)
+  if (e.key === 'Escape') {
+    if ($('.linkBox:not([hidden])')) hideLink()
+    else dismiss()
+  }
+  if (e.ctrlKey && e.key === 'Enter' && $('.writer')) {
+    e.preventDefault()
+    send()
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+    e.preventDefault()
+    if (!$('.writer')) globalSearch()
+  }
+})
+function landscape() {
+  return `<svg class="scene" viewBox="0 0 790 130" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+ <defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="var(--scene-sky-top)"/><stop offset="1" stop-color="var(--scene-sky-end)"/></linearGradient>
+ <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".43" stop-color="white"/></linearGradient>
+ <mask id="mist"><rect width="790" height="130" fill="url(#fade)"/></mask>
+ <path id="pine" d="M0 0 -7 18 -4 17 -11 31 -6 30 -14 45 14 45 6 30 11 31 4 17 7 18Z M-1 44h3v7h-3z"/>
+ </defs><g mask="url(#mist)"><rect width="790" height="130" fill="url(#sky)"/>
+ <g class="stars" fill="#e1fff6">${range(65)
+   .map(
+     (n) =>
+       `<circle cx="${(n * 353) % 790}" cy="${(n * n * 31) % 82}" r="${n % 5 ? 0.6 : 1.2}" opacity="${0.35 + (n % 4) * 0.18}"/>`,
+   )
+   .join('')}</g>
+ <circle cx="552" cy="39" r="37" fill="#ffe993" opacity=".06"/><circle cx="552" cy="39" r="26" fill="#fff3ac" opacity=".1"/><circle cx="552" cy="39" r="18" fill="#fff1bb"/>
+ <path fill="var(--scene-ridge)" d="M0 110 110 55 252 92 390 29 427 48 446 39 532 78 617 30 655 46 718 15 790 60V130H0"/>
+ <path fill="#d2eddf" opacity=".47" d="m348 48 42-19 37 19-33-10-10 6-5-4zM592 44l25-14 38 16-34-9-5 4-6-2z"/>
+ <path fill="var(--scene-hill)" d="M0 81 265 105 376 64 401 73 465 50 560 78 735 30 790 47V130H0"/>
+ <path fill="var(--scene-wood)" d="M40 104Q240 48 440 92T790 58V130H40"/>
+ <path fill="var(--scene-water)" d="M270 91H600L424 130H200"/><path stroke="#e1f4bd" opacity=".65" d="M458 95h51m-71 6h33m-69 7h65m-112 6h24"/>
+ ${range(42)
+   .map(
+     (n) =>
+       `<use href="#pine" fill="var(--scene-wood)" transform="translate(${226 + n * 13} ${70 + Math.sin(n * 0.27) * 6 - Math.cos(n * 4) * 6}) scale(.38)"/>`,
+   )
+   .join('')}
+ <path fill="var(--scene-bank)" d="M385 130Q567 68 790 91V130"/>
+ <path fill="#dbba7a" d="M599 100Q540 111 593 118T571 130H546Q620 122 571 118T599 100"/>
+ <g transform="translate(572 49) scale(.77)"><path fill="#3c3540" d="M74 2h10v33H74z"/><path fill="#eab774" d="M4 35 36 4 69 35V70H4z"/><path fill="#985844" d="M69 34h54v36H69z"/><path fill="#a24d35" d="M34 0h62l38 39H68z"/><path fill="none" stroke="#142b30" stroke-width="6" d="M-4 39 35 1l36 38h62"/><path fill="#14383b" d="M29 46h14v24H29z"/><path fill="#ffef9d" stroke="#824f2e" stroke-width="2" d="M14 44h9v12h-9zm35 0h9v12h-9zM30 23h10v11H30zm52 23h13v13H82zm21 0h13v13h-13z"/></g>
+ ${[
+   [310, 62, 1],
+   [359, 77, 0.9],
+   [515, 58, 1],
+   [536, 45, 1.3],
+   [555, 68, 0.8],
+   [687, 42, 1.5],
+   [714, 24, 2],
+   [735, 51, 1.3],
+   [770, 5, 2.7],
+   [398, 94, 0.8],
+   [256, 48, 1.6],
+ ]
+   .map(([x, y, s]) => `<use href="#pine" fill="var(--scene-near)" transform="translate(${x} ${y}) scale(${s})"/>`)
+   .join('')}
+ <path fill="var(--scene-near)" d="M0 96Q320 81 478 130H0M604 130Q696 98 790 88V130"/></g></svg>`
+}
+const pending = [
+  { title: 'Dental check-up', date: '2026-12-21', time: '10:30', place: 'Praxis Weber', src: 1 },
+  { title: 'Send tracking ID to ZeroAggro', detail: 'Webhook · DHL · hooks.zeroaggro.local', src: 0 },
+  { title: 'Studio proof review', date: '2026-12-22', time: '09:30', place: 'Studio Nord', src: 7 },
+]
+messages[7].body += '\n\nPlease join us on 22 December at 09:30 at Studio Nord for a proof review.'
+messages[7].cat = 'Appointment'
+let historyLog = []
+function decide(j, ok) {
+  closeSheet()
+  let a = pending.splice(j, 1)[0]
+  if (ok && a.date) {
+    events.push(a)
+    focusEvent(a)
+  }
+  historyLog.unshift((ok ? 'Approved · ' : 'Rejected · ') + a.title)
+  render()
+  toast(!ok ? 'Request rejected' : a.date ? 'Added to Calendar' : 'Webhook approved · simulated delivery')
+}
+function queue() {
+  return (
+    pending
+      .map(
+        (a, j) =>
+          `<div class="line row action">${icon(a.date ? 'cal' : 'bolt', a.date ? 1 : 2)}<div class="grow"><h3>${a.title}</h3><small>${a.date ? 'Calendar · ' + fmt(a.date) + ' · ' + a.time : a.detail}</small>${btn('arrow', messages[a.src].from + ' · ' + messages[a.src].time, 'jumpMail(' + a.src + ')', 'source', 'Open source email from ' + messages[a.src].from)}</div><div class="tools">${btn('', 'Reject', 'decide(' + j + ',false)', 'danger')}${btn('check', 'Approve', 'decide(' + j + ',true)', 'active')}</div></div>`,
+      )
+      .join('') || '<div class="line">All caught up. No actions pending.</div>'
+  )
+}
+function log() {
+  modal(
+    'Approval history',
+    historyLog.map((h) => '<div class="line">' + h + '</div>').join('') || '<p>No decisions yet.</p>',
+  )
+}
+const available = [
+  ['Notes', 'edit', 'Private notebook', 'notes:write', 'notes.created', 'notes.updated', '', 'Core'],
+  ['Backups', 'db', 'Nightly snapshots', 'files:read', 'backup.start', 'backup.ready', 'vault.lan:443', 'Cloud'],
+]
+const ram = [26, 19, 21, 16, 24, 28, 22, 18, 23]
+const unread = (a = -1) => messages.filter((m) => !m.read && !m.arch && !m.sent && (a < 0 || m.acc === a)).length
+function allInbox() {
+  q = ''
+  account = -1
+  folder = 0
+  selected = filtered()[0]?.id
+  go(1)
+}
+function home() {
+  let pts = range(140)
+    .map(
+      (j) =>
+        j * 3 +
+        ',' +
+        (54 +
+          Math.sin(j * 0.35) * 5 +
+          Math.cos(j * 2.7) * 3 -
+          (j % 31 === 9 ? 32 : j % 17 === 2 ? 17 : j % 12 === 6 ? 8 : 0)),
+    )
+    .join(' ')
+  let stats = [
+    ['mail', 0, '30 / 30', 'Accounts · IMAP IDLE', 'allInbox()'],
+    ['db', 1, '104,286', 'Indexed mail · pg_trgm', 'globalSearch()'],
+    ['box', 3, modules.length + ' / ' + modules.length, 'Healthy modules', 'storeView()'],
+    [
+      'shield',
+      6,
+      pending.length,
+      'Pending approvals',
+      "$('.queue').scrollIntoView({block:'nearest'});$('.queue button').focus()",
+    ],
+  ]
+  return `<div class="home"><section class="hero">${landscape()}<div class="label row">${i('home')} Linden House &nbsp; / &nbsp; Fri, 18 Dec</div><h1>Good morning, Lena.</h1><div class="row">${btn('mail', unread() + ' unread', 'allInbox()')} · ${btn('cal', events.filter((e) => e.date === today).length + ' events today', 'cursor=today;detail=null;go(2)')}</div></section>
+ <div class="card stats">${stats.map(([k, n, v, t, f]) => btn('', icon(k, n) + `<span><strong>${v}</strong><small>${t}</small></span>`, f)).join('')}</div>
+ <div class="grid"><section class="card pad queue"><div class="row heading"><h2>Approval queue</h2><span class="chip amber">${pending.length} pending</span>${btn('history', 'History', 'log()', 'link end')}</div>${queue()}</section>
+ <section class="card pad network stack"><div class="row between"><h2>Private network</h2>${chip('Connected', 'shield')}</div><div class="row" style="margin-top:8px">${i('net')}<b>Tailscale</b><small>· 3 devices</small>${btn('right', '', 'network()', 'end', 'Network details')}</div>
+ <svg class="graph" viewBox="0 0 417 75" preserveAspectRatio="none"><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".36"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path d="M0 15H417M0 40H417M0 65H417" stroke="var(--border)" stroke-dasharray="4"/><polygon points="0,75 ${pts} 417,75" fill="url(#g)"/><polyline points="${pts}" stroke="currentColor" stroke-width="1.7" fill="none"/></svg><div class="row between times"><span>−60 min</span><span>−30 min</span><span>Now</span></div>
+ <div class="row between line">${['12 ms', '99.99%', '284 ms'].map((v, n) => '<div><small>' + ['Latency', 'Uptime', 'WS push'][n] + '</small><h2>' + v + '</h2></div>').join('')}</div></section></div>
+ <section><div class="row heading"><h2>Modules & permissions</h2>${chip(modules.length + ' healthy')}${btn('store', 'Module Store', 'storeView()', 'outline end')}</div><div class="modules">${modules.map((m, j) => moduleCard(m, j)).join('')}${btn('plus', 'Browse Store', 'storeView()', 'module stack card storeTile')}</div></section></div>`
+}
+function moduleCard([name, k, d, api, sub, pub, eg], j) {
+  return btn(
+    '',
+    `<span class="row">${icon(k, j)}<b>${name}</b><span class="dot"></span><small class="mono">${ram[j]} MB</small></span><span class="meta">${[
+      [
+        'key',
+        hasUpdate(modules[j])
+          ? 'Review update · v0.2.0'
+          : api.split(', ').length > 1
+            ? api.split(', ').length + ' API permissions'
+            : api,
+      ],
+      ['net', eg || 'Isolated · no egress'],
+    ]
+      .map(
+        ([key, v]) =>
+          `<span class="row ${key === 'key' && hasUpdate(modules[j]) ? 'review' : ''}" title="${v}">${i(key)}<span class="clip">${v}</span></span>`,
+      )
+      .join('')}</span>`,
+    'permissions(' + j + ')',
+    'stack module card',
+    'Inspect ' + name,
+  )
+}
+function network() {
+  modal(
+    'Tailscale · Private network',
+    ['Linden House · Core', 'Lena’s notebook · Browser', 'Pixel 9 · WebSocket']
+      .map((t) => '<div class="line row"><span class="dot"></span>' + t + '</div>')
+      .join('') + '<p>Direct connections · No public ports</p>',
+  )
+}
+function storeView() {
+  modal(
+    'Module Store',
+    [...available, ...modules]
+      .map((m, n) => {
+        let j = modules.indexOf(m)
+        return btn(
+          '',
+          icon(m[1], j < 0 ? 5 : j) +
+            '<span class="grow">' +
+            m[0] +
+            '<small>' +
+            m[2] +
+            '</small></span>' +
+            chip(j < 0 ? 'Review' : hasUpdate(m) ? 'Update' : 'Installed') +
+            i('right'),
+          j < 0 ? 'installReview(' + n + ')' : 'permissions(' + j + ')',
+          'module row line',
+        ).replace('<button', '<button style="width:100%"')
+      })
+      .join(''),
+  )
+}
+function permissions(j) {
+  inspectModule(modules[j], -1)
+}
+function installReview(n) {
+  inspectModule(available[n], n)
+}
+// The grant list and manifest are two views of the same versioned module.
+const sorter = modules.find((m) => m[0] === 'LLM Sorter')
+const extraScope = 'notifications:send'
+const hasUpdate = (m) => m === sorter && !m[3].split(', ').includes(extraScope)
+const moduleId = (name) => 'core.' + name.toLowerCase().replaceAll(' ', '-')
+function inspectModule(module, n) {
+  const [name, k, d, api, sub, pub, eg, dep] = module
+  const update = hasUpdate(module),
+    installing = n >= 0
+  const version = module === sorter ? '0.2.0' : '0.1.0'
+  const scopes = api.split(', ')
+  if (update) scopes.push(extraScope)
+  const dependency = dep === 'Core' ? null : moduleId(dep.replace(/^core\./, '').split(' ≥')[0])
+  const rows = [
+    ...scopes.map((value) => ['API', value]),
+    ['Subscribe', sub],
+    ['Publish', pub],
+    ['Network', eg || 'Internal only'],
+    ...(dependency ? [['Requires', dependency + ' ≥ 0.1.0']] : []),
+  ]
+  const permissions = rows
+    .map(([label, value]) => {
+      const added = installing || (update && value === extraScope)
+      return `<div class="scope ${added ? 'new' : ''}"><span class="label">${added ? '+ ' : ''}${label}</span><code>${esc(value)}</code></div>`
+    })
+    .join('')
+  const id = moduleId(name)
+  const yaml = `id: ${id}
+name: ${name}
+version: ${version}
+runtime:
+  type: container
+  image: ghcr.io/homecore/mod-${id.slice(5)}:${version}
+  port: 8080
+  health_path: /healthz
+  resources:
+    memory_limit_mb: 128
+    gpu: false
+${dependency ? 'dependencies:\n  modules:\n    - id: ' + dependency + '\n      version: ">=0.1.0"\n' : ''}permissions:
+  api: [${scopes.join(', ')}]
+  events:
+    subscribe: [${sub}]
+    publish: [${pub}]${eg ? '\n  network:\n    egress:\n      - description: "' + eg + '"' : ''}
+ui:
+  nav_items:
+    - label: ${name}
+      icon: ${k}
+      path: /m/${id}
+      mobile_mode: ${k === 'mail' ? 'native' : 'webview'}`
+  const source = esc(yaml).replace(/^([ -]*)([\w]+):/gm, '$1<span class="yamlKey">$2</span>:')
+  modal(
+    name + ' · ' + (update ? 'Review update' : installing ? 'Review installation' : 'Permissions'),
+    `
+ <div class="row wrap">${icon(k, 5)}<b class="mono">${update ? 'v0.1.0 → ' : ''}v${version}</b>${chip(update ? '1 new permission' : installing ? 'New grants' : 'Granted', 'shield')}</div>
+ ${update ? '<p class="review">Update paused. This version can send push notifications through Core.</p>' : ''}
+ <div class="diff">${permissions}</div>
+ <p>${eg ? 'Network access limited to ' + esc(eg) + '.' : 'This module has no internet access.'}</p>
+ <details><summary>Inspect module.yaml</summary><pre>${source}</pre></details>
+ <div class="row wrap line">${btn('left', 'Store', 'storeView()', 'outline')}${update ? btn('check', 'Approve & update', 'approveUpdate()', 'primary end') : installing ? btn('check', 'Approve & install', 'install(' + n + ')', 'primary end') : ''}</div>`,
+  )
+}
+function approveUpdate() {
+  if (!hasUpdate(sorter)) return
+  sorter[3] += ', ' + extraScope
+  closeSheet()
+  render()
+  toast('LLM Sorter updated to v0.2.0')
+}
+function install(n) {
+  let m = available.splice(n, 1)[0]
+  modules.push(m)
+  closeSheet()
+  render()
+  toast(m[0] + ' installed · available on Android')
+}
+
+messages[0].file = 'Lieferschein-48291.pdf'
+messages[6].file = 'Invoice-December.pdf'
+messages[7].file = 'Print-proofs.pdf'
+messages[9].suspicious = true
+function snippet(m) {
+  const offset = q ? m.body.toLowerCase().indexOf(q.toLowerCase()) : -1
+  if (offset < 0 || includes(m.sum, q) || includes(m.sub, q)) return m.sum
+  return (offset > 18 ? '…' : '') + m.body.slice(Math.max(0, offset - 18)).replace(/\s+/g, ' ')
+}
+function list(mobile = false) {
+  const rows = filtered()
+  const status = q
+    ? `<div class="resultsCount" role="status">${rows.length} ${rows.length === 1 ? 'match' : 'matches'} for “${esc(q)}”</div>`
+    : ''
+  return (
+    status +
+    (rows
+      .map((m) => {
+        const label = (m.read ? '' : 'Unread · ') + m.from + ' · ' + m.sub
+        const row = `<div class="msg ${!mobile && selected === m.id ? 'selected' : ''} ${m.read ? '' : 'unread'}" ${mobile && !m.sent ? 'onpointerdown="startSwipe(event,' + m.id + ')"' : ''}>
+ <button class="open" aria-label="${esc(label)}" onclick="openMsg(${m.id})"></button>
+ ${avatar(m)}<div class="grow"><div class="row">${m.read ? '' : '<span class="dot"></span>'}<span class="clip grow sender">${hi(m.from)}</span>${m.file ? i('clip') : ''}<time>${m.time}</time>${star(m)}</div>
+ <div class="preview"><span class="clip subject">${hi(m.sub)}</span><small class="clip">${hi(snippet(m))}</small></div>
+ <div class="row tags between">${badge(m)}<small class="row">${i(m.sent ? 'send' : 'spark')}${m.suspicious ? 'Blocked' : m.cat || 'Sent'}</small></div></div></div>`
+        if (!mobile || m.sent) return row
+        return `<div class="swipe"><div class="row between" aria-hidden="true"><b>${m.read ? 'Unread' : 'Read'}</b><b>${m.arch ? 'Restore' : 'Archive'}</b></div>${row}</div>`
+      })
+      .join('') || '<p class="pad">No matching messages.</p>')
+  )
+}
+function startSwipe(e, id) {
+  if (e.target.closest('.flag') || e.button !== 0 || !e.isPrimary) return
+  const el = e.currentTarget,
+    threshold = 78
+  let dx = 0,
+    drag = false
+  const finish = (commit) => {
+    el.onpointermove = el.onpointercancel = el.onpointerup = el.onlostpointercapture = null
+    el.classList.remove('drag')
+    el.parentElement.classList.remove('ready')
+    const active = drag && commit && Math.abs(dx) >= threshold
+    el.style.transform = active && dx < 0 ? 'translateX(-105%)' : ''
+    if (active) {
+      const key = dx < 0 ? 'arch' : 'read'
+      el.inert = true
+      setTimeout(
+        () => {
+          if (el.isConnected) toggle(id, key)
+        },
+        matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 185,
+      )
+    }
+  }
+  el.onpointermove = (v) => {
+    const x = v.clientX - e.clientX,
+      y = v.clientY - e.clientY
+    if (!drag) {
+      if (Math.abs(y) > 10 && Math.abs(y) > Math.abs(x)) return finish(false)
+      if (Math.abs(x) < 9 || Math.abs(x) < Math.abs(y) * 1.2) return
+      drag = true
+      el.setPointerCapture(e.pointerId)
+      el.classList.add('drag')
+    }
+    dx = x
+    el.style.transform = 'translateX(' + Math.min(135, Math.max(-135, x)) + 'px)'
+    el.parentElement.classList.toggle('ready', Math.abs(dx) >= threshold)
+  }
+  el.onpointercancel = () => finish(false)
+  el.onlostpointercapture = (v) => {
+    if (v.target === el) finish(false)
+  }
+  el.onpointerup = () => finish(true)
+}
+function star(m) {
+  return btn(
+    'star',
+    '',
+    'event.stopPropagation();toggle(' + m.id + ",'star')",
+    m.star ? 'flag star' : 'flag',
+    m.star ? 'Unstar' : 'Star',
+  )
+}
+function openMsg(id) {
+  selected = id
+  messages[id].read = true
+  if (page === 3) {
+    phoneOpen = true
+    push = false
+  }
+  refresh()
+}
+function refresh() {
+  let top = $('.list')?.scrollTop || 0,
+    side = $('.rail')?.scrollTop || 0
+  render()
+  if ($('.list')) $('.list').scrollTop = top
+  if ($('.rail')) $('.rail').scrollTop = side
+}
+function toggle(id, key) {
+  let m = messages[id]
+  m[key] = !m[key]
+  if (!filtered().some((row) => row.id === selected)) {
+    selected = filtered()[0]?.id
+    phoneOpen = false
+  }
+  refresh()
+  toast(
+    key === 'arch'
+      ? m.arch
+        ? 'Archived'
+        : 'Moved to inbox'
+      : key === 'star'
+        ? m.star
+          ? 'Starred'
+          : 'Star removed'
+        : m.read
+          ? 'Marked read'
+          : 'Marked unread',
+  )
+}
+
+function reader() {
+  let m = messages[selected]
+  if (!m) return '<p class="pad">Select a message to read.</p>'
+  let proposal = pending.find((a) => a.src === m.id)
+  return `<div class="reader scroll grow"><div class="tools">${page === 3 ? btn('left', '', 'phoneOpen=false;render()', '', 'Back') : ''}${m.sent ? '' : btn('archive', m.arch ? 'Restore' : 'Archive', 'toggle(' + m.id + ",'arch')") + btn('mail', m.read ? 'Mark unread' : 'Mark read', 'toggle(' + m.id + ",'read')")}<span class="end">${star(m)}</span>${btn('reply', 'Reply', 'compose(true)', 'primary')}</div>
+ <h2>${hi(m.sub)}</h2><div class="row">${avatar(m)}<div class="grow"><b>${hi(m.from)}</b><small class="clip address">${hi(m.sent ? accounts[m.acc] : m.email)}</small></div><small>${m.time}</small></div>
+ <div style="margin-top:8px">${badge(m)}${['Cc', 'Bcc'].map((k) => (m[k]?.length ? '<small class="clip">' + k + ' · ' + esc(m[k].join(', ')) + '</small>' : '')).join('')}</div>
+ ${
+   m.sent
+     ? ''
+     : `<section class="llm"><div class="row purple">${i('spark')}<b>Local LLM</b><span class="chip end" ${tone(1)}>${m.cat}</span></div><p>${hi(m.sum)}</p>
+ ${m.id === 0 ? `<div class="row wrap"><small>DHL tracking</small><code>00340434161094042557</code>${btn('copy', 'Copy', "copyValue('00340434161094042557','Tracking number')", 'link')}</div>` : m.id === 6 ? '<small>Amount · €84.20</small>' : m.id === 2 ? `<div class="row wrap"><span class="pin">482 916</span>${btn('copy', 'Copy code', 'copyCode(this)', 'active end')}</div>` : ''}
+ ${proposal ? btn(proposal.date ? 'cal' : 'bolt', proposal.date ? 'Review calendar proposal' : 'Review ZeroAggro request', 'reviewProposal(' + m.id + ')', 'link') : ''}
+ <div class="line row wrap">${m.suspicious ? '<span class="chip amber">Possible prompt injection · actions blocked</span>' : chip('No prompt injection detected', 'shield')}<small class="end">Qwen · Local</small></div></section>`
+ }
+ <div class="body">${m.rich && !q ? m.rich : hi(m.body)}</div>${m.file ? btn('clip', esc(m.file), 'attachment(' + m.id + ')', 'outline heading') : ''}${btn('reply', 'Reply', 'compose(true)', 'outline')}</div>`
+}
+function attachment(id) {
+  let m = messages[id]
+  modal(m.file, '<p>Attachment preview · Demo</p><div class="line">' + esc(m.sub) + '</div>' + esc(m.sum))
+}
+function reviewProposal(id) {
+  let a = pending.find((a) => a.src === id)
+  if (page === 3) phoneTab(1)
+  else if (!a.date) {
+    go(0)
+    $('.queue').scrollIntoView({ block: 'nearest' })
+  } else {
+    cursor = a.date
+    detail = null
+    go(2)
+    if (compact()) daySheet()
+  }
+}
+
+const searchField = () =>
+  `<label class="search grow">${i('search')}<input aria-label="Search mail" type="search" placeholder="Search mail · try Holz" value="${esc(q)}" oninput="filterMail(this.value)"></label>`
+function filterMail(v) {
+  q = v
+  selected = filtered()[0]?.id
+  $('.list').innerHTML = list(page === 3)
+  $('.list').scrollTop = 0
+  if (page === 1) $('#read').innerHTML = reader()
+}
+function filterBy(a, f) {
+  closeSheet()
+  account = a
+  folder = f
+  selected = filtered()[0]?.id
+  phoneOpen = false
+  refresh()
+  $('.list').scrollTop = 0
+}
+const folders = ['Inbox', 'Starred', 'Archive', 'Sent']
+
+const count = (n) => `<small class="end${n ? '' : ' zero'}">${n}</small>`
+function mailRail() {
+  return `<aside class="rail scroll">${folders.map((t, j) => btn(['mail', 'star', 'archive', 'send'][j], t + (j ? '' : count(unread(account))), 'filterBy(account,' + j + ')', folder === j ? 'active' : '')).join('')}
+ <div class="label">Accounts · 30</div>${btn('box', 'All accounts', 'filterBy(-1,folder)', account === -1 ? 'active' : '')}
+ ${accounts.map((a, j) => (j === 0 || j === 10 ? '<div class="label">' + (j ? 'Custom · 20' : 'Gmail · 10') + '</div>' : '') + btn('', `<span ${tone(j)} class="dot"></span><span class="clip" title="${a}">${a}</span>${count(unread(j))}`, 'filterBy(' + j + ',folder)', 'account ' + (j === account ? 'active' : ''))).join('')}</aside>`
+}
+function inbox() {
+  return `<div class="stack" style="height:100%"><div class="bar row between">${btn('box', '', "modal('Folders & accounts',mailRail())", 'compactOnly outline', 'Folders & accounts')}<h1>${folder ? folders[folder] : account < 0 ? 'Unified inbox' : 'Inbox'}</h1>${searchField()}${btn('edit', 'Compose', 'compose(false)', 'primary')}</div>
+ <div class="mail grow">${mailRail()}
+ <div class="list scroll">${list()}</div><div id="read" class="stack">${reader()}</div></div></div>`
+}
+let draft, selection
+function compose(reply) {
+  let m = reply ? messages[selected] : null,
+    a = m ? m.acc : Math.max(account, 0)
+  draft = { a, m, To: m ? [m.email.split(',')[0]] : [], Cc: [], Bcc: [], file: '' }
+  selection = null
+  sheet(
+    `<div class="row writeHead">${icon(reply ? 'reply' : 'edit', 3)}<h2 id="modalHeading">${reply ? 'Reply' : 'New message'}</h2>${btn('close', '', 'discard()', 'end', 'Close composer')}</div>
+ <div class="draft scroll"><div class="field"><div class="row"><small>From</small><span id="identity" class="dot" ${tone(a)}></span><select aria-label="From identity" onchange="identity(+this.value)">${accounts.map((x, j) => '<option value="' + j + '" ' + (a === j ? 'selected' : '') + '>' + x + '</option>').join('')}</select></div><div class="row verified"></div></div>
+ ${['To', 'Cc', 'Bcc'].map((k, j) => `<div class="field row" id="row${k}" ${j ? 'hidden' : ''}><small>${k}</small><div class="grow row wrap" onclick="if(event.target===this)this.querySelector('input').focus()"><span id="chips${k}" style="display:contents"></span><input id="to${k}" aria-label="${k}" class="grow" placeholder="${j || m ? ' ' : 'Add recipients'}" onblur="recipients('${k}')" onkeydown="chipKey(event,'${k}')"></div>${j ? '' : btn('', 'Cc', "expandField(this,'Cc')", 'link') + btn('', 'Bcc', "expandField(this,'Bcc')", 'link')}</div>`).join('')}
+ <input class="subject" aria-label="Subject" placeholder="Subject" value="${m ? esc(/^re:/i.test(m.sub) ? m.sub : 'Re: ' + m.sub) : ''}">
+ <div class="editor" role="textbox" aria-label="Message" aria-multiline="true" contenteditable="true" data-placeholder="${m ? 'Write your reply…' : 'Write a message…'}" onpaste="plainPaste(event)" ondrop="event.preventDefault()" oninput="syncToolbar()"></div>
+ ${m ? `<details><summary>Quoted original · ${esc(m.from)} · ${m.time}</summary><blockquote>${esc(m.body)}</blockquote></details>` : ''}</div>
+ <div class="error" role="alert"></div><div class="attach"></div>
+ <div class="linkBox row" hidden><input aria-label="Link destination" placeholder="https://example.org" onkeydown="if(event.key==='Enter'){event.preventDefault();event.stopPropagation();applyLink()}">${btn('check', 'Apply', 'applyLink()', 'active')}${btn('close', '', 'hideLink()', '', 'Cancel link')}</div>
+ <div class="row format" onmousedown="event.preventDefault()">${['bold', 'italic', 'list', 'code', 'link'].map((k) => btn(k, '', "formatText('" + k + "')", 'fmt fmt-' + k, k[0].toUpperCase() + k.slice(1))).join('')}<span class="rule"></span>${btn('clip', '', 'attachFile(true)', '', 'Add demo attachment')}${btn('spark', 'Local LLM · Draft', 'assist()', 'assist end')}</div>
+ <div class="row sendBar">${btn('trash', 'Discard', 'discard()', 'danger')}<span class="end"></span><kbd>Ctrl + Enter</kbd>${btn('send', 'Send', 'send()', 'primary')}</div>`,
+    true,
+  )
+  identity(a)
+  paintChips('To')
+  $(reply ? '.editor' : '#toTo').focus()
+}
+function identity(a) {
+  draft.a = a
+  $('#identity').style.setProperty('--c', tint(a))
+  $('.verified').innerHTML =
+    chip('SPF · DKIM · DMARC valid', 'shield') +
+    chip('Direct SMTP · smtp.' + accounts[a].split('@')[1], 'send').replace('class="chip"', 'class="chip route"')
+}
+function expandField(button, k) {
+  button.hidden = true
+  $('#row' + k).hidden = false
+  $('#to' + k).focus()
+}
+function problem(msg) {
+  $('.error').textContent = msg
+  return false
+}
+function paintChips(k) {
+  $('#chips' + k).innerHTML = draft[k]
+    .map(
+      (s, j) =>
+        `<span class="chip recipient" ${tone(0)}>${esc(s)}${btn('close', '', `draft.${k}.splice(${j},1);paintChips('${k}')`, '', 'Remove recipient')}</span>`,
+    )
+    .join('')
+}
+function recipients(k) {
+  let input = $('#to' + k),
+    bad = []
+  if (!input.value.trim()) {
+    input.value = ''
+    return true
+  }
+  for (let s of input.value.split(/[,;\s]+/).filter(Boolean)) {
+    if (!/^[^\s<>@,;]+@[a-z\d.-]+\.[a-z]{2,}$/i.test(s)) bad.push(s)
+    else if (!draft[k].includes(s)) draft[k].push(s)
+  }
+  input.value = bad.join(', ')
+  paintChips(k)
+  if (bad.length) return problem('Check the ' + k + ' address.')
+  problem('')
+  return true
+}
+function chipKey(e, k) {
+  if (['Enter', ',', ';', 'Tab'].includes(e.key) && e.target.value) {
+    if (e.key !== 'Tab') e.preventDefault()
+    recipients(k)
+  } else if (e.key === 'Backspace' && !e.target.value) {
+    draft[k].pop()
+    paintChips(k)
+  }
+}
+function attachFile(on) {
+  draft.file = on ? 'Linden-notes.pdf' : ''
+  $('.attach').innerHTML = on
+    ? btn('clip', draft.file + ' · 128 KB ' + i('close'), 'attachFile(false)', 'outline', 'Remove attachment')
+    : ''
+}
+function plainPaste(e) {
+  e.preventDefault()
+  document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
+}
+const commands = { bold: 'bold', italic: 'italic', list: 'insertUnorderedList' }
+document.addEventListener('selectionchange', () => {
+  let ed = $('.editor'),
+    s = getSelection()
+  if (ed && s.rangeCount && ed.contains(s.anchorNode) && ed.contains(s.focusNode)) {
+    selection = s.getRangeAt(0).cloneRange()
+    syncToolbar()
+  }
+})
+function syncToolbar() {
+  let ed = $('.editor')
+  if (!ed) return
+  for (let k of Object.keys(commands))
+    $('.fmt-' + k).classList.toggle('active', document.queryCommandState(commands[k]))
+  let node = getSelection().anchorNode
+  for (let k of ['code', 'link'])
+    $('.fmt-' + k).classList.toggle('active', !!node?.parentElement?.closest(k === 'link' ? 'a' : k))
+  $('.assist').innerHTML = i('spark') + 'Local LLM · ' + (ed.innerText.trim() ? 'Polish' : 'Draft')
+}
+function formatText(k) {
+  let ed = $('.editor')
+  ed.focus()
+  let s = getSelection()
+  if (selection && ed.contains(selection.commonAncestorContainer)) {
+    s.removeAllRanges()
+    s.addRange(selection)
+  }
+  if (commands[k]) document.execCommand(commands[k])
+  else if (k === 'code') {
+    let old = s.anchorNode?.parentElement?.closest('code')
+    if (old) old.replaceWith(document.createTextNode(old.textContent))
+    else document.execCommand('insertHTML', false, '<code>' + esc(s.toString() || 'code') + '</code>&#8203;')
+  } else {
+    if (s.anchorNode?.parentElement?.closest('a')) document.execCommand('unlink')
+    else {
+      draft.linkRange = s.getRangeAt(0).cloneRange()
+      $('.linkBox').hidden = false
+      $('.linkBox input').focus()
+      return
+    }
+  }
+  syncToolbar()
+}
+function hideLink() {
+  $('.linkBox').hidden = true
+  $('.linkBox input').value = ''
+  problem('')
+  $('.editor').focus()
+}
+function applyLink() {
+  let v = $('.linkBox input').value.trim(),
+    link
+  try {
+    link = new URL(v)
+    if (!['http:', 'https:'].includes(link.protocol)) throw Error()
+  } catch {
+    return problem('Use an HTTP or HTTPS link.')
+  }
+  let r = draft.linkRange
+  hideLink()
+  if (!$('.editor').contains(r.commonAncestorContainer)) return problem('Select your link text again.')
+  let s = getSelection()
+  s.removeAllRanges()
+  s.addRange(r)
+  if (s.isCollapsed)
+    document.execCommand('insertHTML', false, '<a href="' + esc(link.href) + '">' + esc(v) + '</a>')
+  else document.execCommand('createLink', false, link.href)
+  syncToolbar()
+}
+function assist() {
+  let ed = $('.editor'),
+    value = ed.innerText.trim(),
+    subject = $('.writer .subject').value.trim(),
+    m = draft.m
+  let body = value
+    ? value[0].toUpperCase() +
+      value
+        .slice(1)
+        .replace(/ +/g, ' ')
+        .replace(/([^.!?])$/, '$1.')
+    : m
+      ? 'Hello ' +
+        m.from +
+        ',\n\nThank you for the update about ' +
+        m.sub +
+        '. I’ll review the details and get back to you shortly.\n\nBest,\nLena'
+      : 'Hi,\n\nI wanted to follow up' +
+        (subject ? ' on ' + subject : '') +
+        '. Could you let me know when you have a moment to discuss this?\n\nBest,\nLena'
+  ed.focus()
+  document.execCommand('selectAll')
+  document.execCommand('insertText', false, body)
+  syncToolbar()
+  toast(value ? 'Polished locally · Ctrl+Z to undo' : 'Local draft · review before sending')
+}
+function discard() {
+  closeSheet()
+  draft = null
+}
+function safeBody(node) {
+  if (node.nodeType === 3) return esc(node.data)
+  let inner = Array.from(node.childNodes, safeBody).join(''),
+    tag = node.localName
+  if (tag === 'br') return '<br>'
+  if (tag === 'a' && /^https?:/.test(node.protocol))
+    return '<a target="_blank" rel="noopener noreferrer" href="' + esc(node.href) + '">' + inner + '</a>'
+  if (['b', 'i', 'ul', 'li', 'code', 'div', 'p', 'strong', 'em'].includes(tag))
+    return '<' + tag + '>' + inner + '</' + tag + '>'
+  return inner
+}
+function send() {
+  for (let k of ['To', 'Cc', 'Bcc']) if (!recipients(k)) return
+  let ed = $('.editor'),
+    body = ed.innerText.trim(),
+    sub = $('.writer .subject').value.trim()
+  if (!draft.To.length || !sub || !body) return problem('Add a recipient, subject and message before sending.')
+  let { m, a, To, Cc, Bcc, file } = draft,
+    quote = m ? '\n\nOn ' + m.time + ', ' + m.from + ' wrote:\n' + m.body : ''
+  let msg = {
+    from: 'Lena Meyer',
+    acc: a,
+    email: To.join(', '),
+    Cc,
+    Bcc,
+    file,
+    sub,
+    body: body + quote,
+    rich: safeBody(ed) + (quote ? '<blockquote>' + esc(quote) + '</blockquote>' : ''),
+    sum: body.replace(/\s+/g, ' '),
+    id: messages.length,
+    time: 'Now',
+    sent: true,
+    read: true,
+  }
+  messages.push(msg)
+  discard()
+  render()
+  toast('Saved to Sent · demo delivery')
+}
+
+events.push(
+  ...[
+    [2, '14:00', 'Bank call'],
+    [5, '09:30', 'Market'],
+    [8, '11:00', 'Design review'],
+    [11, '16:00', 'Swim'],
+    [14, '14:00', 'Planning'],
+    [15, '09:30', 'Vet'],
+    [15, '17:00', 'Choir'],
+    [16, '12:00', 'Lunch'],
+    [17, '09:00', 'Stand-up'],
+    [17, '15:00', 'Print pickup'],
+    [18, '14:30', 'Site visit'],
+    [19, '15:00', 'Bake cookies'],
+    [20, '10:00', 'Brunch'],
+    [23, '16:00', 'Groceries'],
+    [25, '12:00', 'Christmas'],
+    [29, '13:00', 'Lunch'],
+  ].map(([d, time, title]) => ({
+    date: today.slice(0, 8) + String(d).padStart(2, '0'),
+    time,
+    title,
+    place: 'Berlin',
+  })),
+)
+const compact = () => matchMedia('(max-width:1020px)').matches
+function showEvent(j) {
+  focusEvent(events[j])
+  if (page === 3) modal('Event details', details())
+  else {
+    render()
+    if (compact()) daySheet()
+  }
+}
+function details() {
+  return `<h3>${esc(detail.title)}</h3><p>${fmt(detail.date)} · ${detail.time}</p><p>${esc(detail.place || 'No location')}</p>${detail.src != null ? btn('mail', 'Added from Mail', 'jumpMail(' + detail.src + ')', 'link') : chip('Household · CalDAV', 'cal')}`
+}
+function eventBtn(e, compact = false) {
+  let j = events.indexOf(e)
+  return `<button class="event" title="${e.time} · ${esc(e.title)}" ${tone(j % 5)} onclick="showEvent(${j})"><span>${e.time}</span> ${esc(e.title)}${compact ? '' : '<small class="clip">' + esc(e.place || '') + '</small>'}</button>`
+}
+function chooseDay(d) {
+  cursor = d
+  detail = null
+  render()
+  if (compact()) daySheet()
+}
+function dayButton(d) {
+  return btn(
+    '',
+    +d.slice(-2),
+    "chooseDay('" + d + "')",
+    d === today ? 'primary' : cursor === d ? 'active' : '',
+    fmt(d),
+  )
+}
+const onDay = (d) => sorted().filter((e) => e.date === d)
+function schedule(days) {
+  return (
+    '<div class="schedule scroll">' +
+    days
+      .map(
+        (d) =>
+          '<div class="line"><div class="row between"><b>' +
+          fmt(d) +
+          '</b>' +
+          btn('plus', '', "addEvent('" + d + "')", '', 'Add event') +
+          '</div>' +
+          onDay(d)
+            .map((e) => eventBtn(e))
+            .join('') +
+          '</div>',
+      )
+      .join('') +
+    '</div>'
+  )
+}
+function daySheet() {
+  modal('Day & proposals', calendarSide())
+}
+function calendarSide() {
+  return `${chip('CalDAV synced', 'check')}<div class="row between" style="margin:10px 0"><h2>${fmt(cursor)}</h2>${detail ? btn('close', '', 'detail=null;render();if(compact())daySheet()', '', 'Day overview') : btn('plus', '', 'addEvent(cursor)', '', 'New event')}</div>${
+    detail
+      ? '<div class="line">' + details() + '</div>'
+      : onDay(cursor)
+          .map((e) => eventBtn(e))
+          .join('') || '<p>No events</p>'
+  }
+ <div class="line" style="margin-top:14px"><h3 class="row purple">${i('spark')}Mail proposals</h3>${pending.map((a, j) => (a.date ? `<div class="proposal"><b>${a.title}</b><p>${fmt(a.date)} · ${a.time}<br>${a.place}</p><small>Extracted by local LLM</small>${btn('mail', 'Source email', 'jumpMail(' + a.src + ')', 'link')}<div class="row wrap">${btn('check', 'Approve & add', 'decide(' + j + ',true)', 'primary')}${btn('', 'Reject', 'decide(' + j + ',false)', 'danger')}</div></div>` : '')).join('') || '<p>No pending appointments.</p>'}</div>`
+}
+function calendar() {
+  let first = month(cursor) + '-01',
+    start = monday(first),
+    days = range(42).map((j) => add(start, j))
+  while (month(days.at(-7)) !== month(cursor)) days.splice(-7)
+  let week = range(7).map((j) => add(monday(cursor), j))
+  let heading =
+    mode === 1
+      ? fmt(week[0], { day: 'numeric', month: 'short' }) + ' – ' + fmt(week[6], { day: 'numeric', month: 'short' })
+      : fmt(cursor, { month: 'long', year: 'numeric' })
+  let monthDays = days.filter((d) => month(d) === month(cursor) && onDay(d).length)
+  return `<div class="stack" style="height:100%"><div class="bar row wrap">${btn('left', '', 'shift(-1)', '', 'Previous')}<h1>${heading}</h1>${btn('right', '', 'shift(1)', '', 'Next')}${btn('', 'Today', 'cursor=today;detail=null;render()', 'outline')}<div class="tools end">${['Month', 'Week', 'Agenda'].map((t, n) => btn('', t, 'mode=' + n + ';render()', mode === n ? 'active' : '')).join('')}</div>${btn('spark', 'Proposals', 'daySheet()', 'compactOnly outline')}${btn('plus', 'Add event', 'addEvent(cursor)', 'primary')}</div>
+ <div class="cal grow scroll"><div class="card stack" style="overflow:hidden">${
+   mode === 2
+     ? monthDays.length
+       ? schedule(monthDays)
+       : '<p class="pad">No events this month.</p>'
+     : `<div class="weekdays label">${'Mon Tue Wed Thu Fri Sat Sun'
+         .split(' ')
+         .map((s, j) => '<span>' + s + (mode ? ' ' + week[j].slice(-2) : '') + '</span>')
+         .join('')}</div>
+ ${
+   mode
+     ? `<div class="days week grow scroll">${['Morning', 'Midday', 'Afternoon', 'Evening']
+         .map((period, n) =>
+           week
+             .map(
+               (d) =>
+                 `<div class="day ${d === cursor ? 'chosen' : ''}"><small>${period}</small>${onDay(d)
+                   .filter((e) => {
+                     let h = parseInt(e.time)
+                     return (h < 11 ? 0 : h < 14 ? 1 : h < 18 ? 2 : 3) === n
+                   })
+                   .map((e) => eventBtn(e, true))
+                   .join(
+                     '',
+                   )}${btn('plus', '', "addEvent('" + d + "','" + ['09', '12', '15', '19'][n] + ":00')", 'link', 'Add event')}</div>`,
+             )
+             .join(''),
+         )
+         .join('')}</div>`
+     : `<div class="days grow scroll">${days
+         .map(
+           (d) =>
+             `<div class="day ${month(d) !== month(cursor) ? 'dim' : ''} ${cursor === d ? 'chosen' : ''}">${dayButton(d)}${onDay(
+               d,
+             )
+               .map((e) => eventBtn(e, true))
+               .join('')}</div>`,
+         )
+         .join('')}</div>`
+ }`
+ }</div>
+ <aside class="card pad scroll" style="overflow-wrap:anywhere">${calendarSide()}</aside></div></div>`
+}
+function addEvent(d, t = '10:00') {
+  modal(
+    'Add event',
+    `<form onsubmit="saveEvent(event)"><label>Title<input name="title" required maxlength="80" pattern=".*\\S.*"></label><label>Date<input type="date" name="date" value="${d}" required min="1900-01-01" max="2099-12-31"></label><label>Time<input type="time" name="time" value="${t}" required></label><label>Location<input name="place"></label><button class="primary">Add to calendar</button></form>`,
+  )
+}
+function saveEvent(e) {
+  e.preventDefault()
+  let a = Object.fromEntries(new FormData(e.target))
+  events.push(a)
+  focusEvent(a)
+  closeSheet()
+  render()
+  toast('Event added')
+}
+function jumpMail(id, query = '') {
+  account = -1
+  folder = messages[id].sent ? 3 : messages[id].arch ? 2 : 0
+  q = query
+  selected = id
+  messages[id].read = true
+  if (page === 3) {
+    closeSheet()
+    tab = 0
+    phoneOpen = true
+    push = false
+    render()
+  } else {
+    go(1)
+    $('.selected')?.scrollIntoView({ block: 'nearest' })
+  }
+}
+
+function globalSearch() {
+  modal(
+    'Search HomeCore',
+    '<input autofocus type="search" aria-label="Search HomeCore" placeholder="Mail, events, modules…" oninput="results(this.value)" onkeydown="searchKey(event)"><div id="results" onkeydown="searchKey(event)"></div>',
+  )
+  results('')
+}
+function searchKey(e) {
+  const rows = [...document.querySelectorAll('#results button')]
+  if (!rows.length) return
+  const index = rows.indexOf(e.target)
+  if (e.key === 'Enter' && index < 0) {
+    e.preventDefault()
+    rows[0].click()
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const next = index + (e.key === 'ArrowDown' ? 1 : -1)
+    if (next < 0 || next >= rows.length) $('.sheet input').focus()
+    else rows[next].focus()
+  }
+}
+function results(value) {
+  const v = value.trim()
+  const groups = [
+    [
+      'Mail',
+      'mail',
+      messages
+        .filter((m) => match(m, v))
+        .map((m) => [
+          m.sub,
+          m.from + ' · ' + accounts[m.acc],
+          'jumpMail(' + m.id + ",document.querySelector('.sheet input').value.trim())",
+        ]),
+    ],
+    [
+      'Calendar',
+      'cal',
+      events
+        .filter((e) => includes(e.title + ' ' + e.place, v))
+        .map((e) => [
+          e.title,
+          fmt(e.date) + ' · ' + e.time,
+          'focusEvent(events[' + events.indexOf(e) + ']);go(2);if(compact())daySheet()',
+        ]),
+    ],
+    [
+      'Modules',
+      'box',
+      modules
+        .filter((m) => includes(m.join(' '), v))
+        .map((m) => [m[0], m[2], 'permissions(' + modules.indexOf(m) + ')']),
+    ],
+  ]
+  $('#results').innerHTML =
+    groups
+      .map(([t, key, rows]) =>
+        rows.length
+          ? '<p class="label">' +
+            t +
+            ' · ' +
+            rows.length +
+            '</p>' +
+            rows
+              .slice(0, v ? 50 : 3)
+              .map(([label, meta, fn]) =>
+                btn(
+                  key,
+                  '<span class="grow"><span class="clip">' +
+                    hi(label, v) +
+                    '</span><small class="clip">' +
+                    hi(meta, v) +
+                    '</small></span>' +
+                    i('right'),
+                  fn,
+                ),
+              )
+              .join('')
+          : '',
+      )
+      .join('') || '<p>No results</p>'
+}
+function phoneTab(n) {
+  closeSheet()
+  tab = n
+  web = -1
+  phoneOpen = false
+  render()
+}
+function notification() {
+  jumpMail(2)
+}
+
+let note = ''
+function drawer() {
+  if (web < 0)
+    return (
+      '<div class="pad scroll"><div class="row between"><h2>Modules</h2>' +
+      btn('store', 'Store', 'storeView()', 'outline') +
+      '</div><p>Installed WebViews · Linden House</p>' +
+      modules
+        .map(([name, k, d], j) =>
+          j
+            ? btn(
+                '',
+                icon(k, j) + '<span class="grow">' + name + '<small>' + d + '</small></span>' + i('right'),
+                'web=' + j + ';render()',
+                'module outline',
+              ).replace('<button', '<button style="width:100%;margin-bottom:7px"')
+            : '',
+        )
+        .join('') +
+      '</div>'
+    )
+  let name = modules[web][0],
+    content = {
+      Calendar: schedule([
+        ...new Set(
+          sorted()
+            .filter((e) => e.date >= today || e.date === cursor)
+            .map((e) => e.date),
+        ),
+      ]),
+      ZeroAggro:
+        '<h2>Webhook activity</h2><p>Deliveries · hooks.zeroaggro.local</p>' +
+        (historyLog.find((s) => s.includes('ZeroAggro')) || 'Waiting for approval') +
+        btn('shield', 'Approvals', 'phoneTab(1)', 'active'),
+      Hausbuch:
+        '<h2>Household expenses</h2><p>December · €348.20</p><div class="line">Electricity · €84.20</div><div class="line">Groceries · €264.00</div>',
+      Cloud:
+        '<h2>Cloud files</h2><p>Sync-point · Up to date</p><div class="line">Lake photos · 24 files</div><div class="line">Invoices · 8 files</div>',
+      'LLM Sorter':
+        '<h2>Local inference</h2><p>Qwen · Ollama · GTX 1070 Ti</p><div class="line">Queue empty</div>',
+      Tailscale: btn('net', '3 devices online', 'network()', 'active'),
+      Notes:
+        '<textarea rows="9" placeholder="Private note" oninput="note=this.value">' + esc(note) + '</textarea>',
+      Backups: '<h2>Nightly snapshots</h2><p>Next run · 02:00</p>',
+    }
+  return `<div class="scroll"><div class="bar row">${btn('left', '', 'web=-1;render()', '', 'Modules')}<h2>${name}</h2></div><div class="pad">${chip('Authenticated WebView', 'shield')}<div style="margin-top:14px">${content[name]}</div>${btn('key', 'Permissions', 'permissions(web)', 'link')}</div></div>`
+}
+async function copyValue(value, label, button) {
+  try {
+    await navigator.clipboard.writeText(value)
+    if (button?.isConnected) {
+      const previous = button.innerHTML
+      button.innerHTML = i('check') + 'Copied'
+      button.disabled = true
+      setTimeout(() => {
+        button.innerHTML = previous
+        button.disabled = false
+      }, 1600)
+    }
+    toast(label + ' copied')
+  } catch {
+    modal(
+      'Copy ' + label.toLowerCase(),
+      '<p>Clipboard access is unavailable. Copy the selected text.</p><input readonly aria-label="' +
+        label +
+        '" value="' +
+        esc(value) +
+        '">',
+    )
+    $('.sheet input').select()
+  }
+}
+function copyCode(button) {
+  return copyValue('482916', 'Code', button)
+}
+function pushAction(key) {
+  push = false
+  if (!messages[2][key]) toggle(2, key)
+  else {
+    render()
+    toast(key === 'arch' ? 'Already archived' : 'Already read')
+  }
+}
+function banner() {
+  const m = messages[2]
+  return `<section class="push" aria-label="HomeCore notification">
+ <button class="jump" data-uri="homecore://mail/msg/2" onclick="notification()"><small>HomeCore · WebSocket · <span class="mono">284 ms</span></small><strong>Forgejo · Login code &nbsp;<span class="pin">482 916</span></strong></button>
+ ${btn('close', '', 'push=false;render()', 'close', 'Dismiss')}
+ <div class="tools">${btn('copy', 'Copy code', 'copyCode(this)', 'primary')}${btn('', 'Mark read', "pushAction('read')")}${btn('', 'Archive', "pushAction('arch')")}</div></section>`
+}
+function android() {
+  return `<section class="android"><div class="phone stack"><div class="status row between">09:41 <span class="row">${i('signal')} 86%</span></div>
+ ${push ? banner() : ''}
+ <div class="grow stack" id="screen">${tab === 2 ? drawer() : tab === 1 ? '<div class="pad scroll"><div class="row between heading"><h2>Approvals</h2>' + btn('history', 'History', 'log()', 'link') + '</div>' + queue() + '</div>' : phoneOpen ? reader() : `<div class="rail stack"><div class="row">${searchField()}${btn('edit', '', 'compose(false)', 'primary', 'Compose')}</div><div class="row" style="margin-top:6px"><select aria-label="Account" onchange="filterBy(+this.value,folder)"><option value="-1">All 30 accounts</option>${accounts.map((a, j) => '<option value="' + j + '" ' + (account === j ? 'selected' : '') + '>' + a + ' · ' + unread(j) + '</option>').join('')}</select><select style="width:110px" aria-label="Folder" onchange="filterBy(account,+this.value)">${folders.map((t, j) => '<option value="' + j + '" ' + (folder === j ? 'selected' : '') + '>' + t + '</option>').join('')}</select></div></div><div class="list scroll grow">${list(true)}</div>`}</div>
+ <div class="bottom row">${['Mail', 'Approvals (' + pending.length + ')', 'Modules'].map((t, n) => btn(['mail', 'shield', 'box'][n], t, 'phoneTab(' + n + ')', tab === n ? 'active' : '')).join('')}</div><div id="mobileOverlay" class="layer"></div></div>
+ <aside class="info"><div class="label row">${i('phone')} Pixel 9 · Companion app</div><h1>HomeCore on Android</h1><p>One private WebSocket connects your phone to Linden House.</p><div class="card">${chip('Connected via Tailscale', 'shield')}<div class="row between" style="margin:12px 0"><b>2FA push</b><small>284 ms · &lt;1s</small></div>${btn('bolt', 'Replay login notification', 'closeSheet();push=true;render()', 'primary')}</div>
+ <div class="line row">${i('left')}Swipe left to archive</div><div class="line row">${i('right')}Swipe right to toggle read status</div><div class="line row">${i('shield')}${pending.length} pending approvals</div><div class="line row">${i('box')}${modules.length - 1} installed WebViews</div></aside></section>`
+}
+go(0)
+</script>
+</body>
+</html>

@@ -1,0 +1,104 @@
+id: core.forest-dusk
+name: Forest Dusk (Default)
+version: 1.0.0
+schema_version: 1
+author: HomeCore
+description: Default emerald-slate HomeCore skin with top navigation, balanced density, and illustrated home hero.
+default_scheme: dark
+
+layout:
+  nav_position: top-bar
+  mobile_nav: bottom-bar
+  shell_width: contained
+  density: balanced
+  master_detail: list-left
+  rail_width: standard
+  sheet_presentation: centered-modal
+  hero_style: illustrated-banner
+
+shape:
+  radius_profile: rounded
+  card_surface: bordered-flat
+  font_family: system-sans
+
+actions:
+  primary:
+    emphasis: solid
+    weight: semibold
+  secondary:
+    emphasis: outline
+    weight: medium
+  ghost:
+    emphasis: ghost
+    weight: medium
+  positive:
+    emphasis: tinted
+    weight: semibold
+  danger_mild:
+    emphasis: outline
+    weight: medium
+  danger_destructive:
+    emphasis: solid
+    weight: bold
+
+schemes:
+  dark:
+    surfaces:
+      base: "#0c1316"
+      bar: "#101a1e"
+      panel: "#162125"
+      raised: "#1b292e"
+      hover: "#213338"
+      selected: "#20372f"
+    borders:
+      default: "#384b50"
+      strong: "#637d7d"
+    text:
+      strong: "#ffffff"
+      default: "#eef3f1"
+      muted: "#a5b7b1"
+    roles:
+      accent: "#55d39a"
+      positive: "#55d39a"
+      warning: "#f5c469"
+      danger: "#ff8c8c"
+      info: "#7ec8ff"
+      ai: "#c7a6ff"
+      category_palette:
+        - "#7ec8ff"
+        - "#c7a6ff"
+        - "#ffb38a"
+        - "#55d39a"
+        - "#ff8fb1"
+        - "#63e0d8"
+        - "#f5c469"
+  light:
+    surfaces:
+      base: "#eef2ed"
+      bar: "#f7f9f6"
+      panel: "#ffffff"
+      raised: "#f2f5f1"
+      hover: "#e6ede7"
+      selected: "#d9ede1"
+    borders:
+      default: "#c3d0c8"
+      strong: "#7c9488"
+    text:
+      strong: "#0d241e"
+      default: "#1a352e"
+      muted: "#425c54"
+    roles:
+      accent: "#0d6b4f"
+      positive: "#0d6b4f"
+      warning: "#8c5206"
+      danger: "#a62b2b"
+      info: "#165c96"
+      ai: "#593b9c"
+      category_palette:
+        - "#165c96"
+        - "#593b9c"
+        - "#9e4816"
+        - "#0d6b4f"
+        - "#9c2855"
+        - "#0c6770"
+        - "#8c5206"

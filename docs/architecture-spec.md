@@ -162,6 +162,21 @@ ui:
 3. **Network Isolation:** Sibling module containers attach to an internal `homecore-net` Docker network. Modules that do **not** declare `network.egress` are placed on an `--internal` (no internet) Docker network—so a pure local module literally cannot phone home.
 4. **Zero-Downtime Updates:** Pull new OCI image → start container → wait for `/healthz` → swap Core's internal reverse proxy route → stop old container. Core never goes down.
 
+### 4.1 Declarative Skin System (`skin.yaml` — Layout + Semantic Roles, Future-Proof)
+The Store also distributes **Skins** alongside Modules, governed by `sdk/manifest-schema/skin.schema.json`:
+* **Strictly Declarative (Zero Code, Zero Raw CSS):** A skin is pure YAML/JSON data—never JavaScript, never HTML templates, never raw CSS injection. A skin cannot alter app behavior, read secrets, or hide security/permission prompts.
+* **Future-Proof Semantic Vocabulary (Never Component-Specific):** Skins never reference specific UI elements like `LogoutButton` or `MailComposeHeader`. Instead, every Core view and every future Store module tags controls using generic semantic roles:
+  * **Action Intents:** `primary`, `secondary`, `ghost`, `positive`, `danger_mild` (logout, reject, discard), `danger_destructive` (permanent delete)
+  * **Surfaces & Roles:** `base`, `bar`, `panel`, `raised`, `hover`, `selected` + `accent`, `positive`, `warning`, `danger`, `info`, `ai`, and `category_palette[]`
+* **Layout Power via Generic Archetypes:** Skins can reshape the entire app layout across Web and Android without knowing anything about individual modules by setting layout archetype rules:
+  * `layout.nav_position` (`top-bar` | `left-rail` | `left-sidebar` | `bottom-dock`)
+  * `layout.mobile_nav` (`bottom-bar` | `floating-pill` | `drawer-only`)
+  * `layout.density` (`compact` | `balanced` | `comfortable`)
+  * `layout.master_detail` (`list-left` | `list-right` | `top-bottom` — e.g. Thunderbird-style horizontal split)
+  * `layout.sheet_presentation` (`centered-modal` | `docked-corner` | `right-drawer`)
+  * `layout.hero_style` (`illustrated-banner` | `compact-strip` | `hidden`)
+* **Automated Safety Floors:** Core's `sdk/go` validator enforces **WCAG AA contrast (≥ 4.5:1)** on every text/surface combination before a skin can be installed or activated.
+
 ---
 
 ## 5. V1 Modules Deep-Dive

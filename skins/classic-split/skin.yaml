@@ -1,0 +1,74 @@
+id: core.classic-split
+name: Classic Workbench
+version: 1.0.0
+schema_version: 1
+author: HomeCore
+description: High-density left-sidebar layout with horizontal top/bottom split panes (Thunderbird-style) and docked corner sheets.
+default_scheme: dark
+
+layout:
+  nav_position: left-sidebar
+  mobile_nav: bottom-bar
+  shell_width: full-bleed
+  density: compact
+  master_detail: top-bottom
+  rail_width: narrow
+  sheet_presentation: docked-corner
+  hero_style: compact-strip
+
+shape:
+  radius_profile: subtle
+  card_surface: bordered-flat
+  font_family: system-sans
+
+actions:
+  primary:
+    emphasis: solid
+    weight: semibold
+  secondary:
+    emphasis: outline
+    weight: medium
+  ghost:
+    emphasis: ghost
+    weight: medium
+  positive:
+    emphasis: solid
+    weight: semibold
+  danger_mild:
+    emphasis: outline
+    weight: medium
+  danger_destructive:
+    emphasis: solid
+    weight: bold
+
+schemes:
+  dark:
+    surfaces:
+      base: "#0b0e12"
+      bar: "#11151b"
+      panel: "#161b22"
+      raised: "#1d242e"
+      hover: "#252e3a"
+      selected: "#262119"
+    borders:
+      default: "#303946"
+      strong: "#59687c"
+    text:
+      strong: "#ffffff"
+      default: "#e9ecf0"
+      muted: "#9ca7b8"
+    roles:
+      accent: "#ff9a55"
+      positive: "#47d694"
+      warning: "#f2c94c"
+      danger: "#ff7b82"
+      info: "#6db3ff"
+      ai: "#b79cff"
+      category_palette:
+        - "#6db3ff"
+        - "#b79cff"
+        - "#ff9a55"
+        - "#47d694"
+        - "#ff7b82"
+        - "#5cd6d6"
+        - "#f2c94c"

@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://homecore.local/schemas/skin.schema.json",
+  "title": "HomeCore Declarative Skin Manifest",
+  "description": "Future-proof, purely declarative skin contract. Skins define semantic role styles and generic layout rules—never module-specific selectors, custom CSS, or executable code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "version", "schema_version", "layout", "shape", "schemes"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+\\.[a-z0-9-]+$",
+      "description": "Namespaced skin ID, e.g. core.forest-dusk or community.obsidian-ember"
+    },
+    "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[a-zA-Z0-9.-]+)?$"
+    },
+    "schema_version": { "type": "integer", "const": 1 },
+    "author": { "type": "string", "maxLength": 80 },
+    "description": { "type": "string", "maxLength": 240 },
+    "default_scheme": { "type": "string", "enum": ["dark", "light"], "default": "dark" },
+
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Generic layout archetype rules applied consistently across Core and all future modules.",
+      "properties": {
+        "nav_position": {
+          "type": "string",
+          "enum": ["top-bar", "left-rail", "left-sidebar", "bottom-dock"],
+          "default": "top-bar"
+        },
+        "mobile_nav": {
+          "type": "string",
+          "enum": ["bottom-bar", "floating-pill", "drawer-only"],
+          "default": "bottom-bar"
+        },
+        "shell_width": {
+          "type": "string",
+          "enum": ["contained", "full-bleed"],
+          "default": "contained"
+        },
+        "density": {
+          "type": "string",
+          "enum": ["compact", "balanced", "comfortable"],
+          "default": "balanced"
+        },
+        "master_detail": {
+          "type": "string",
+          "enum": ["list-left", "list-right", "top-bottom"],
+          "default": "list-left"
+        },
+        "rail_width": {
+          "type": "string",
+          "enum": ["narrow", "standard", "wide"],
+          "default": "standard"
+        },
+        "sheet_presentation": {
+          "type": "string",
+          "enum": ["centered-modal", "docked-corner", "right-drawer"],
+          "default": "centered-modal"
+        },
+        "hero_style": {
+          "type": "string",
+          "enum": ["illustrated-banner", "compact-strip", "hidden"],
+          "default": "illustrated-banner"
+        }
+      }
+    },
+
+    "shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius_profile": {
+          "type": "string",
+          "enum": ["sharp", "subtle", "rounded", "pill"],
+          "default": "rounded"
+        },
+        "card_surface": {
+          "type": "string",
+          "enum": ["bordered-flat", "soft-shadow", "elevated-border"],
+          "default": "bordered-flat"
+        },
+        "font_family": {
+          "type": "string",
+          "enum": ["system-sans", "humanist", "geometric", "monospace-tech"],
+          "default": "system-sans"
+        }
+      }
+    },
+
+    "actions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Semantic action-intent styling rules (never specific button names like LogoutButton).",
+      "properties": {
+        "primary": { "$ref": "#/$defs/actionRule" },
+        "secondary": { "$ref": "#/$defs/actionRule" },
+        "ghost": { "$ref": "#/$defs/actionRule" },
+        "positive": { "$ref": "#/$defs/actionRule" },
+        "danger_mild": { "$ref": "#/$defs/actionRule" },
+        "danger_destructive": { "$ref": "#/$defs/actionRule" }
+      }
+    },
+
+    "schemes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dark"],
+      "properties": {
+        "dark": { "$ref": "#/$defs/colorScheme" },
+        "light": { "$ref": "#/$defs/colorScheme" }
+      }
+    }
+  },
+
+  "$defs": {
+    "hexColor": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "actionRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "emphasis": { "type": "string", "enum": ["solid", "tinted", "outline", "ghost"] },
+        "weight": { "type": "string", "enum": ["medium", "semibold", "bold"] },
+        "radius_override": { "type": "string", "enum": ["inherit", "sharp", "subtle", "rounded", "pill"] }
+      }
+    },
+    "colorScheme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["surfaces", "borders", "text", "roles"],
+      "properties": {
+        "surfaces": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["base", "bar", "panel", "raised", "hover", "selected"],
+          "properties": {
+            "base": { "$ref": "#/$defs/hexColor" },
+            "bar": { "$ref": "#/$defs/hexColor" },
+            "panel": { "$ref": "#/$defs/hexColor" },
+            "raised": { "$ref": "#/$defs/hexColor" },
+            "hover": { "$ref": "#/$defs/hexColor" },
+            "selected": { "$ref": "#/$defs/hexColor" }
+          }
+        },
+        "borders": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default", "strong"],
+          "properties": {
+            "default": { "$ref": "#/$defs/hexColor" },
+            "strong": { "$ref": "#/$defs/hexColor" }
+          }
+        },
+        "text": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["strong", "default", "muted"],
+          "properties": {
+            "strong": { "$ref": "#/$defs/hexColor" },
+            "default": { "$ref": "#/$defs/hexColor" },
+            "muted": { "$ref": "#/$defs/hexColor" }
+          }
+        },
+        "roles": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accent", "positive", "warning", "danger", "info", "ai"],
+          "properties": {
+            "accent": { "$ref": "#/$defs/hexColor" },
+            "positive": { "$ref": "#/$defs/hexColor" },
+            "warning": { "$ref": "#/$defs/hexColor" },
+            "danger": { "$ref": "#/$defs/hexColor" },
+            "info": { "$ref": "#/$defs/hexColor" },
+            "ai": { "$ref": "#/$defs/hexColor" },
+            "category_palette": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/hexColor" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
