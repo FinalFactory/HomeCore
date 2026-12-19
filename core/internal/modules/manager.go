@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -57,7 +58,7 @@ func (m *Manager) DockerAvailable() bool {
 }
 
 // DiscoverLocalManifests scans modules/*/module.yaml on startup and registers/updates them.
-func (m *Manager) DiscoverLocalManifests(ctx context.Context, modulesDir, mailEndpointOverride string) error {
+func (m *Manager) DiscoverLocalManifests(ctx context.Context, modulesDir string, endpoints map[string]string) error {
 	entries, err := os.ReadDir(modulesDir)
 	if err != nil {
 		return nil // optional in container deployments
@@ -77,8 +78,8 @@ func (m *Manager) DiscoverLocalManifests(ctx context.Context, modulesDir, mailEn
 			continue
 		}
 		endpoint := parsed.Runtime.Endpoint
-		if parsed.ID == "core.mail" && mailEndpointOverride != "" {
-			endpoint = mailEndpointOverride
+		if override := endpoints[parsed.ID]; override != "" {
+			endpoint = override
 		}
 		if endpoint == "" {
 			endpoint = fmt.Sprintf("http://localhost:%d", parsed.Runtime.Port)
@@ -230,9 +231,12 @@ func (m *Manager) List(ctx context.Context) []*ModuleRecord {
 	}
 	m.mu.RUnlock()
 
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	var wg sync.WaitGroup
 	for _, rec := range items {
-		rec.Healthy = m.checkHealth(ctx, rec)
+		wg.Go(func() { rec.Healthy = m.checkHealth(ctx, rec) })
 	}
+	wg.Wait()
 	return items
 }
 

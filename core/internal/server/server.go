@@ -18,6 +18,7 @@ import (
 	"github.com/homecore/homecore/core/internal/bus"
 	"github.com/homecore/homecore/core/internal/config"
 	"github.com/homecore/homecore/core/internal/modules"
+	"github.com/homecore/homecore/core/internal/skins"
 	"github.com/homecore/homecore/core/internal/vault"
 	"github.com/homecore/homecore/core/internal/ws"
 	sdk "github.com/homecore/homecore/sdk/go"
@@ -30,6 +31,7 @@ type Server struct {
 	vault   *vault.Vault
 	bus     *bus.Bus
 	authSvc *auth.Service
+	skinMgr *skins.Manager
 	modMgr  *modules.Manager
 	wsHub   *ws.Hub
 	httpCli *http.Client
@@ -43,6 +45,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, v *vault.Vault, b *bus.Bus, modM
 		vault:   v,
 		bus:     b,
 		authSvc: authSvc,
+		skinMgr: skins.New(pool),
 		modMgr:  modMgr,
 		wsHub:   ws.NewHub(authSvc, b.Conn),
 		httpCli: &http.Client{Timeout: 4 * time.Second},
@@ -66,6 +69,9 @@ func (s *Server) Routes() http.Handler {
 	authed := http.NewServeMux()
 	authed.HandleFunc("GET /api/auth/me", s.handleMe)
 	authed.HandleFunc("GET /api/ui/manifest", s.handleUIManifest)
+	authed.HandleFunc("GET /api/skins", s.handleSkins)
+	authed.HandleFunc("POST /api/skins", s.handleInstallSkin)
+	authed.HandleFunc("PUT /api/skins/active", s.handleActiveSkin)
 	authed.HandleFunc("GET /api/modules", s.handleListModules)
 	authed.HandleFunc("POST /api/modules/register", s.handleRegisterModule)
 	authed.HandleFunc("POST /api/modules/{id}/approve", s.handleApproveModule)
@@ -198,7 +204,13 @@ func (s *Server) handleUIManifest(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
+	skin, scheme, err := s.skinMgr.Active(r.Context(), auth.UserFromContext(r.Context()).ID)
+	if err != nil {
+		writeErr(w, 500, "cannot load skin")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"active_skin": skin, "active_scheme": scheme,
 		"app_name": "HomeCore",
 		"nav":      nav,
 		"modules":  mods,
@@ -242,7 +254,7 @@ func (s *Server) handleApproveModule(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.Query(r.Context(), `
 		SELECT id, module_id, title, description, action_type, payload, status, created_at
-		FROM approvals ORDER BY created_at DESC LIMIT 100
+		FROM approvals ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 100
 	`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -279,12 +291,16 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "decision must be 'approved' or 'rejected'")
 		return
 	}
-	_, err := s.db.Exec(r.Context(),
-		`UPDATE approvals SET status = $1, resolved_at = NOW() WHERE id = $2`,
+	tag, err := s.db.Exec(r.Context(),
+		`UPDATE approvals SET status = $1, resolved_at = NOW() WHERE id = $2 AND status = 'pending'`,
 		req.Decision, id,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeErr(w, 409, "approval is no longer pending")
 		return
 	}
 	if env, err := sdk.NewEnvelope(uuid.NewString(), sdk.SubjectApprovalResolved, "core", map[string]string{

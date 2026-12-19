@@ -52,3 +52,16 @@ CREATE TABLE IF NOT EXISTS approvals (
 );
 
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS skins (
+    id TEXT PRIMARY KEY,
+    skin_yaml TEXT NOT NULL,
+    manifest JSONB NOT NULL,
+    installed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    skin_id TEXT NOT NULL REFERENCES skins(id),
+    scheme TEXT NOT NULL CHECK (scheme IN ('dark','light'))
+);
