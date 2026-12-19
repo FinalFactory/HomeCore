@@ -1,0 +1,15 @@
+id: core.tailscale
+name: Tailscale
+version: 0.1.0
+runtime:
+  type: container
+  image: homecore/mod-tailscale:0.1.0
+  endpoint: http://tailscale:8084
+  port: 8084
+  health_path: /healthz
+permissions:
+  secrets: [tailscale_auth_key]
+  network:
+    egress:
+      - description: Tailscale control plane, DERP relays and peer discovery
+        ports: [443, 3478, 41641]
