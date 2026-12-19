@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["category", "labels", "summary", "possible_prompt_injection", "extracted"],
+  "properties": {
+    "category": {"type": "string", "enum": ["package", "invoice", "appointment", "security_code", "newsletter", "personal", "other"]},
+    "labels": {"type": "array", "items": {"type": "string"}},
+    "summary": {"type": "string"},
+    "possible_prompt_injection": {"type": "boolean"},
+    "extracted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["carrier", "tracking_number", "invoice_amount", "appointment"],
+      "properties": {
+        "carrier": {"type": ["string","null"]},
+        "tracking_number": {"type": ["string","null"]},
+        "invoice_amount": {"type": ["number","null"]},
+        "appointment": {
+          "type": ["object","null"],
+          "additionalProperties": false,
+          "required": ["title", "start_iso", "end_iso", "location"],
+          "properties": {
+            "title": {"type": "string"},
+            "start_iso": {"type": "string"},
+            "end_iso": {"type": "string"},
+            "location": {"type": "string"}
+          }
+        }
+      }
+    }
+  }
+}

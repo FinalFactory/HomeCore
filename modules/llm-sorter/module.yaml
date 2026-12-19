@@ -1,0 +1,22 @@
+id: core.llm-sorter
+name: Mail Sorter
+version: 0.1.0
+runtime:
+  type: container
+  image: homecore/mod-llm-sorter:0.1.0
+  endpoint: http://llm-sorter:8083
+  port: 8083
+  health_path: /healthz
+dependencies:
+  database: true
+permissions:
+  api: [mail:read_body, mail:write_labels, approvals:create]
+  events:
+    subscribe: [mail.received]
+    publish: [mail.enriched, mail.suspicious_prompt, approvals.created]
+  secrets: [llm_api_key]
+  network:
+    egress:
+      - description: Configured Ollama or OpenAI-compatible provider
+        ports: [11434, 443]
+        configurable_host: true
