@@ -204,13 +204,7 @@ func (s *Server) handleUIManifest(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	skin, scheme, err := s.skinMgr.Active(r.Context(), auth.UserFromContext(r.Context()).ID)
-	if err != nil {
-		writeErr(w, 500, "cannot load skin")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"active_skin": skin, "active_scheme": scheme,
+	s.writeActive(w, r, map[string]any{
 		"app_name": "HomeCore",
 		"nav":      nav,
 		"modules":  mods,

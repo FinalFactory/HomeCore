@@ -38,7 +38,7 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		tag, err := s.db.Exec(work, `INSERT INTO approvals(id,module_id,title,description,action_type,payload)
+		_, err = s.db.Exec(work, `INSERT INTO approvals(id,module_id,title,description,action_type,payload)
  VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING`, a.ApprovalID, a.ModuleID, a.Title, a.Description, a.ActionType, a.Payload)
 		if err != nil {
 			log.Printf("persist approval: %v", err)
@@ -46,9 +46,8 @@ func (s *Server) Start(ctx context.Context) error {
 			return
 		}
 		// Notify only after commit so a client refresh always sees the new row.
-		if tag.RowsAffected() > 0 {
-			s.wsHub.Broadcast(msg.Subject, msg.Data)
-		}
+		// A module may have already inserted the same proposal.
+		s.wsHub.Broadcast(msg.Subject, msg.Data)
 		_ = msg.Ack()
 	}, nats.Durable("core-approvals"), nats.ManualAck(), nats.AckExplicit())
 	return err

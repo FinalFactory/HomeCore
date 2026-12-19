@@ -44,6 +44,7 @@ func NewHub(authSvc *auth.Service, nc *nats.Conn) *Hub {
 			sdk.SubjectMailUpdated,
 			sdk.SubjectApprovalResolved,
 			sdk.SubjectMailEnriched,
+			sdk.SubjectMailSuspicious,
 			sdk.SubjectModuleLifecycle,
 		} {
 			s := subj
