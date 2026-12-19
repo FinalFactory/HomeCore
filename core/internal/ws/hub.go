@@ -42,7 +42,9 @@ func NewHub(authSvc *auth.Service, nc *nats.Conn) *Hub {
 			sdk.SubjectNotifyPush,
 			sdk.SubjectMailReceived,
 			sdk.SubjectMailUpdated,
-			sdk.SubjectApprovalCreated,
+			sdk.SubjectApprovalResolved,
+			sdk.SubjectMailEnriched,
+			sdk.SubjectMailSuspicious,
 			sdk.SubjectModuleLifecycle,
 		} {
 			s := subj

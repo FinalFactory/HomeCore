@@ -41,11 +41,17 @@ func main() {
 	log.Printf("Embedded NATS JetStream listening at %s", eventBus.Server.ClientURL())
 
 	modMgr := modules.NewManager(pool, cfg.MasterKey, cfg.DockerSock)
-	if err := modMgr.DiscoverLocalManifests(ctx, cfg.ModulesDir, cfg.MailURL); err != nil {
+	if err := modMgr.DiscoverLocalManifests(ctx, cfg.ModulesDir, map[string]string{
+		"core.mail": cfg.MailURL, "core.calendar": cfg.CalendarURL,
+		"core.llm-sorter": cfg.LLMURL, "core.tailscale": cfg.TailscaleURL,
+	}); err != nil {
 		log.Printf("WARN: module discovery: %v", err)
 	}
 
 	srv := server.New(cfg, pool, v, eventBus, modMgr)
+	if err := srv.Start(ctx); err != nil {
+		log.Fatalf("initialize core: %v", err)
+	}
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           srv.Routes(),

@@ -1,3 +1,38 @@
+import type { SkinManifest, Scheme } from './skin';
+
+export interface ActiveSkin {
+  active_skin: SkinManifest;
+  active_scheme: Scheme;
+}
+export interface Manifest extends ActiveSkin {
+  app_name: string;
+  nav: NavEntry[];
+  modules: ModuleRecord[];
+}
+export interface SearchResult {
+  module_id: string;
+  item_id: string;
+  title: string;
+  subtitle?: string;
+  snippet?: string;
+  timestamp: string;
+  deep_link: string;
+}
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  start_iso: string;
+  end_iso: string;
+  location?: string;
+  description?: string;
+}
+export interface Enrichment {
+  category?: string;
+  summary?: string;
+  possible_prompt_injection?: boolean;
+  extracted?: { tracking_number?: string; carrier?: string; invoice_amount?: number };
+}
+
 export interface User {
   id: string;
   username: string;
@@ -20,6 +55,7 @@ export interface ModuleRecord {
   endpoint: string;
   healthy: boolean;
   manifest: {
+    runtime: { resources?: { memory_limit_mb?: number } };
     permissions: {
       api?: string[];
       events?: { subscribe?: string[]; publish?: string[] };
@@ -50,6 +86,8 @@ export interface MailAccount {
   email_address: string;
   color: string;
   provider: string;
+  supports_bcc?: boolean;
+  sender_auth?: { spf: boolean; dkim: boolean; dmarc: boolean };
   imap_host: string;
   imap_port: number;
   smtp_host: string;
@@ -81,6 +119,8 @@ export interface MailMessage {
   received_at: string;
   body_plain?: string;
   body_html?: string;
+  cc_addrs?: string[];
+  enrichment?: Enrichment;
   message_id_hdr?: string;
 }
 
@@ -115,13 +155,32 @@ export const api = {
     req<{ user: User; token: string }>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   logout: () => req('/api/auth/logout', { method: 'POST' }),
 
-  uiManifest: () => req<{ app_name: string; nav: NavEntry[]; modules: ModuleRecord[] }>('/api/ui/manifest'),
+  uiManifest: () => req<Manifest>('/api/ui/manifest'),
+  skins: () => req<ActiveSkin & { skins: SkinManifest[] }>('/api/skins'),
+  activate: (skin_id: string, scheme: Scheme) =>
+    req<ActiveSkin>('/api/skins/active', { method: 'PUT', body: JSON.stringify({ skin_id, scheme }) }),
+  search: (q: string, signal: AbortSignal) =>
+    req<{ results: SearchResult[] }>('/api/search?q=' + encodeURIComponent(q), { signal }),
+  network: () => req<{ state: string; url?: string }>('/m/core.tailscale/status'),
+  events: () => req<{ events: CalendarEvent[] }>('/m/core.calendar/events'),
+  addEvent: (body: Omit<CalendarEvent, 'id'>) =>
+    req('/m/core.calendar/events', { method: 'POST', body: JSON.stringify(body) }),
+  sorter: () => req<{ provider: string }>('/m/core.llm-sorter/status'),
+  classify: (m: MailMessage) =>
+    req<Enrichment>('/m/core.llm-sorter/classify', {
+      method: 'POST',
+      body: JSON.stringify({ subject: m.subject, body: m.body_plain || m.snippet }),
+    }),
   listModules: () => req<{ docker_available: boolean; modules: ModuleRecord[] }>('/api/modules'),
-  approveModule: (id: string) => req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
+  approveModule: (id: string) =>
+    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
 
   listApprovals: () => req<{ approvals: ApprovalItem[] }>('/api/approvals'),
   resolveApproval: (id: string, decision: 'approved' | 'rejected') =>
-    req(`/api/approvals/${encodeURIComponent(id)}/resolve`, { method: 'POST', body: JSON.stringify({ decision }) }),
+    req(`/api/approvals/${encodeURIComponent(id)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
 
   mail: {
     listAccounts: () => req<{ accounts: MailAccount[] }>('/m/core.mail/accounts'),
@@ -131,17 +190,26 @@ export const api = {
       req(`/m/core.mail/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     syncAccount: (id: string) =>
       req(`/m/core.mail/accounts/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
-    listMessages: (params: { q?: string; account_id?: string; view?: string }) => {
-      const qs = new URLSearchParams();
+    listMessages: (params: { q?: string; account_id?: string; view?: string }, signal: AbortSignal) => {
+      const qs = new URLSearchParams({ limit: '200' });
       if (params.q) qs.set('q', params.q);
       if (params.account_id) qs.set('account_id', params.account_id);
       if (params.view) qs.set('view', params.view);
-      return req<{ messages: MailMessage[]; query: string }>(`/m/core.mail/messages?${qs.toString()}`);
+      return req<{ messages: MailMessage[]; query: string }>(`/m/core.mail/messages?${qs.toString()}`, {
+        signal,
+      });
     },
     getMessage: (id: string) => req<MailMessage>(`/m/core.mail/messages/${encodeURIComponent(id)}`),
     patchMessage: (id: string, body: Record<string, unknown>) =>
       req(`/m/core.mail/messages/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
-    send: (body: { account_id: string; to: string[]; subject: string; body_plain: string; in_reply_to?: string }) =>
-      req('/m/core.mail/send', { method: 'POST', body: JSON.stringify(body) }),
+    send: (body: {
+      account_id: string;
+      to: string[];
+      cc: string[];
+      bcc: string[];
+      subject: string;
+      body_plain: string;
+      in_reply_to?: string;
+    }) => req('/m/core.mail/send', { method: 'POST', body: JSON.stringify(body) }),
   },
 };

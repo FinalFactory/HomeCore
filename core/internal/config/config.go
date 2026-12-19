@@ -9,29 +9,37 @@ import (
 )
 
 type Config struct {
-	ListenAddr  string
-	DatabaseURL string
-	MasterKey   []byte
-	NATSHost    string
-	NATSPort    int
-	NATSDataDir string
-	WebDir      string
-	ModulesDir  string
-	DockerSock  string
-	MailURL     string
+	ListenAddr   string
+	DatabaseURL  string
+	MasterKey    []byte
+	NATSHost     string
+	NATSPort     int
+	NATSDataDir  string
+	WebDir       string
+	ModulesDir   string
+	DockerSock   string
+	MailURL      string
+	CalendarURL  string
+	LLMURL       string
+	TailscaleURL string
+	SkinsDir     string
 }
 
 func Load() Config {
 	cfg := Config{
-		ListenAddr:  envOr("HOMECORE_ADDR", ":8080"),
-		DatabaseURL: envOr("DATABASE_URL", "postgres://homecore:homecore@localhost:5432/homecore?sslmode=disable"),
-		NATSHost:    envOr("HOMECORE_NATS_HOST", "0.0.0.0"),
-		NATSPort:    envIntOr("HOMECORE_NATS_PORT", 4222),
-		NATSDataDir: envOr("HOMECORE_NATS_DIR", "./data/nats"),
-		WebDir:      envOr("HOMECORE_WEB_DIR", "../web/dist"),
-		ModulesDir:  envOr("HOMECORE_MODULES_DIR", "../modules"),
-		DockerSock:  envOr("HOMECORE_DOCKER_SOCK", "/var/run/docker.sock"),
-		MailURL:     envOr("HOMECORE_MAIL_URL", "http://localhost:8081"),
+		ListenAddr:   envOr("HOMECORE_ADDR", ":8080"),
+		DatabaseURL:  envOr("DATABASE_URL", "postgres://homecore:homecore@localhost:5432/homecore?sslmode=disable"),
+		NATSHost:     envOr("HOMECORE_NATS_HOST", "0.0.0.0"),
+		NATSPort:     envIntOr("HOMECORE_NATS_PORT", 4222),
+		NATSDataDir:  envOr("HOMECORE_NATS_DIR", "./data/nats"),
+		WebDir:       envOr("HOMECORE_WEB_DIR", "../web/dist"),
+		ModulesDir:   envOr("HOMECORE_MODULES_DIR", "../modules"),
+		DockerSock:   envOr("HOMECORE_DOCKER_SOCK", "/var/run/docker.sock"),
+		CalendarURL:  envOr("HOMECORE_CALENDAR_URL", "http://localhost:8082"),
+		LLMURL:       envOr("HOMECORE_LLM_URL", "http://localhost:8083"),
+		TailscaleURL: envOr("HOMECORE_TAILSCALE_URL", "http://localhost:8084"),
+		SkinsDir:     envOr("HOMECORE_SKINS_DIR", "../skins"),
+		MailURL:      envOr("HOMECORE_MAIL_URL", "http://localhost:8081"),
 	}
 
 	rawKey := os.Getenv("HOMECORE_MASTER_KEY")
