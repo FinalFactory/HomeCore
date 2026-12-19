@@ -1,7 +1,10 @@
-go 1.25
+go 1.27.4
 
 use (
 	./core
+	./modules/calendar
+	./modules/llm-sorter
 	./modules/mail
+	./modules/tailscale
 	./sdk/go
 )

@@ -33,6 +33,9 @@ services:
       HOMECORE_DOCKER_SOCK: /var/run/docker.sock
     volumes:
       - nats_data:/data/nats
+      - ../modules/calendar/module.yaml:/app/modules/calendar/module.yaml:ro
+      - ../modules/llm-sorter/module.yaml:/app/modules/llm-sorter/module.yaml:ro
+      - ../modules/tailscale/module.yaml:/app/modules/tailscale/module.yaml:ro
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - homecore-net
@@ -59,7 +62,73 @@ services:
     networks:
       - homecore-net
 
+  calendar:
+    build:
+      context: ..
+      dockerfile: modules/calendar/Dockerfile
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: core.calendar
+    depends_on:
+      postgres:
+        condition: service_healthy
+      core:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:-homecore}@postgres:5432/homecore?sslmode=disable
+      NATS_URL: nats://core:4222
+    networks: [homecore-net]
+
+  llm-sorter:
+    build:
+      context: ..
+      dockerfile: modules/llm-sorter/Dockerfile
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: core.llm-sorter
+    depends_on:
+      postgres:
+        condition: service_healthy
+      core:
+        condition: service_started
+      mail:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:-homecore}@postgres:5432/homecore?sslmode=disable
+      NATS_URL: nats://core:4222
+      HOMECORE_MAIL_URL: http://mail:8081
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    networks: [homecore-net]
+
+  tailscale:
+    profiles: [tailscale]
+    build:
+      context: ..
+      dockerfile: modules/tailscale/Dockerfile
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: core.tailscale
+    depends_on:
+      core:
+        condition: service_started
+    environment:
+      HOMECORE_CORE_URL: http://core:8080
+      TAILSCALE_AUTH_KEY: ${TAILSCALE_AUTH_KEY:-}
+      TS_STATE_DIR: /data/tailscale
+    volumes:
+      - ts_state:/data/tailscale
+    networks: [homecore-net]
+
 volumes:
+  ts_state:
   pg_data:
   nats_data:
   mail_blobs:
