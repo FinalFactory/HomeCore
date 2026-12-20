@@ -13,8 +13,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import de.homecore.app.push.*
+import de.homecore.app.data.Pairing
 
 class MainActivity : ComponentActivity() {
+    private var pairing by mutableStateOf<Pairing?>(null)
     private var destination by mutableStateOf<Destination?>(null)
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         (application as HomeCore).setPush(allowed)
@@ -26,8 +28,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) destination = DeepLinkParser.parse(intent.dataString)
         val app = application as HomeCore
+        if (savedInstanceState == null || intent.scheme == "homecore-pair") handleLink(intent)
         setContent {
             val session by app.session.collectAsState()
             val enabled by app.pushEnabled.collectAsState()
@@ -42,13 +44,39 @@ class MainActivity : ComponentActivity() {
                 }
                 onPauseOrDispose {}
             }
-            HomeCoreApp(app, session, destination) { destination = null }
+            LaunchedEffect(session) {
+                if (session != null && pairing != null) {
+                    pairing = null
+                    intent.data = null
+                }
+            }
+            HomeCoreApp(app, session, destination, pairing) { destination = null }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        destination = DeepLinkParser.parse(intent.dataString)
+        handleLink(intent)
+    }
+
+    private fun handleLink(intent: Intent) {
+        if (intent.scheme == "homecore-pair") {
+            val link = Pairing.parse(intent.dataString)
+            when {
+                link == null -> Toast.makeText(this, "Invalid pairing link", Toast.LENGTH_LONG).show()
+                (application as HomeCore).session.value != null ->
+                    Toast.makeText(this, "Sign out before pairing another account.", Toast.LENGTH_LONG).show()
+                else -> {
+                    destination = null
+                    pairing = link
+                    return
+                }
+            }
+            intent.data = null
+        } else {
+            pairing = null
+            destination = DeepLinkParser.parse(intent.dataString)
+        }
     }
 }

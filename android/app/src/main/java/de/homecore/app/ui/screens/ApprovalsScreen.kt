@@ -47,15 +47,7 @@ fun ApprovalsScreen(session: Session, approvals: List<Approval>, focus: String?)
                     Text(item.description, color = skin.colors.textBody)
                     if (item.actionType == "calendar.create_event") {
                         val event = item.payload as? JsonObject
-                        fun field(key: String) = event?.string(key)?.takeIf(String::isNotBlank) ?: "Not specified"
-                        fun time(key: String) = runCatching {
-                            OffsetDateTime.parse(field(key)).atZoneSameInstant(ZoneId.systemDefault())
-                                .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM))
-                        }.getOrElse { field(key) }
-                        Text("Title · " + field("title"))
-                        Text("Starts · " + time("start_iso"))
-                        Text("Ends · " + time("end_iso"))
-                        Text("Location · " + field("location"))
+                        AppointmentPreview(event)
                     }
                     if (failed) Text("Could not resolve. Refresh and retry.", color = skin.colors.danger)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -66,4 +58,17 @@ fun ApprovalsScreen(session: Session, approvals: List<Approval>, focus: String?)
             }
         }
     }
+}
+
+@Composable
+fun AppointmentPreview(event: JsonObject?) {
+    fun field(key: String) = event?.string(key)?.takeIf(String::isNotBlank) ?: "Not specified"
+    fun time(key: String) = runCatching {
+        OffsetDateTime.parse(field(key)).atZoneSameInstant(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM))
+    }.getOrElse { field(key) }
+    Text("Title · " + field("title"))
+    Text("Starts · " + time("start_iso"))
+    Text("Ends · " + time("end_iso"))
+    Text("Location · " + field("location"))
 }

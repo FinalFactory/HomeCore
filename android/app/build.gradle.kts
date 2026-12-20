@@ -21,6 +21,7 @@ fun releaseCode(version: String): Int {
 android {
     namespace = "de.homecore.app"
     compileSdk = 35
+    sourceSets["androidTest"].assets.srcDir("schemas")
 
     defaultConfig {
         applicationId = "de.homecore.app"
@@ -69,6 +70,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.7.2")
     ksp("androidx.room:room-compiler:2.7.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jsoup:jsoup:1.21.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")

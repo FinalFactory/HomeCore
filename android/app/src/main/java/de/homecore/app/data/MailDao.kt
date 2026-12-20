@@ -11,20 +11,28 @@ interface MailDao {
     @Query("""
         SELECT m.* FROM MailEntity m
         WHERE (:account IS NULL OR accountId = :account)
-          AND folder = 'INBOX' AND archived = :archive
+          AND deleted = (:view = 'trash')
+          AND ( :view IN ('all', 'trash')
+             OR (:view = 'inbox' AND folder = 'INBOX' AND NOT archived)
+             OR (:view = 'starred' AND starred)
+             OR (:view = 'sent' AND folder = 'SENT')
+             OR (:view = 'archived' AND archived) )
           AND (:term = '' OR m.id IN (:remoteMatches) OR
               instr(lower(subject || ' ' || sender || ' ' || name || ' ' || accountEmail ||
-                ' ' || snippet), lower(:term)) > 0 OR EXISTS (
+                ' ' || recipients || ' ' || snippet), lower(:term)) > 0 OR EXISTS (
                   SELECT 1 FROM MailBody b WHERE b.id = m.id AND instr(lower(b.plain), lower(:term)) > 0
               ))
-        ORDER BY julianday(received) DESC
+        ORDER BY julianday(received) DESC, id DESC
     """)
-    fun search(account: String?, archive: Boolean, term: String, remoteMatches: List<String>): Flow<List<MailEntity>>
+    fun search(account: String?, view: String, term: String, remoteMatches: List<String>): Flow<List<MailEntity>>
+
+    @Query("SELECT deleted FROM MailEntity WHERE id = :id")
+    suspend fun isDeleted(id: String): Boolean?
 
     @Query("SELECT * FROM MailEntity WHERE id = :id")
     fun message(id: String): Flow<MailEntity?>
 
-    @Query("""SELECT b.id, b.plain, b.header, b.authentication, coalesce(e.text, b.extraction) AS extraction
+    @Query("""SELECT b.id, b.plain, b.header, b.authentication, b.html, b.cc, b.attachments, coalesce(e.text, b.extraction) AS extraction
         FROM MailBody b LEFT JOIN Extraction e ON b.id = e.id WHERE b.id = :id""")
     fun body(id: String): Flow<MailBody?>
 
@@ -60,6 +68,7 @@ interface MailDao {
         pruneBodies()
     }
 
-    @Query("UPDATE MailEntity SET read = coalesce(:read, read), archived = coalesce(:archived, archived) WHERE id = :id")
-    suspend fun flags(id: String, read: Boolean?, archived: Boolean?)
+    @Query("""UPDATE MailEntity SET read = coalesce(:read, read), archived = coalesce(:archived, archived),
+        starred = coalesce(:starred, starred), deleted = coalesce(:deleted, deleted) WHERE id = :id""")
+    suspend fun flags(id: String, read: Boolean?, archived: Boolean?, starred: Boolean?, deleted: Boolean?)
 }

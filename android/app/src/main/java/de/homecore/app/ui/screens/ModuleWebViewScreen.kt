@@ -16,8 +16,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import de.homecore.app.Session
 import de.homecore.app.data.*
-import de.homecore.app.ui.theme.HomeCoreType
+import de.homecore.app.ui.theme.*
+import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+internal fun HomeCoreSkin.skinMessage(): String = buildJsonObject {
+    put("type", "homecore:skin")
+    put("scheme", if (light) "light" else "dark")
+    putJsonObject("vars") {
+        with(colors) {
+            mapOf("surface-base" to surfaceBase, "surface-bar" to surfaceBar, "surface-panel" to surfacePanel,
+                "surface-raised" to surfaceRaised, "surface-hover" to surfaceHover, "surface-selected" to surfaceSelected,
+                "border" to border, "border-strong" to borderStrong, "text" to text, "text-strong" to textStrong,
+                "text-muted" to textMuted, "text-body" to textBody, "accent" to accent, "on-accent" to onAccent,
+                "positive" to success, "warning" to warning, "danger" to danger, "info" to info, "ai" to ai
+            ).forEach { (name, value) -> put("--$name", value.cssHex()) }
+            repeat(12) { put("--hue-$it", palette[it % palette.size].cssHex()) }
+        }
+    }
+}.toString()
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -37,6 +54,13 @@ fun ModuleWebViewScreen(session: Session, module: Module, back: () -> Unit) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var external by remember { mutableStateOf<okhttp3.HttpUrl?>(null) }
+    val tokens by rememberUpdatedState(LocalSkin.current.skinMessage())
+    fun applySkin(view: WebView) {
+        if (view.url?.toHttpUrlOrNull()?.sameOrigin(origin) == true) {
+            view.evaluateJavascript("window.postMessage($tokens, window.location.origin)", null)
+        }
+    }
+    LaunchedEffect(tokens) { webView?.let(::applySkin) }
     BackHandler(enabled = canGoBack) { webView?.goBack() }
     external?.let { link ->
         AlertDialog(onDismissRequest = { external = null },
@@ -66,6 +90,7 @@ fun ModuleWebViewScreen(session: Session, module: Module, back: () -> Unit) {
                 cacheMode = WebSettings.LOAD_NO_CACHE
             }
             webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) = applySkin(view)
                 private fun blocked(request: WebResourceRequest) =
                     request.url.toString().toHttpUrlOrNull()?.sameOrigin(origin) != true
                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
