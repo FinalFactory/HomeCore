@@ -4,22 +4,34 @@ import { api } from './src/api.ts';
 import {
   canDeletePasskey,
   canRemovePassword,
+  clock,
+  configChanges,
+  configFields,
+  defaultCoreContainer,
+  deviceKind,
   egressSummary,
+  formatUptime,
   frameable,
   greeting,
   hrefFor,
+  imageRef,
   installEnv,
   installFields,
   liveUpdates,
+  logLines,
   modulePath,
   moduleState,
   partitionModules,
   payloadFields,
+  recoveryCommands,
   relativeTime,
   routeFor,
   sameRoute,
   searchTarget,
+  secondsLeft,
+  validContainerName,
 } from './src/client.ts';
+import { encodeQr, maxQrVersion, qrCapacity, qrPath, qrQuietZone } from './src/qr.ts';
 import { controlBorder, skinMessage } from './src/skin.ts';
 
 const home = { page: 'home' };
@@ -278,6 +290,36 @@ test('account calls keep their methods and bodies', async () => {
   assert.deepEqual(calls[3].body, { skin_id: 'core.classic-split', scheme: 'dark' });
 });
 
+test('pairing and session calls hit the documented endpoints', async () => {
+  const calls = recordFetch({});
+  await api.pairCreate();
+  await api.listSessions();
+  await api.revokeSession('a/b');
+  assert.deepEqual(
+    calls.map((c) => c.method + ' ' + c.path),
+    ['POST /api/auth/pair/create', 'GET /api/auth/sessions', 'DELETE /api/auth/sessions/a%2Fb'],
+  );
+  assert.equal(calls[0].body, undefined, 'creating a code sends nothing: Core pairs the signed-in user');
+});
+
+test('module configuration and logs hit the documented endpoints', async () => {
+  const calls = recordFetch({});
+  await api.moduleConfig('core.mail');
+  await api.updateModuleConfig('core.mail', { MAIL_INITIAL_SYNC_DAYS: '14', OLLAMA_URL: null });
+  await api.moduleLogs('core.mail');
+  await api.moduleLogs('community/notes', 500);
+  assert.deepEqual(
+    calls.map((c) => c.method + ' ' + c.path),
+    [
+      'GET /api/modules/core.mail/config',
+      'PUT /api/modules/core.mail/config',
+      'GET /api/modules/core.mail/logs?tail=120',
+      'GET /api/modules/community%2Fnotes/logs?tail=500',
+    ],
+  );
+  assert.deepEqual(calls[1].body, { env: { MAIL_INITIAL_SYNC_DAYS: '14', OLLAMA_URL: null } });
+});
+
 // --- Modules ---------------------------------------------------------------
 
 test('available modules are the store catalog; everything else is installed', () => {
@@ -343,6 +385,93 @@ test('egress is summarised from the manifest permissions', () => {
   assert.equal(egressSummary(m), 'IMAP servers (993, 465) · Ollama');
 });
 
+const sorterConfig = {
+  module_id: 'core.llm-sorter',
+  image: 'ghcr.io/homecore/llm-sorter:1.2.0',
+  env: { OLLAMA_URL: 'http://ollama:11434', OLLAMA_MODEL: 'qwen3.5:4b' },
+  secrets: { LLM_API_KEY: { configured: true } },
+  keys: ['LLM_API_KEY', 'OLLAMA_MODEL', 'OLLAMA_URL', 'OPENAI_BASE_URL'],
+  overridden: ['OLLAMA_URL', 'LLM_API_KEY'],
+  free_form: false,
+};
+
+test('the local model placeholder names the default Core ships', () => {
+  assert.equal(installFields('core.llm-sorter').find((f) => f.env === 'OLLAMA_MODEL').placeholder, 'qwen3.5:4b');
+});
+
+test('configuration fields keep the install order and never carry a secret value', () => {
+  const fields = configFields('core.llm-sorter', sorterConfig);
+  assert.deepEqual(fields.map((f) => f.env), ['OLLAMA_URL', 'OLLAMA_MODEL', 'OPENAI_BASE_URL', 'LLM_API_KEY']);
+  assert.deepEqual(
+    fields.map((f) => [f.value, f.secret, f.configured, f.overridden]),
+    [
+      ['http://ollama:11434', false, false, true],
+      ['qwen3.5:4b', false, false, false],
+      ['', false, false, false],
+      ['', true, true, true],
+    ],
+  );
+  assert.equal(fields[0].label, 'Ollama URL');
+});
+
+test('a free-form module lists what it has, by name', () => {
+  const fields = configFields('community.notes', {
+    module_id: 'community.notes',
+    image: 'ghcr.io/you/notes:latest',
+    env: { ZED: '1', ALPHA: 'a' },
+    secrets: { API_TOKEN: { configured: true } },
+    keys: [],
+    overridden: ['ZED', 'ALPHA', 'API_TOKEN'],
+    free_form: true,
+  });
+  assert.deepEqual(fields.map((f) => [f.env, f.label, f.secret]), [
+    ['ALPHA', 'ALPHA', false],
+    ['API_TOKEN', 'API_TOKEN', true],
+    ['ZED', 'ZED', false],
+  ]);
+});
+
+test('a configuration save sends only what changed', () => {
+  const fields = configFields('core.llm-sorter', sorterConfig);
+  const changes = (values, reset = [], added = []) => configChanges(fields, values, reset, added);
+  assert.deepEqual(changes({}), { env: {} }, 'an untouched form changes nothing');
+  assert.deepEqual(changes({ OLLAMA_MODEL: ' llama3 ' }).env, { OLLAMA_MODEL: 'llama3' });
+  assert.deepEqual(changes({ OLLAMA_MODEL: 'qwen3.5:4b' }).env, {}, 'retyping the same value is no change');
+  assert.deepEqual(changes({ OLLAMA_URL: ' ' }).env, { OLLAMA_URL: null }, 'a cleared field goes back to the default');
+  assert.deepEqual(changes({ LLM_API_KEY: '' }).env, {}, 'a blank secret keeps the stored one');
+  assert.deepEqual(changes({ LLM_API_KEY: 'sk-new' }).env, { LLM_API_KEY: 'sk-new' });
+  assert.deepEqual(changes({ LLM_API_KEY: 'sk-new' }, ['LLM_API_KEY']).env, { LLM_API_KEY: null }, 'reset wins');
+  assert.deepEqual(changes({}, [], [['EXTRA_FLAG', ' 1 '], ['', '']]).env, { EXTRA_FLAG: '1' });
+  assert.deepEqual(changes({ OLLAMA_MODEL: 'x' }, [], [['bad key', 'v']]), { env: {}, invalid: 'bad key' });
+});
+
+test('an image reference is shown as its name and tag', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  assert.deepEqual(imageRef('ghcr.io/homecore/homecore-mail:0.2.0'), { name: 'homecore-mail', tag: '0.2.0' });
+  assert.deepEqual(imageRef('nginx'), { name: 'nginx', tag: 'latest' });
+  assert.deepEqual(imageRef('localhost:5000/mail'), { name: 'mail', tag: 'latest' }, 'a registry port is not a tag');
+  assert.deepEqual(imageRef(' registry.example:5000/team/mail:1.0 '), { name: 'mail', tag: '1.0' });
+  assert.deepEqual(imageRef('ghcr.io/x/mail@' + digest), { name: 'mail', tag: 'sha256:aaaaaaaaaaaa' });
+  assert.deepEqual(imageRef('ghcr.io/x/mail:1.0@' + digest), { name: 'mail', tag: 'sha256:aaaaaaaaaaaa' });
+  assert.deepEqual(imageRef(digest), { name: '', tag: 'sha256:aaaaaaaaaaaa' });
+  for (const empty of [undefined, '', '  ']) assert.equal(imageRef(empty), undefined);
+});
+
+test('log output splits into lines with the engine timestamp set apart', () => {
+  assert.deepEqual(
+    logLines('2026-12-20T10:00:00.123456789Z started\n2026-12-20T11:00:01.5+01:00 next\n\nplain line\n'),
+    [
+      { time: '2026-12-20T10:00:00Z', text: 'started' },
+      { time: '2026-12-20T11:00:01+01:00', text: 'next' },
+      { time: '', text: '' },
+      { time: '', text: 'plain line' },
+    ],
+  );
+  assert.deepEqual(logLines('2026-12-20T10:00:00Z'), [{ time: '2026-12-20T10:00:00Z', text: '' }]);
+  assert.deepEqual(logLines(''), []);
+  assert.deepEqual(logLines('\n'), []);
+});
+
 // --- Account safety --------------------------------------------------------
 
 test('the last way to sign in can never be removed', () => {
@@ -352,6 +481,171 @@ test('the last way to sign in can never be removed', () => {
   assert.equal(canRemovePassword(0, true), false);
   assert.equal(canRemovePassword(1, true), true);
   assert.equal(canRemovePassword(1, false), false, 'no password to remove');
+});
+
+// --- Devices ---------------------------------------------------------------
+
+test('a pairing countdown rounds up, stops at zero and reads as m:ss', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z');
+  const at = (ms) => new Date(now + ms).toISOString();
+  assert.equal(secondsLeft(at(300_000), now), 300);
+  assert.equal(secondsLeft(at(299_200), now), 300, 'a started second still counts');
+  assert.equal(secondsLeft(at(1), now), 1);
+  assert.equal(secondsLeft(at(0), now), 0);
+  assert.equal(secondsLeft(at(-5000), now), 0, 'an expired code never goes negative');
+  assert.equal(secondsLeft(undefined, now), 0);
+  assert.equal(secondsLeft('not a date', now), 0);
+  assert.deepEqual([300, 61, 9, 0, -3].map(clock), ['5:00', '1:01', '0:09', '0:00', '0:00']);
+});
+
+test('a session label picks the device icon', () => {
+  for (const phone of ['Pixel 9', 'HomeCore Android', 'Paired device', 'Safari on iPhone', 'iOS app'])
+    assert.equal(deviceKind(phone), 'phone', phone);
+  for (const desktop of ['Firefox on Windows', 'Chrome on macOS', 'Web browser', ''])
+    assert.equal(deviceKind(desktop), 'desktop', desktop);
+});
+
+test('recovery commands are safe to paste whatever the names contain', () => {
+  const commands = recoveryCommands(' my_core ', 'flo').map((c) => c.command);
+  assert.deepEqual(commands, [
+    'docker exec -it my_core /app/homecore auth list-users',
+    'docker exec -it my_core /app/homecore auth reset-passkey --username flo',
+    'docker exec -it my_core /app/homecore auth reset-password --username flo',
+    'docker exec -it my_core /app/homecore auth clear-passkeys --username flo',
+    'docker logs --tail 200 my_core',
+    'docker restart my_core',
+  ]);
+  for (const hostile of ['core; rm -rf /', '$(reboot)', 'a b', '-rm', ''])
+    assert.equal(recoveryCommands(hostile, 'flo')[5].command, 'docker restart ' + defaultCoreContainer, hostile);
+  assert.ok(recoveryCommands('core', "o'brien x")[1].command.endsWith(`--username 'o'\\''brien x'`));
+  assert.ok(recoveryCommands('core', '$(id)')[1].command.endsWith(`--username '$(id)'`));
+  assert.deepEqual(['homecore-core-1', ' core.1 ', '', '-bad', 'a b', 'x'.repeat(129)].map(validContainerName), [
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+  ]);
+});
+
+// --- QR code ---------------------------------------------------------------
+
+// Checked against an independent reader when the encoder was written: this
+// matrix decodes back to `pairLink` at error correction level M.
+const pairLink = 'homecore-pair://home.example:8080?code=ABCD-EFGH';
+const pairLinkCode = [
+  '#######.#...#...#.#..#..#.#######',
+  '#.....#.#..##....#.##.#.#.#.....#',
+  '#.###.#.#..#....###.##.##.#.###.#',
+  '#.###.#...#.#..#...#....#.#.###.#',
+  '#.###.#.##...###.##.#..#..#.###.#',
+  '#.....#..####....#..####..#.....#',
+  '#######.#.#.#.#.#.#.#.#.#.#######',
+  '.........#..###....##............',
+  '#..#######.....#.#.#..##.#..#.###',
+  '.#..##.#.###...##..##.##...###.#.',
+  '.#.#..###..#..#####...##.#.##...#',
+  '##..##...#....#..#..#.####..#.#..',
+  '###.#.#.###..#########..#.#..#.##',
+  '..#.##.....#....##.#.#.####..#.#.',
+  '.#..###...#.###.#.#.....#...##...',
+  '.###.......#.#.#..##.....######.#',
+  '.#..###.#.#.#......##..##.#.##...',
+  '#.##.....###.#.#..###.#...###..##',
+  '#.#####.#.##.####..#...#.##...###',
+  '#.####.#....###.####..#.#.#######',
+  '..#####....#.#......##..#..#...##',
+  '#.####....###.#.#.#.###...###.#..',
+  '#...#.####.###.####...##.#.#...##',
+  '#.###...#..###..##......##.##.#..',
+  '####.###.####..##..##..#######.##',
+  '........#...#.###.#..#..#...###..',
+  '#######.###..#.##.#######.#.####.',
+  '#.....#.#..#.##.#..#..###...###.#',
+  '#.###.#.#.#.#.##.#####.#######..#',
+  '#.###.#.#..#.#......######.....##',
+  '#.###.#..#.#....##..#####...#..##',
+  '#.....#..###.#.##.......#########',
+  '#######.##...##..#.....######....',
+];
+const drawn = (qr) => qr.modules.map((row) => row.map((dark) => (dark ? '#' : '.')).join(''));
+
+/** Both copies of the 15 format bits, unmasked. */
+function formatInfo(qr) {
+  const at = (x, y) => (qr.modules[y][x] ? 1 : 0);
+  const first = [];
+  const second = [];
+  for (let i = 0; i <= 5; i++) first.push(at(8, i));
+  first.push(at(8, 7), at(8, 8), at(7, 8));
+  for (let i = 9; i <= 14; i++) first.push(at(14 - i, 8));
+  for (let i = 0; i <= 7; i++) second.push(at(qr.size - 1 - i, 8));
+  for (let i = 8; i <= 14; i++) second.push(at(8, qr.size - 15 + i));
+  return [first, second].map((bits) => bits.reduce((sum, bit, i) => sum | (bit << i), 0) ^ 0x5412);
+}
+
+test('a pairing link encodes to the QR code a reader decoded', () => {
+  const qr = encodeQr(pairLink);
+  assert.equal(qr.version, 4);
+  assert.equal(qr.size, 33);
+  assert.deepEqual(drawn(qr), pairLinkCode);
+});
+
+test('every QR version carries its finder, timing and format patterns', () => {
+  const finder = ['#######', '#.....#', '#.###.#', '#.###.#', '#.###.#', '#.....#', '#######'];
+  for (let version = 1; version <= maxQrVersion; version++) {
+    const qr = encodeQr('x'.repeat(qrCapacity(version)));
+    const rows = drawn(qr);
+    const n = qr.size;
+    assert.equal(qr.version, version);
+    assert.equal(n, 17 + 4 * version);
+    assert.ok(rows.length === n && rows.every((row) => row.length === n), 'square');
+    for (const [x, y] of [[0, 0], [n - 7, 0], [0, n - 7]])
+      assert.deepEqual(rows.slice(y, y + 7).map((row) => row.slice(x, x + 7)), finder, `finder at ${x},${y} of version ${version}`);
+    for (let i = 8; i < n - 8; i++) {
+      assert.equal(rows[6][i], i % 2 ? '.' : '#', 'horizontal timing');
+      assert.equal(rows[i][6], i % 2 ? '.' : '#', 'vertical timing');
+    }
+    assert.equal(rows[n - 8][8], '#', 'the dark module');
+
+    const [first, second] = formatInfo(qr);
+    assert.equal(first, second, 'both format copies agree');
+    const data = first >>> 10;
+    let remainder = data;
+    for (let i = 0; i < 10; i++) remainder = (remainder << 1) ^ ((remainder >>> 9) * 0x537);
+    assert.equal(first & 0x3ff, remainder, 'the format bits are a valid BCH codeword');
+    assert.equal(data >>> 3, 0, 'error correction level M');
+  }
+});
+
+test('the QR version follows the byte length, and too much text is refused', () => {
+  assert.deepEqual(
+    Array.from({ length: maxQrVersion }, (_, i) => qrCapacity(i + 1)),
+    [14, 26, 42, 62, 84, 106, 122, 152, 180, 213],
+  );
+  for (let version = 1; version < maxQrVersion; version++)
+    assert.equal(encodeQr('y'.repeat(qrCapacity(version) + 1)).version, version + 1);
+  assert.equal(encodeQr('ü'.repeat(7)).version, 1, '14 bytes of UTF-8 fit version 1');
+  assert.equal(encodeQr('ü'.repeat(8)).version, 2, 'length is counted in bytes, not characters');
+  assert.equal(encodeQr('').version, 1);
+  assert.equal(encodeQr('z'.repeat(qrCapacity(maxQrVersion) + 1)), undefined);
+});
+
+test('different text gives a different code, the same text the same one', () => {
+  const other = encodeQr(pairLink.replace('ABCD-EFGH', 'ABCD-EFGJ'));
+  assert.notDeepEqual(drawn(other), pairLinkCode);
+  assert.deepEqual(drawn(encodeQr(pairLink)), pairLinkCode);
+});
+
+test('the SVG path draws one rectangle per run of dark modules inside the quiet zone', () => {
+  const qr = { size: 3, version: 0, modules: [[true, true, false], [false, false, false], [true, false, true]] };
+  assert.deepEqual(qrPath(qr), { d: 'M4 4h2v1h-2zM4 6h1v1h-1zM6 6h1v1h-1z', box: 3 + 2 * qrQuietZone });
+  assert.deepEqual(qrPath(qr, 0), { d: 'M0 0h2v1h-2zM0 2h1v1h-1zM2 2h1v1h-1z', box: 3 });
+  const real = qrPath(encodeQr(pairLink));
+  assert.equal(real.box, 33 + 8);
+  const dark = pairLinkCode.join('').split('#').length - 1;
+  const widths = [...real.d.matchAll(/h(\d+)v1/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+  assert.equal(widths, dark, 'the runs cover every dark module exactly once');
 });
 
 // --- Presentation ----------------------------------------------------------
@@ -385,6 +679,17 @@ test('relative time reads naturally and ignores bad input', () => {
   assert.match(ago(90 * day), /2026/);
   assert.equal(relativeTime(undefined, now), '');
   assert.equal(relativeTime('not a date', now), '');
+});
+
+test('uptime shows its two largest units', () => {
+  const minute = 60,
+    hour = 60 * minute,
+    day = 24 * hour;
+  assert.deepEqual(
+    [0, 59, 10 * minute, hour, 5 * hour + 12 * minute + 40, day, 3 * day + 4 * hour + 59 * minute].map(formatUptime),
+    ['under a minute', 'under a minute', '10 min', '1 h', '5 h 12 min', '1 d', '3 d 4 h'],
+  );
+  for (const missing of [undefined, -1, NaN, Infinity]) assert.equal(formatUptime(missing), '', String(missing));
 });
 
 test('approval payloads preview their scalar fields with readable labels', () => {

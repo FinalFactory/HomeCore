@@ -1,4 +1,4 @@
-import type { EgressRule, ModuleRecord, NavEntry, SearchResult } from './api';
+import type { EgressRule, ModuleConfig, ModuleRecord, NavEntry, SearchResult } from './api';
 
 // --- Routing ---------------------------------------------------------------
 // Core owns four kinds of page. Everything a module shows lives in a frame.
@@ -192,7 +192,7 @@ const installFieldsByModule: Record<string, InstallField[]> = {
   'core.mail': [{ env: 'MAIL_INITIAL_SYNC_DAYS', label: 'Initial sync window (days)', placeholder: '30' }],
   'core.llm-sorter': [
     { env: 'OLLAMA_URL', label: 'Ollama URL', placeholder: 'http://host.docker.internal:11434' },
-    { env: 'OLLAMA_MODEL', label: 'Ollama model', placeholder: 'qwen2.5:7b' },
+    { env: 'OLLAMA_MODEL', label: 'Ollama model', placeholder: 'qwen3.5:4b' },
     { env: 'OPENAI_BASE_URL', label: 'OpenAI-compatible base URL', placeholder: 'https://api.openai.com' },
     { env: 'LLM_API_KEY', label: 'LLM API key', secret: true, hint: 'Only needed for a cloud provider.' },
   ],
@@ -226,6 +226,117 @@ export function installEnv(entries: [key: string, value: string][]): { env: Reco
   return { env };
 }
 
+export interface ConfigField extends InstallField {
+  /** The value in effect; always empty for a secret, which Core never sends. */
+  value: string;
+  secret: boolean;
+  /** A secret that has a value stored. */
+  configured: boolean;
+  /** Set by an administrator rather than left to Core's default. */
+  overridden: boolean;
+}
+
+/**
+ * The fields of a running module's configuration: the known ones in their
+ * install order with their labels, then anything else by name.
+ */
+export function configFields(moduleId: string, cfg: ModuleConfig): ConfigField[] {
+  const known = installFields(moduleId) ?? [];
+  const present = cfg.free_form ? [...Object.keys(cfg.env), ...Object.keys(cfg.secrets)] : cfg.keys;
+  const rank = (key: string) => {
+    const at = known.findIndex((field) => field.env === key);
+    return at < 0 ? known.length : at;
+  };
+  return [...new Set(present)]
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+    .map((key) => {
+      const secret = key in cfg.secrets;
+      return {
+        ...(known.find((field) => field.env === key) ?? { env: key, label: key }),
+        value: secret ? '' : (cfg.env[key] ?? ''),
+        secret,
+        configured: secret && cfg.secrets[key].configured,
+        overridden: cfg.overridden.includes(key),
+      };
+    });
+}
+
+/**
+ * Builds the body of a configuration save from what the form holds. Only real
+ * changes are sent: a string sets a variable, `null` removes it so Core's
+ * default applies again. A blank secret is left out, because the form never
+ * knew its value; removing one is an explicit reset.
+ */
+export function configChanges(
+  fields: ConfigField[],
+  values: Record<string, string>,
+  reset: string[],
+  added: [key: string, value: string][] = [],
+): { env: Record<string, string | null>; invalid?: string } {
+  const env: Record<string, string | null> = {};
+  for (const field of fields) {
+    if (reset.includes(field.env)) {
+      env[field.env] = null;
+      continue;
+    }
+    const value = (values[field.env] ?? field.value).trim();
+    if (field.secret) {
+      if (value) env[field.env] = value;
+    } else if (value !== field.value) {
+      env[field.env] = value || null;
+    }
+  }
+  for (const [rawKey, rawValue] of added) {
+    const key = rawKey.trim();
+    const value = rawValue.trim();
+    if (!key && !value) continue;
+    if (!envKeyPattern.test(key)) return { env: {}, invalid: key || '(empty name)' };
+    if (value) env[key] = value;
+  }
+  return { env };
+}
+
+export interface ImageRef {
+  /** The repository's last path segment, e.g. `homecore-mail`. Empty for a bare image id. */
+  name: string;
+  /** The tag, or a shortened digest when the image is pinned or untagged. */
+  tag: string;
+}
+
+const shortDigest = (digest: string) => digest.replace(/^(sha256:[0-9a-f]{12})[0-9a-f]*$/i, '$1');
+
+/** Splits a container image reference into the two parts worth showing in a list. */
+export function imageRef(image: string | undefined): ImageRef | undefined {
+  const ref = image?.trim();
+  if (!ref) return;
+  if (/^sha256:[0-9a-f]+$/i.test(ref)) return { name: '', tag: shortDigest(ref) };
+  const at = ref.indexOf('@');
+  const repoAndTag = at < 0 ? ref : ref.slice(0, at);
+  const slash = repoAndTag.lastIndexOf('/');
+  const colon = repoAndTag.lastIndexOf(':'); // a colon before the last slash is a registry port
+  const repo = colon > slash ? repoAndTag.slice(0, colon) : repoAndTag;
+  const tag = at >= 0 ? shortDigest(ref.slice(at + 1)) : colon > slash ? repoAndTag.slice(colon + 1) : 'latest';
+  return { name: repo.slice(slash + 1), tag };
+}
+
+export interface LogLine {
+  /** ISO instant the engine recorded for the line, or '' when it carries none. */
+  time: string;
+  text: string;
+}
+
+const logStamp = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2}) ?/;
+
+/** Splits container log output into lines, separating the engine's timestamp from the text. */
+export function logLines(raw: string): LogLine[] {
+  const lines = raw.replace(/\n$/, '').split('\n');
+  if (lines.length === 1 && !lines[0]) return [];
+  return lines.map((line) => {
+    const stamp = logStamp.exec(line);
+    return stamp ? { time: stamp[1] + stamp[2], text: line.slice(stamp[0].length) } : { time: '', text: line };
+  });
+}
+
 export const egressLabel = (rule: EgressRule) => rule.description + (rule.ports?.length ? ' (' + rule.ports.join(', ') + ')' : '');
 
 export function egressSummary(m: ModuleRecord) {
@@ -241,7 +352,63 @@ export const canDeletePasskey = (passkeyCount: number, hasPassword: boolean) => 
 /** A password can only be removed when at least one passkey remains. */
 export const canRemovePassword = (passkeyCount: number, hasPassword: boolean) => hasPassword && passkeyCount > 0;
 
+// --- Devices ---------------------------------------------------------------
+
+/** Whole seconds until an instant, never negative; 0 for a missing or unreadable one. */
+export function secondsLeft(iso: string | undefined, now = Date.now()): number {
+  const then = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(then) ? Math.max(0, Math.ceil((then - now) / 1000)) : 0;
+}
+
+/** Seconds as `m:ss`, the way a countdown reads. */
+export const clock = (seconds: number) =>
+  Math.floor(Math.max(0, seconds) / 60) + ':' + String(Math.floor(Math.max(0, seconds)) % 60).padStart(2, '0');
+
+export type DeviceKind = 'phone' | 'desktop';
+/** A guess from the session's label, only used to pick an icon. */
+export const deviceKind = (name: string): DeviceKind =>
+  /android|iphone|ipad|\bios\b|pixel|galaxy|phone|mobile|tablet|paired device/i.test(name) ? 'phone' : 'desktop';
+
+const containerNamePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const shellSafe = /^[A-Za-z0-9_.@-]+$/;
+/** Quotes a value for a POSIX shell unless it is plainly safe as it stands. */
+const shellArg = (value: string) => (shellSafe.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'");
+
+export const defaultCoreContainer = 'homecore-core-1';
+/** Whether Docker would accept this as a container name. */
+export const validContainerName = (name: string) => containerNamePattern.test(name.trim());
+
+/**
+ * The host commands that recover an account. `container` is typed by the
+ * admin and `username` comes from Core; both end up in a shell, so a container
+ * name Docker would not accept falls back to the default and the username is quoted.
+ */
+export function recoveryCommands(container: string, username: string): { label: string; command: string }[] {
+  const name = validContainerName(container) ? container.trim() : defaultCoreContainer;
+  const auth = 'docker exec -it ' + name + ' /app/homecore auth ';
+  const user = ' --username ' + shellArg(username);
+  return [
+    { label: 'List users and how they sign in', command: auth + 'list-users' },
+    { label: 'Create a one-time passkey recovery link (valid 15 minutes)', command: auth + 'reset-passkey' + user },
+    { label: 'Set a temporary emergency password', command: auth + 'reset-password' + user },
+    { label: 'Remove all passkeys of a user and sign them out everywhere', command: auth + 'clear-passkeys' + user },
+    { label: 'Read Core’s recent log output', command: 'docker logs --tail 200 ' + name },
+    { label: 'Restart Core', command: 'docker restart ' + name },
+  ];
+}
+
 // --- Presentation helpers --------------------------------------------------
+
+/** How long Core has been running, in the two largest units: `3 d 4 h`, `5 h 12 min`. */
+export function formatUptime(seconds: number | undefined): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return '';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 1) return 'under a minute';
+  if (minutes < 60) return minutes + ' min';
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + ' h' + (minutes % 60 ? ' ' + (minutes % 60) + ' min' : '');
+  return Math.floor(hours / 24) + ' d' + (hours % 24 ? ' ' + (hours % 24) + ' h' : '');
+}
 
 export const greeting = (hour: number) => (hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening');
 

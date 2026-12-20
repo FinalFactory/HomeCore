@@ -1,34 +1,42 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Download,
   FileCode,
   KeyRound,
   Network,
+  Package,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   RotateCw,
+  ScrollText,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
 import { api, type ModuleRecord, type ModuleUpdateStatus, type NavEntry } from '../../api';
 import {
+  configChanges,
+  configFields,
   egressLabel,
   egressSummary,
   frameable,
+  imageRef,
   installEnv,
   installFields,
   isContainer,
+  logLines,
   modulePath,
   moduleState,
   partitionModules,
   type Route,
 } from '../../client';
 import { hue } from '../../skin';
-import { Badge, ModuleIcon, Notice, Sheet, tone, useAction } from '../shared';
+import { Badge, CopyButton, ModuleIcon, Notice, Segmented, Sheet, tone, useAction, useResource } from '../shared';
 
 interface Props {
   modules: ModuleRecord[];
@@ -39,7 +47,7 @@ interface Props {
   navigate: (route: Route) => void;
 }
 
-type Open = { kind: 'review' | 'remove'; module: ModuleRecord } | { kind: 'register' };
+type Open = { kind: 'review' | 'remove' | 'config' | 'logs'; module: ModuleRecord } | { kind: 'register' };
 
 const memory = (m: ModuleRecord) => m.manifest.runtime.resources?.memory_limit_mb;
 const iconOf = (m: ModuleRecord, nav: NavEntry[]) =>
@@ -202,6 +210,7 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
             const running = m.container?.state === 'running';
             const managed = !!dockerAvailable && isContainer(m) && !!m.container;
             const upd = updateMap[m.id];
+            const image = imageRef(m.container?.image);
             const pending = (label: string) => working === m.id + ':' + label;
             return (
               <article key={m.id} className="card moduleRow">
@@ -230,6 +239,15 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                     {m.container ? m.container.status || m.container.state : isContainer(m) ? 'No container' : 'External service'}
                     {memory(m) ? ' · ' + memory(m) + ' MB limit' : ''}
                   </small>
+                  {image && (
+                    <small className="imageRef" title={'Running image: ' + m.container!.image}>
+                      <Package />
+                      <code>
+                        {image.name && image.name + ':'}
+                        <b>{image.tag}</b>
+                      </code>
+                    </small>
+                  )}
                 </div>
                 <div className="tools actions">
                   {target && (
@@ -247,6 +265,18 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                     <button className="act-ghost sm" onClick={() => setOpen({ kind: 'review', module: m })}>
                       <KeyRound />
                       Permissions
+                    </button>
+                  )}
+                  {managed && m.status !== 'pending_approval' && (
+                    <button className="act-ghost sm" disabled={busy} onClick={() => setOpen({ kind: 'config', module: m })}>
+                      <SlidersHorizontal />
+                      Configure
+                    </button>
+                  )}
+                  {managed && (
+                    <button className="act-ghost sm" onClick={() => setOpen({ kind: 'logs', module: m })}>
+                      <ScrollText />
+                      Logs
                     </button>
                   )}
                   {managed && running && (
@@ -355,6 +385,8 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
         <ReviewSheet m={open.module} dockerAvailable={dockerAvailable} close={close} refresh={refresh} />
       )}
       {open?.kind === 'remove' && <RemoveSheet m={open.module} close={close} refresh={refresh} />}
+      {open?.kind === 'config' && <ConfigSheet m={open.module} close={close} refresh={refresh} />}
+      {open?.kind === 'logs' && <LogsSheet m={open.module} close={close} />}
       {open?.kind === 'register' && <RegisterSheet close={close} refresh={refresh} />}
     </>
   );
@@ -470,40 +502,7 @@ function ReviewSheet({
               </label>
             ))}
           </div>
-          {!known && (
-            <div className="envRows">
-              {extra.map(([key, value], i) => (
-                <div key={i} className="row">
-                  <input
-                    aria-label="Variable name"
-                    placeholder="VARIABLE_NAME"
-                    spellCheck={false}
-                    value={key}
-                    onChange={(e) => setExtra(extra.map((row, n) => (n === i ? [e.target.value.toUpperCase(), row[1]] : row)))}
-                  />
-                  <input
-                    aria-label="Value"
-                    placeholder="value"
-                    spellCheck={false}
-                    value={value}
-                    onChange={(e) => setExtra(extra.map((row, n) => (n === i ? [row[0], e.target.value] : row)))}
-                  />
-                  <button
-                    type="button"
-                    className="iconBtn"
-                    aria-label="Remove variable"
-                    onClick={() => setExtra(extra.filter((_, n) => n !== i))}
-                  >
-                    <X />
-                  </button>
-                </div>
-              ))}
-              <button type="button" className="link" onClick={() => setExtra([...extra, ['', '']])}>
-                <Plus />
-                Add environment variable
-              </button>
-            </div>
-          )}
+          {!known && <EnvRows rows={extra} onChange={setExtra} />}
           {known && known.length > 0 && <small className="footnote">Leave a field empty to use Core’s default.</small>}
         </>
       )}
@@ -568,6 +567,257 @@ function ReviewSheet({
           </button>
         )}
       </div>
+    </Sheet>
+  );
+}
+
+/** A name/value editor for environment variables that have no field of their own. */
+function EnvRows({ rows, onChange }: { rows: [string, string][]; onChange: (rows: [string, string][]) => void }) {
+  return (
+    <div className="envRows">
+      {rows.map(([key, value], i) => (
+        <div key={i} className="row">
+          <input
+            aria-label="Variable name"
+            placeholder="VARIABLE_NAME"
+            spellCheck={false}
+            value={key}
+            onChange={(e) => onChange(rows.map((row, n) => (n === i ? [e.target.value.toUpperCase(), row[1]] : row)))}
+          />
+          <input
+            aria-label="Value"
+            placeholder="value"
+            spellCheck={false}
+            value={value}
+            onChange={(e) => onChange(rows.map((row, n) => (n === i ? [row[0], e.target.value] : row)))}
+          />
+          <button
+            type="button"
+            className="iconBtn"
+            aria-label="Remove variable"
+            onClick={() => onChange(rows.filter((_, n) => n !== i))}
+          >
+            <X />
+          </button>
+        </div>
+      ))}
+      <button type="button" className="link" onClick={() => onChange([...rows, ['', '']])}>
+        <Plus />
+        Add environment variable
+      </button>
+    </div>
+  );
+}
+
+/** Edits the environment an installed module's container runs with. */
+function ConfigSheet({ m, close, refresh }: { m: ModuleRecord; close: () => void; refresh: () => void }) {
+  const { busy, run, error } = useAction();
+  const [rev, retry] = useState(0);
+  const config = useResource('config:' + m.id, () => api.moduleConfig(m.id), rev);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [reset, setReset] = useState<string[]>([]);
+  const [extra, setExtra] = useState<[string, string][]>([]);
+  const cfg = config.data;
+  const fields = cfg ? configFields(m.id, cfg) : [];
+  const changes = configChanges(fields, values, reset, extra);
+  const count = Object.keys(changes.env).length;
+  const running = m.container?.state === 'running';
+  const image = imageRef(cfg?.image);
+
+  return (
+    <Sheet title={'Configure ' + m.name} subtitle={m.id} close={close} wide>
+      {config.error && (
+        <Notice tone="danger">
+          Couldn’t load this module’s configuration ({config.error}).{' '}
+          <button className="link" onClick={() => retry((n) => n + 1)}>
+            Retry
+          </button>
+        </Notice>
+      )}
+      {!cfg && !config.error && <p className="quiet">Reading the container’s configuration…</p>}
+      {cfg && (
+        <>
+          <p>
+            These are the environment variables this module’s container runs with. Saving recreates the container on the
+            image it already runs
+            {image && (
+              <>
+                {' '}
+                (<code title={cfg.image}>{(image.name && image.name + ':') + image.tag}</code>)
+              </>
+            )}
+            ; its data volume is kept.
+          </p>
+          {!fields.length && !cfg.free_form && <p className="quiet">This module has nothing to configure.</p>}
+          {fields.length > 0 && (
+            <div className="formGrid">
+              {fields.map((field) => {
+                const cleared = reset.includes(field.env);
+                const named = field.label !== field.env;
+                const notes = [field.secret ? (field.configured ? 'A value is stored' : 'Not set') : '', field.hint]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <div key={field.env} className="field configField">
+                    <label className="field">
+                      <span>
+                        {field.label}
+                        {field.overridden && !cleared && <em>custom</em>}
+                      </span>
+                      <input
+                        type={field.secret ? 'password' : 'text'}
+                        autoComplete={field.secret ? 'new-password' : 'off'}
+                        spellCheck={false}
+                        disabled={cleared}
+                        placeholder={
+                          cleared
+                            ? cfg.free_form
+                              ? 'Removed when you save'
+                              : 'Core’s default applies after saving'
+                            : field.secret && field.configured
+                              ? 'Stored · leave blank to keep it'
+                              : field.placeholder
+                        }
+                        value={cleared ? '' : (values[field.env] ?? field.value)}
+                        onChange={(e) => setValues({ ...values, [field.env]: e.target.value })}
+                      />
+                    </label>
+                    {(named || notes) && (
+                      <small>
+                        {named && <code>{field.env}</code>}
+                        {named && notes && ' · '}
+                        {notes}
+                      </small>
+                    )}
+                    {field.overridden && (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() =>
+                          setReset(cleared ? reset.filter((key) => key !== field.env) : [...reset, field.env])
+                        }
+                      >
+                        <RotateCcw />
+                        {cleared ? 'Keep the current value' : cfg.free_form ? 'Remove this variable' : 'Reset to default'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {cfg.free_form && <EnvRows rows={extra} onChange={setExtra} />}
+          {!cfg.free_form && fields.length > 0 && (
+            <small className="footnote">
+              Clear a field, or reset it, to go back to Core’s default. Secrets are never shown again once saved.
+            </small>
+          )}
+          {changes.invalid && (
+            <Notice tone="danger">
+              “{changes.invalid}” isn’t a valid variable name. Use capitals, digits and underscores.
+            </Notice>
+          )}
+        </>
+      )}
+      {error}
+      <div className="sheetActions">
+        <button className="act-secondary" onClick={close}>
+          Cancel
+        </button>
+        <button
+          className="act-primary"
+          disabled={busy || !cfg || !!changes.invalid || !count}
+          onClick={() =>
+            run(async () => {
+              await api.updateModuleConfig(m.id, changes.env);
+              refresh();
+              close();
+            })
+          }
+        >
+          <SlidersHorizontal />
+          {busy ? 'Recreating the container…' : running ? 'Save & restart' : 'Save'}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+const tails = ['50', '120', '500'] as const;
+const clockTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour12: false });
+
+/** The tail of an installed module's container output. */
+function LogsSheet({ m, close }: { m: ModuleRecord; close: () => void }) {
+  const [tail, setTail] = useState<(typeof tails)[number]>('120');
+  const [rev, reload] = useState(0);
+  const [follow, setFollow] = useState(false);
+  const logs = useResource('logs:' + m.id + ':' + tail, () => api.moduleLogs(m.id, Number(tail)), rev);
+  const lines = logs.data ? logLines(logs.data.logs) : [];
+  const box = useRef<HTMLPreElement>(null);
+  const pinned = useRef(true);
+
+  // New output keeps the view at the end, unless the reader scrolled up to read.
+  useEffect(() => {
+    const el = box.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [logs.data]);
+  useEffect(() => {
+    if (!follow) return;
+    const timer = setInterval(() => reload((n) => n + 1), 4000);
+    return () => clearInterval(timer);
+  }, [follow]);
+
+  return (
+    <Sheet title={m.name + ' logs'} subtitle={m.container?.name || m.id} close={close} wide>
+      <div className="logTools">
+        <Segmented
+          label="Lines to show"
+          value={tail}
+          onChange={(next) => {
+            pinned.current = true;
+            setTail(next);
+          }}
+          options={tails.map((value) => ({ value, label: value + ' lines' }))}
+        />
+        <label className="check">
+          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
+          <span>Auto-refresh</span>
+        </label>
+        <div className="tools end">
+          <button className="act-secondary sm" onClick={() => reload((n) => n + 1)}>
+            <RefreshCw />
+            Refresh
+          </button>
+          <CopyButton text={logs.data?.logs ?? ''} label="Copy the log output">
+            Copy
+          </CopyButton>
+        </div>
+      </div>
+      {logs.error && <Notice tone="danger">Couldn’t read the logs: {logs.error}</Notice>}
+      {!logs.data && !logs.error && <p className="quiet">Reading the container’s output…</p>}
+      {logs.data && !lines.length && <p className="quiet">This container hasn’t written any output yet.</p>}
+      {lines.length > 0 && (
+        <pre
+          ref={box}
+          className="logs"
+          tabIndex={0}
+          aria-label={'Last ' + lines.length + ' log lines of ' + m.name}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+          }}
+        >
+          {lines.map((line, i) => (
+            <span key={i}>
+              {line.time && <time dateTime={line.time}>{clockTime(line.time)}</time>}
+              {line.text + '\n'}
+            </span>
+          ))}
+        </pre>
+      )}
+      <small className="footnote">
+        Standard output and errors of the container, newest last. Timestamps are shown in your local time.
+      </small>
     </Sheet>
   );
 }
