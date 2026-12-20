@@ -102,9 +102,19 @@ class HomeCoreApi(val origin: HttpUrl, private val token: String? = null) {
         val plain = result.string("body_plain").orEmpty().ifBlank {
             Html.fromHtml(result.string("body_html").orEmpty(), Html.FROM_HTML_MODE_COMPACT).toString()
         }
-        val extraction = (result.obj("enrichment") ?: result).extractionText()
+        val extraction = result.obj("enrichment")?.toString()
+        val auth = result.obj("auth_results")?.let { fields ->
+            listOf("spf", "dkim", "dmarc").joinToString(" · ") {
+                it.uppercase() + " " + when (val value = fields.string(it)) {
+                    "true" -> "pass"
+                    "false" -> "fail"
+                    null, "" -> "unknown"
+                    else -> value
+                }
+            }
+        }
         val body = if (plain.length > 400_000) plain.take(400_000) + "\n[Message truncated]" else plain
-        return message to MailBody(id, body, result.string("message_id_hdr"), extraction)
+        return message to MailBody(id, body, result.string("message_id_hdr"), extraction, auth)
     }
 
     suspend fun patch(id: String, read: Boolean?, archive: Boolean?) =
@@ -126,9 +136,15 @@ class HomeCoreApi(val origin: HttpUrl, private val token: String? = null) {
 
 fun validId(value: String) = value.matches(Regex("[a-zA-Z0-9_-]{1,128}"))
 
+fun JsonObject.providerLabel() = when (string("provider")) {
+    "ollama" -> "Ollama (Local)"
+    "openai" -> "OpenAI (Cloud)"
+    else -> "LLM Sorter"
+}
+
 fun JsonObject.extractionText(): String? {
     if (string("possible_prompt_injection") == "true") return null
-    val fields = obj("extracted") ?: obj("extraction") ?: return null
+    val fields = obj("extracted") ?: obj("extraction") ?: emptyMap()
     return buildList {
         string("summary")?.takeIf(String::isNotBlank)?.let { add(it) }
         fun field(name: String, value: JsonElement) {

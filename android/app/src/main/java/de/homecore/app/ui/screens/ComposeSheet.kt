@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComposeSheet(session: Session, accounts: List<Account>, initial: String?, reply: MailEntity?,
-                 header: String?, close: () -> Unit) {
+                 original: MailBody?, close: () -> Unit) {
     val context = LocalContext.current
     val enabled = accounts.filter { it.enabled }
     var identity by rememberSaveable { mutableStateOf(initial) }
@@ -49,8 +49,6 @@ fun ComposeSheet(session: Session, accounts: List<Account>, initial: String?, re
                     }
                 }
             }
-            if (from != null) Text(if (from.verified) "✓ SPF / DKIM / DMARC valid" else "SPF / DKIM / DMARC · Unverified",
-                color = if (from.verified) c.success else c.textMuted, style = HomeCoreType.caption)
             OutlinedTextField(to, { to = it }, Modifier.fillMaxWidth(), enabled = !busy,
                 singleLine = true, label = { Text("To (comma separated)") })
             OutlinedTextField(subject, { subject = it }, Modifier.fillMaxWidth(), enabled = !busy,
@@ -58,23 +56,35 @@ fun ComposeSheet(session: Session, accounts: List<Account>, initial: String?, re
             OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth(), enabled = !busy,
                 minLines = 6, maxLines = 12, label = { Text("Message") })
             if (error.isNotEmpty()) Text(error, color = c.danger)
-            Button({
+            val quote = remember(reply, original) {
+                if (reply == null) "" else "\n\nOn ${reply.received}, ${reply.sender} wrote:\n" +
+                    (original?.plain ?: reply.snippet).lineSequence().joinToString("\n") { "> $it" }
+            }
+            if (quote.isNotEmpty()) Text(quote, maxLines = 5, style = HomeCoreType.meta, color = c.textMuted)
+            ActionButton({
                 val recipients = to.split(',').map { it.trim() }
                 if (recipients.any { !Patterns.EMAIL_ADDRESS.matcher(it).matches() }) {
                     error = "Check recipient addresses."
                 } else if (from != null) {
                     busy = true
                     scope.launch {
-                        attempt({ error = "Send could not be confirmed. Check Sent before retrying." }) {
-                            session.api.send(from.id, recipients, subject, body, header)
+                        attempt({
+                            error = when {
+                                it is HttpFailure && it.status == 401 -> "Session expired. Sign in again."
+                                it is HttpFailure && it.status in 400..499 ->
+                                    "Message rejected (HTTP ${it.status}). Check the sender, recipients and message."
+                                it is IllegalArgumentException -> "Check the addresses and subject."
+                                else -> "Send could not be confirmed. Check your connection and Sent before retrying."
+                            }
+                        }) {
+                            session.api.send(from.id, recipients, subject, body + quote, original?.header)
                             Toast.makeText(context, "Message sent", Toast.LENGTH_SHORT).show()
                             close()
                         }
                         busy = false
                     }
                 }
-            }, Modifier.fillMaxWidth(), enabled = from != null && !busy && to.isNotBlank() && body.isNotBlank(),
-                shape = MaterialTheme.shapes.small) { Text(if (busy) "Sending…" else "Send") }
+            }, Modifier.fillMaxWidth(), enabled = from != null && !busy && to.isNotBlank() && body.isNotBlank()) { Text(if (busy) "Sending…" else "Send") }
         }
     }
 }

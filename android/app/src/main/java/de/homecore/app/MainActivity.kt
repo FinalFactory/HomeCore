@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +18,9 @@ class MainActivity : ComponentActivity() {
     private var destination by mutableStateOf<Destination?>(null)
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         (application as HomeCore).setPush(allowed)
+        if (!allowed) Toast.makeText(this,
+            "Private push is off. Allow notifications in Android settings for mail and approval alerts.",
+            Toast.LENGTH_LONG).show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,7 +32,7 @@ class MainActivity : ComponentActivity() {
             val session by app.session.collectAsState()
             val enabled by app.pushEnabled.collectAsState()
             LifecycleResumeEffect(session, enabled) {
-                if (session != null && enabled) {
+                if (session?.expired?.value == false && enabled) {
                     if (Build.VERSION.SDK_INT >= 33 &&
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                         requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)

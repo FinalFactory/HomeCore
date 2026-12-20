@@ -24,13 +24,21 @@ interface MailDao {
     @Query("SELECT * FROM MailEntity WHERE id = :id")
     fun message(id: String): Flow<MailEntity?>
 
-    @Query("""SELECT b.id, b.plain, b.header, coalesce(e.text, b.extraction) AS extraction
+    @Query("""SELECT b.id, b.plain, b.header, b.authentication, coalesce(e.text, b.extraction) AS extraction
         FROM MailBody b LEFT JOIN Extraction e ON b.id = e.id WHERE b.id = :id""")
     fun body(id: String): Flow<MailBody?>
 
     @Upsert suspend fun saveExtraction(extraction: Extraction)
     @Upsert suspend fun upsert(messages: List<MailEntity>)
     @Upsert suspend fun save(body: MailBody)
+    @Query("DELETE FROM Extraction WHERE id = :id") suspend fun clearExtraction(id: String)
+
+    @Transaction
+    suspend fun saveDetail(message: MailEntity, body: MailBody) {
+        upsert(listOf(message))
+        if (body.extraction != null) clearExtraction(body.id)
+        save(body)
+    }
     @Insert suspend fun insertAccounts(accounts: List<Account>)
     @Query("DELETE FROM Account") suspend fun clearAccounts()
 

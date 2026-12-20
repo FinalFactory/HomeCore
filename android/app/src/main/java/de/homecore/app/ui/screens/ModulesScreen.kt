@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.update
 fun ModulesScreen(app: HomeCore, session: Session, modules: List<Module>, open: (Module) -> Unit) {
     val skin = LocalSkin.current
     val enabled by app.pushEnabled.collectAsState()
+    val expired by session.expired.collectAsState()
     val connected by session.connected.collectAsState()
     var confirm by remember { mutableStateOf(false) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(skin.gap)) {
@@ -45,11 +46,12 @@ fun ModulesScreen(app: HomeCore, session: Session, modules: List<Module>, open: 
             Text(session.api.origin.host, Modifier.padding(top = 16.dp), style = HomeCoreType.title)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Private push · " + when {
+                    expired -> "Session expired"
                     connected -> "Connected"
                     enabled -> "Connecting"
                     else -> "Off"
                 }, Modifier.weight(1f))
-                Switch(enabled, app::setPush)
+                Switch(enabled, app::setPush, enabled = !expired)
             }
             if (enabled && !app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName)) {
                 Text("If alerts arrive late, allow unrestricted battery use for HomeCore.", style = HomeCoreType.meta)

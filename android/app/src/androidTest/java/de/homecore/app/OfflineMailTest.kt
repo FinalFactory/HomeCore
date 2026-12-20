@@ -4,6 +4,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import de.homecore.app.data.*
+import de.homecore.app.ui.screens.ApprovalsScreen
+import de.homecore.app.ui.screens.MailDetailScreen
 import de.homecore.app.ui.theme.*
 import java.util.UUID
 import kotlinx.coroutines.flow.first
@@ -44,6 +46,36 @@ class OfflineMailTest {
         assertNull(session.dao.body("m1").first())
     }
 
+    @Test fun persistedAnalysisReplacesLiveFieldsAndShowsMessageAuthentication() {
+        runBlocking {
+            val message = requireNotNull(session.dao.message("m1").first())
+            session.dao.saveDetail(message, MailBody("m1", "Body", null,
+                """{"provider":"openai","model":"test-model","category":"appointment","summary":"Checkup"}""",
+                "SPF pass · DKIM fail · DMARC unknown"))
+        }
+        compose.setContent {
+            HomeCoreTheme(HomeCoreSkin()) { MailDetailScreen(session, "m1", emptyList()) {} }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Checkup").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("OpenAI (Cloud)").assertExists()
+        compose.onNodeWithText("test-model").assertExists()
+        compose.onNodeWithText("SPF pass · DKIM fail · DMARC unknown").assertExists()
+    }
+
+    @Test fun appointmentPreviewBeforeApproval() {
+        val proposal = Approval("a", "core.llm-sorter", "Review", status = "pending",
+            actionType = "calendar.create_event", payload = wire.parseToJsonElement(
+                """{"title":"Dentist","location":"Bonn","start_iso":"2027-01-05T13:00:00Z","end_iso":"2027-01-05T14:00:00Z"}"""))
+        compose.setContent {
+            HomeCoreTheme(HomeCoreSkin()) { ApprovalsScreen(session, listOf(proposal), null) }
+        }
+        compose.onNodeWithText("Title · Dentist").assertExists()
+        compose.onNodeWithText("Location · Bonn").assertExists()
+        compose.onNodeWithText("Starts · ", substring = true).assertExists()
+        compose.onNodeWithText("Ends · ", substring = true).assertExists()
+        compose.onNodeWithText("Approve").assertIsEnabled()
+    }
+
     @Test fun searchReadAndReplyWithoutNetwork() {
         compose.setContent {
             HomeCoreApp(compose.activity.application as HomeCore, session, null) {}
@@ -61,6 +93,7 @@ class OfflineMailTest {
         compose.onNodeWithText("Date · Tomorrow").assertExists()
         compose.onNodeWithText("Reply").performScrollTo().performClick()
         await("Re: Order")
+        compose.onNodeWithText("> Brennholz delivery", substring = true).assertExists()
         compose.onNode(hasSetTextAction() and hasText("sender@example.org")).assertExists()
         compose.onNodeWithText("From: inbox1@example.org ▾").assertExists()
     }

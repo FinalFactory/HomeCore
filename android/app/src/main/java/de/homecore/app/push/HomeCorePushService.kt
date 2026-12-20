@@ -3,6 +3,8 @@ package de.homecore.app.push
 import android.app.*
 import android.content.*
 import android.net.Uri
+import android.net.Network
+import android.net.ConnectivityManager
 import android.os.*
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -10,6 +12,9 @@ import androidx.core.net.toUri
 import de.homecore.app.*
 import de.homecore.app.data.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.jsonObject
 import okhttp3.*
@@ -20,6 +25,12 @@ class HomeCorePushService : Service() {
     private val manager get() = getSystemService(NotificationManager::class.java)
     private var running: Session? = null
     private var connection: Job? = null
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val network = MutableStateFlow<Network?>(null)
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(current: Network) { network.value = current }
+        override fun onLost(current: Network) { network.compareAndSet(current, null) }
+    }
     private val recent = linkedMapOf<String, Push>()
     private val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
@@ -31,9 +42,13 @@ class HomeCorePushService : Service() {
             NotificationChannel("connection", "Private connection", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel("mail_normal", "Mail", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel("mail_high_2fa", "Priority mail and codes", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel("calendar", "Calendar", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel("session", "Session status", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel("approvals", "Approvals", NotificationManager.IMPORTANCE_HIGH),
         ))
         startForeground(100, status("Connecting to HomeCore"))
+        network.value = connectivity.activeNetwork
+        connectivity.registerDefaultNetworkCallback(callback)
     }
 
     private fun status(text: String) = NotificationCompat.Builder(this, "connection")
@@ -42,7 +57,7 @@ class HomeCorePushService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val session = app.session.value
-        if (session == null || !app.pushEnabled.value) {
+        if (session == null || session.expired.value || !app.pushEnabled.value) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -50,7 +65,16 @@ class HomeCorePushService : Service() {
             connection?.cancel()
             recent.clear()
             running = session
-            connection = scope.launch { connect(session) }
+            connection = scope.launch {
+                launch {
+                    session.expired.first { it }
+                    stopExpired(session)
+                }
+                network.collectLatest { current ->
+                    if (current != null) connect(session)
+                    else manager.notify(100, status("Waiting for network"))
+                }
+            }
         }
         if (intent?.getStringExtra("key") == session.key) scope.launch { act(session, intent) }
         return START_STICKY
@@ -79,10 +103,9 @@ class HomeCorePushService : Service() {
                     scope.launch {
                         if (end.isCompleted || app.session.value !== session) return@launch
                         val payload = frame.obj("data")?.obj("payload")
-                        if (frame.string("event") == "mail.enriched" && payload != null) {
+                        if (frame.string("event") in setOf("mail.enriched", "mail.suspicious_prompt") && payload != null) {
                             val id = payload.string("message_id")?.takeIf(::validId) ?: return@launch
-                            val text = payload.extractionText() ?: return@launch
-                            attempt({}) { session.dao.saveExtraction(Extraction(id, text)) }
+                            attempt({}) { session.dao.saveExtraction(Extraction(id, payload.toString())) }
                             // A calendar proposal may follow an appointment extraction.
                             if (payload.obj("extracted")?.obj("appointment") != null) {
                                 delay(1000)
@@ -122,7 +145,7 @@ class HomeCorePushService : Service() {
                 session.connected.value = false
             }
             if (statusCode == 401) {
-                manager.notify(100, status("Session expired · sign in again"))
+                session.expired.value = true
                 return
             }
             if (SystemClock.elapsedRealtime() - start > 60_000) backoff = 1000L
@@ -130,6 +153,19 @@ class HomeCorePushService : Service() {
             delay(backoff)
             backoff = (2 * backoff).coerceAtMost(60_000L)
         }
+    }
+
+    private fun stopExpired(session: Session) {
+        if (app.session.value !== session) return
+        connection?.cancel()
+        if (manager.areNotificationsEnabled()) {
+            manager.notify(101, NotificationCompat.Builder(this, "session")
+                .setSmallIcon(R.drawable.ic_homecore)
+                .setContentTitle("Session expired — Sign in again")
+                .setAutoCancel(true).setContentIntent(open(null)).build())
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun open(link: String?) = PendingIntent.getActivity(this, 0,
@@ -159,6 +195,7 @@ class HomeCorePushService : Service() {
                 .setAuthenticationRequired(true).build())
         }
         when (val dest = push.destination) {
+            is Destination.Calendar -> builder.setContentIntent(open("homecore://calendar/event/${dest.id}"))
             is Destination.Mail -> {
                 builder.setContentIntent(open("homecore://mail/msg/${dest.id}"))
                 if (push.code != null) button("Copy 2FA code", "copy", dest.id)
@@ -197,12 +234,17 @@ class HomeCorePushService : Service() {
             manager.cancel(intent.getStringExtra("tag"), 1)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is HttpFailure && e.status == 401) {
+                session.expired.value = true
+                return
+            }
             Toast.makeText(this, "Action failed. Open HomeCore to retry.", Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onDestroy() {
+        connectivity.unregisterNetworkCallback(callback)
         scope.cancel()
         super.onDestroy()
     }

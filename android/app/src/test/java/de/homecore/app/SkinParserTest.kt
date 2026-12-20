@@ -15,9 +15,24 @@ class SkinParserTest {
         val skin = parse("{}")
         assertFalse(skin.light)
         assertEquals(0xff0c1316.toInt(), skin.colors.surfaceBase.toArgb())
-        assertEquals(0xffbcee91.toInt(), skin.colors.accent.toArgb())
+        assertEquals(0xff55d39a.toInt(), skin.colors.accent.toArgb())
         assertEquals(12.dp, skin.gap)
         assertEquals(MobileNav.BAR, skin.mobileNav)
+    }
+
+    @Test fun honorsActionEmphasisWithSafeDefaults() {
+        val skin = parse("""{"active_skin":{"actions":{"primary":{"emphasis":"outline"},
+            "positive":{"emphasis":"ghost"},"danger_mild":{"emphasis":"bad"}}}}""")
+        assertEquals("outline", skin.emphasis(IntentStyle.Primary))
+        assertEquals("ghost", skin.emphasis(IntentStyle.Positive))
+        assertEquals("outline", skin.emphasis(IntentStyle.DangerMild))
+    }
+
+    @Test fun lightRequestUsesDarkOnlySkin() {
+        val skin = parse("""{"active_scheme":"light","active_skin":{
+            "schemes":{"dark":{"roles":{"accent":"#abcdef"}}}}}""")
+        assertFalse(skin.light)
+        assertEquals(0xffabcdef.toInt(), skin.colors.accent.toArgb())
     }
 
     @Test fun appliesOnlySelectedSchemeAndGenericLayout() {
@@ -40,7 +55,7 @@ class SkinParserTest {
     @Test fun invalidColorsAndUnknownVersionsFallBack() {
         val skin = parse("""{"active_skin":{"default_scheme":"light","layout":{"mobile_nav":"drawer-only"},
           "schemes":{"light":{"roles":{"accent":"red","category_palette":["bad"]}}}}}""")
-        assertEquals(0xff155f3d.toInt(), skin.colors.accent.toArgb())
+        assertEquals(0xff0d6b4f.toInt(), skin.colors.accent.toArgb())
         assertEquals(MobileNav.DRAWER, skin.mobileNav)
         assertEquals(7, skin.colors.palette.size)
         assertEquals(MobileNav.BAR, parse("""{"active_skin":{"schema_version":2,

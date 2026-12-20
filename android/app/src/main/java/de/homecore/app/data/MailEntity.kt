@@ -13,12 +13,7 @@ data class Account(
     val color: String = "",
     val enabled: Boolean = true,
     @SerialName("unread_count") val unread: Int = 0,
-    val spf: String? = null,
-    val dkim: String? = null,
-    val dmarc: String? = null,
-) {
-    val verified get() = listOf(spf, dkim, dmarc).all { it.equals("pass", true) }
-}
+)
 
 @Serializable
 @Entity
@@ -44,6 +39,7 @@ data class MailBody(
     val plain: String,
     val header: String?,
     val extraction: String?,
+    val authentication: String? = null,
 )
 
 // Enrichment can precede both the list and the detail request.
@@ -57,6 +53,8 @@ data class Approval(
     val title: String,
     val description: String = "",
     val status: String,
+    @SerialName("action_type") val actionType: String = "",
+    val payload: kotlinx.serialization.json.JsonElement? = null,
 )
 
 @Serializable

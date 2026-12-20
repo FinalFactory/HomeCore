@@ -1,7 +1,6 @@
 package de.homecore.app
 
-import de.homecore.app.data.wire
-import de.homecore.app.data.extractionText
+import de.homecore.app.data.*
 import de.homecore.app.push.*
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
@@ -12,6 +11,25 @@ class PushPayloadParserTest {
         val payload = wire.parseToJsonElement("""{"summary":"Dentist","extracted":{
             "carrier":null,"appointment":{"location":"Bonn","start_iso":"2027-01-05"}}}""").jsonObject
         assertEquals("Dentist\nlocation · Bonn\nstart iso · 2027-01-05", payload.extractionText())
+    }
+
+    @Test fun summaryWithoutFieldsIsStillUseful() {
+        assertEquals("Visit", wire.parseToJsonElement("""{"summary":"Visit"}""").jsonObject.extractionText())
+    }
+
+    @Test fun identifiesProvidersAndSuppressesSuspiciousFields() {
+        fun fields(json: String) = wire.parseToJsonElement(json).jsonObject
+        assertEquals("OpenAI (Cloud)", fields("""{"provider":"openai"}""").providerLabel())
+        assertEquals("Ollama (Local)", fields("""{"provider":"ollama"}""").providerLabel())
+        assertEquals("LLM Sorter", fields("{}").providerLabel())
+        assertNull(fields("""{"possible_prompt_injection":true,"summary":"ignored"}""").extractionText())
+    }
+
+    @Test fun decodesApprovalPayload() {
+        val item = wire.decodeFromString<Approval>("""{"module_id":"core.llm-sorter","id":"a","title":"Review",
+            "status":"pending","action_type":"calendar.create_event","payload":{"title":"Visit"}}""")
+        assertEquals("calendar.create_event", item.actionType)
+        assertEquals("Visit", item.payload?.jsonObject?.string("title"))
     }
 
     private fun parse(text: String) = PushPayloadParser.parse(wire.parseToJsonElement(text).jsonObject, "user1")
