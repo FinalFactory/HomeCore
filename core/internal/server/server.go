@@ -3,11 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +27,7 @@ import (
 
 type Server struct {
 	cfg     config.Config
+	logins  loginLimiter
 	db      *pgxpool.Pool
 	vault   *vault.Vault
 	bus     *bus.Bus
@@ -47,8 +48,8 @@ func New(cfg config.Config, pool *pgxpool.Pool, v *vault.Vault, b *bus.Bus, modM
 		authSvc: authSvc,
 		skinMgr: skins.New(pool),
 		modMgr:  modMgr,
-		wsHub:   ws.NewHub(authSvc, b.Conn),
-		httpCli: &http.Client{Timeout: 4 * time.Second},
+		wsHub:   ws.NewHub(authSvc, b.Conn, cfg.AllowOrigin),
+		httpCli: &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
 
@@ -62,7 +63,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
 
-	// WebSocket (authenticates via cookie, Bearer header, or ?token=)
+	mux.HandleFunc("GET /api/auth/module-pubkey", s.handlePublicKey)
+	mux.HandleFunc("POST /api/internal/service-token", s.handleServiceToken)
+
+	// WebSocket (session cookie or Bearer header)
 	mux.Handle("/api/ws", s.wsHub)
 
 	// Authenticated Core API
@@ -70,13 +74,13 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("GET /api/auth/me", s.handleMe)
 	authed.HandleFunc("GET /api/ui/manifest", s.handleUIManifest)
 	authed.HandleFunc("GET /api/skins", s.handleSkins)
-	authed.HandleFunc("POST /api/skins", s.handleInstallSkin)
+	authed.HandleFunc("POST /api/skins", admin(s.handleInstallSkin))
 	authed.HandleFunc("PUT /api/skins/active", s.handleActiveSkin)
 	authed.HandleFunc("GET /api/modules", s.handleListModules)
-	authed.HandleFunc("POST /api/modules/register", s.handleRegisterModule)
-	authed.HandleFunc("POST /api/modules/{id}/approve", s.handleApproveModule)
+	authed.HandleFunc("POST /api/modules/register", admin(s.handleRegisterModule))
+	authed.HandleFunc("POST /api/modules/{id}/approve", admin(s.handleApproveModule))
 	authed.HandleFunc("GET /api/approvals", s.handleListApprovals)
-	authed.HandleFunc("POST /api/approvals/{id}/resolve", s.handleResolveApproval)
+	authed.HandleFunc("POST /api/approvals/{id}/resolve", admin(s.handleResolveApproval))
 	authed.HandleFunc("GET /api/search", s.handleGlobalSearch)
 
 	mux.Handle("/api/", s.authSvc.RequireAuth(authed))
@@ -85,7 +89,7 @@ func (s *Server) Routes() http.Handler {
 	// Static React/Vite SPA fallback
 	mux.Handle("/", s.spaHandler())
 
-	return corsMiddleware(mux)
+	return s.protect(mux)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -93,14 +97,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":           "ok",
 		"service":          "homecore-core",
 		"docker_available": s.modMgr.DockerAvailable(),
-		"nats_url":         s.bus.Server.ClientURL(),
 	})
 }
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	needsSetup, err := s.authSvc.NeedsSetup(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		internalError(w, err)
 		return
 	}
 	u, _ := s.authSvc.ResolveToken(r.Context(), auth.ExtractToken(r))
@@ -112,35 +115,28 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
-	needsSetup, err := s.authSvc.NeedsSetup(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !needsSetup {
-		writeErr(w, http.StatusConflict, "setup already completed")
-		return
-	}
 	var req struct {
 		Username    string `json:"username"`
 		DisplayName string `json:"display_name"`
 		Password    string `json:"password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := sdk.DecodeJSON(w, r, authLimit, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	u, err := s.authSvc.CreateUser(r.Context(), req.Username, req.DisplayName, req.Password, "admin")
+	tok, u, err := s.authSvc.Setup(r.Context(), req.Username, req.DisplayName, req.Password)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		switch {
+		case errors.Is(err, auth.ErrSetupComplete):
+			writeErr(w, 409, err.Error())
+		case errors.Is(err, auth.ErrInvalidUser):
+			writeErr(w, 400, err.Error())
+		default:
+			internalError(w, err)
+		}
 		return
 	}
-	tok, _, err := s.authSvc.Authenticate(r.Context(), req.Username, req.Password, "setup-web")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	auth.SetSessionCookie(w, r, tok)
+	auth.SetSessionCookie(w, s.cfg.IsHTTPS(r), tok)
 	writeJSON(w, http.StatusCreated, map[string]any{"user": u, "token": tok})
 }
 
@@ -150,21 +146,33 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		Password   string `json:"password"`
 		DeviceName string `json:"device_name"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := sdk.DecodeJSON(w, r, authLimit, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if !s.logins.allow(r.RemoteAddr, req.Username) {
+		w.Header().Set("Retry-After", "60")
+		writeErr(w, 429, "too many login attempts")
 		return
 	}
 	tok, u, err := s.authSvc.Authenticate(r.Context(), req.Username, req.Password, req.DeviceName)
 	if err != nil {
-		writeErr(w, http.StatusUnauthorized, err.Error())
+		if errors.Is(err, auth.ErrCredentials) {
+			writeErr(w, 401, "invalid credentials")
+		} else {
+			internalError(w, err)
+		}
 		return
 	}
-	auth.SetSessionCookie(w, r, tok)
+	auth.SetSessionCookie(w, s.cfg.IsHTTPS(r), tok)
 	writeJSON(w, http.StatusOK, map[string]any{"user": u, "token": tok})
 }
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
-	_ = s.authSvc.RevokeToken(r.Context(), auth.ExtractToken(r))
+	if err := s.authSvc.RevokeToken(r.Context(), auth.ExtractToken(r)); err != nil {
+		internalError(w, err)
+		return
+	}
 	auth.ClearSessionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -223,13 +231,17 @@ func (s *Server) handleRegisterModule(w http.ResponseWriter, r *http.Request) {
 		ManifestYAML string `json:"manifest_yaml"`
 		Endpoint     string `json:"endpoint"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := sdk.DecodeJSON(w, r, apiLimit, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	rec, err := s.modMgr.RegisterManifest(r.Context(), []byte(req.ManifestYAML), req.Endpoint, false)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		if errors.Is(err, modules.ErrInvalid) {
+			writeErr(w, 400, err.Error())
+		} else {
+			internalError(w, err)
+		}
 		return
 	}
 	writeJSON(w, http.StatusCreated, rec)
@@ -237,9 +249,32 @@ func (s *Server) handleRegisterModule(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleApproveModule(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	rec, err := s.modMgr.ApproveModule(r.Context(), id)
+	var req struct {
+		ManifestSHA256 json.RawMessage `json:"manifest_sha256"`
+	}
+	if r.ContentLength != 0 {
+		if err := sdk.DecodeJSON(w, r, apiLimit, &req); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, 400, "invalid json")
+			return
+		}
+	}
+	var expected *string
+	if req.ManifestSHA256 != nil {
+		if json.Unmarshal(req.ManifestSHA256, &expected) != nil || expected == nil {
+			writeErr(w, 400, "invalid manifest_sha256")
+			return
+		}
+	}
+	rec, err := s.modMgr.ApproveModule(r.Context(), id, expected)
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
+		switch {
+		case errors.Is(err, modules.ErrNotFound):
+			writeErr(w, 404, err.Error())
+		case errors.Is(err, modules.ErrChanged):
+			writeErr(w, 409, err.Error())
+		default:
+			internalError(w, err)
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)
@@ -251,7 +286,7 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 		FROM approvals ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 100
 	`)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		internalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -269,9 +304,15 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 	out := make([]approval, 0)
 	for rows.Next() {
 		var a approval
-		if err := rows.Scan(&a.ID, &a.ModuleID, &a.Title, &a.Description, &a.ActionType, &a.Payload, &a.Status, &a.CreatedAt); err == nil {
-			out = append(out, a)
+		if err := rows.Scan(&a.ID, &a.ModuleID, &a.Title, &a.Description, &a.ActionType, &a.Payload, &a.Status, &a.CreatedAt); err != nil {
+			internalError(w, err)
+			return
 		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		internalError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"approvals": out})
 }
@@ -281,7 +322,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Decision string `json:"decision"` // approved | rejected
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Decision != "approved" && req.Decision != "rejected") {
+	if err := sdk.DecodeJSON(w, r, apiLimit, &req); err != nil || (req.Decision != "approved" && req.Decision != "rejected") {
 		writeErr(w, http.StatusBadRequest, "decision must be 'approved' or 'rejected'")
 		return
 	}
@@ -290,7 +331,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		req.Decision, id,
 	)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		internalError(w, err)
 		return
 	}
 	if tag.RowsAffected() == 0 {
@@ -332,14 +373,16 @@ func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 			if ep == "" {
 				ep = "/search"
 			}
-			target := strings.TrimRight(mod.Endpoint, "/") + ep + "?q=" + url.QueryEscape(q)
+			target := strings.TrimRight(mod.Endpoint, "/") + "/" + strings.TrimLeft(ep, "/") + "?q=" + url.QueryEscape(q)
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 			if err != nil {
 				return
 			}
-			if tok, err := s.modMgr.IssueTokenFor(mod); err == nil {
-				req.Header.Set(sdk.HeaderModuleToken, tok)
+			tok, err := s.modMgr.IssueTokenFor(mod, auth.UserFromContext(r.Context()))
+			if err != nil {
+				return
 			}
+			req.Header.Set(sdk.HeaderModuleToken, tok)
 			resp, err := s.httpCli.Do(req)
 			if err != nil {
 				return
@@ -348,7 +391,7 @@ func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 			if resp.StatusCode != http.StatusOK {
 				return
 			}
-			body, _ := io.ReadAll(resp.Body)
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 			var sr sdk.SearchResponse
 			if json.Unmarshal(body, &sr) == nil {
 				mu.Lock()
@@ -369,41 +412,28 @@ func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) spaHandler() http.Handler {
+	files := http.FS(os.DirFS(s.cfg.WebDir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.WebDir == "" {
+		if s.cfg.WebDir == "" || strings.Contains(r.URL.Path, "\\") {
 			http.NotFound(w, r)
 			return
 		}
-		clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-		candidate := filepath.Join(s.cfg.WebDir, clean)
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			http.ServeFile(w, r, candidate)
-			return
-		}
-		index := filepath.Join(s.cfg.WebDir, "index.html")
-		if _, err := os.Stat(index); err == nil {
-			http.ServeFile(w, r, index)
-			return
+		for _, name := range []string{r.URL.Path, "/index.html"} {
+			file, err := files.Open(name)
+			if err != nil {
+				continue
+			}
+			info, err := file.Stat()
+			if err == nil && info.Mode().IsRegular() {
+				defer file.Close()
+				http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+				return
+			}
+			file.Close()
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"service":"homecore-core","message":"Web UI not built yet. Run 'cd web && npm install && npm run build'."}`))
-	})
-}
-
-func corsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origin := r.Header.Get("Origin"); origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		}
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
 	})
 }
 

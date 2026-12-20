@@ -47,8 +47,20 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 		// Notify only after commit so a client refresh always sees the new row.
 		// A module may have already inserted the same proposal.
-		s.wsHub.Broadcast(msg.Subject, msg.Data)
+		var status string
+		if err := s.db.QueryRow(work, "SELECT status FROM approvals WHERE id=$1", a.ApprovalID).Scan(&status); err != nil {
+			log.Printf("read approval status: %v", err)
+			_ = msg.NakWithDelay(5 * time.Second)
+			return
+		}
+		if status == "pending" {
+			s.wsHub.Broadcast(msg.Subject, msg.Data)
+		}
 		_ = msg.Ack()
 	}, nats.Durable("core-approvals"), nats.ManualAck(), nats.AckExplicit())
+	if err == nil {
+		go s.modMgr.PollHealth(ctx)
+		go s.authSvc.CleanupSessions(ctx)
+	}
 	return err
 }

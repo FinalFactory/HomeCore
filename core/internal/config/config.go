@@ -1,28 +1,40 @@
 package config
 
 import (
-	"crypto/rand"
+	"crypto/ed25519"
 	"encoding/hex"
 	"log"
+	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
+
+	sdk "github.com/homecore/homecore/sdk/go"
 )
 
 type Config struct {
-	ListenAddr   string
-	DatabaseURL  string
-	MasterKey    []byte
-	NATSHost     string
-	NATSPort     int
-	NATSDataDir  string
-	WebDir       string
-	ModulesDir   string
-	DockerSock   string
-	MailURL      string
-	CalendarURL  string
-	LLMURL       string
-	TailscaleURL string
-	SkinsDir     string
+	ListenAddr      string
+	DatabaseURL     string
+	VaultKey        []byte
+	TokenPublicKey  ed25519.PublicKey
+	TokenPrivateKey ed25519.PrivateKey
+	InternalSecret  string
+	AllowedOrigins  []string
+	TrustedProxies  []netip.Prefix
+	NATSHost        string
+	NATSPort        int
+	NATSDataDir     string
+	WebDir          string
+	ModulesDir      string
+	DockerSock      string
+	MailURL         string
+	CalendarURL     string
+	LLMURL          string
+	TailscaleURL    string
+	SkinsDir        string
 }
 
 func Load() Config {
@@ -35,25 +47,41 @@ func Load() Config {
 		WebDir:       envOr("HOMECORE_WEB_DIR", "../web/dist"),
 		ModulesDir:   envOr("HOMECORE_MODULES_DIR", "../modules"),
 		DockerSock:   envOr("HOMECORE_DOCKER_SOCK", "/var/run/docker.sock"),
-		CalendarURL:  envOr("HOMECORE_CALENDAR_URL", "http://localhost:8082"),
-		LLMURL:       envOr("HOMECORE_LLM_URL", "http://localhost:8083"),
-		TailscaleURL: envOr("HOMECORE_TAILSCALE_URL", "http://localhost:8084"),
+		CalendarURL:  os.Getenv("HOMECORE_CALENDAR_URL"),
+		LLMURL:       os.Getenv("HOMECORE_LLM_URL"),
+		TailscaleURL: os.Getenv("HOMECORE_TAILSCALE_URL"),
 		SkinsDir:     envOr("HOMECORE_SKINS_DIR", "../skins"),
-		MailURL:      envOr("HOMECORE_MAIL_URL", "http://localhost:8081"),
+		MailURL:      os.Getenv("HOMECORE_MAIL_URL"),
 	}
 
-	rawKey := os.Getenv("HOMECORE_MASTER_KEY")
-	if rawKey == "" {
-		log.Println("WARN: HOMECORE_MASTER_KEY not set; generating ephemeral dev key (do not use in production)")
-		key := make([]byte, 32)
-		_, _ = rand.Read(key)
-		cfg.MasterKey = key
-	} else {
-		key, err := hex.DecodeString(rawKey)
-		if err != nil || len(key) != 32 {
-			log.Fatalf("HOMECORE_MASTER_KEY must be a 64-character hex string (32 bytes)")
+	master, err := sdk.LoadMasterKey()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg.VaultKey = sdk.DeriveSubkey(master, "core-vault")
+	cfg.TokenPublicKey, cfg.TokenPrivateKey = sdk.DeriveTokenKeyPair(master)
+	cfg.InternalSecret = envOr("HOMECORE_INTERNAL_SECRET", hex.EncodeToString(sdk.DeriveSubkey(master, "internal-service-auth")))
+	for _, value := range strings.Split(os.Getenv("HOMECORE_ALLOWED_ORIGINS"), ",") {
+		origin := strings.TrimSpace(value)
+		if origin == "" {
+			continue
 		}
-		cfg.MasterKey = key
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || origin != u.Scheme+"://"+u.Host {
+			log.Fatalf("invalid allowed origin %q", origin)
+		}
+		cfg.AllowedOrigins = append(cfg.AllowedOrigins, origin)
+	}
+	for _, value := range strings.Split(os.Getenv("HOMECORE_TRUSTED_PROXIES"), ",") {
+		cidr := strings.TrimSpace(value)
+		if cidr == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			log.Fatalf("invalid trusted proxy CIDR %q", cidr)
+		}
+		cfg.TrustedProxies = append(cfg.TrustedProxies, prefix)
 	}
 	return cfg
 }
@@ -72,4 +100,39 @@ func envIntOr(k string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+// IsHTTPS trusts a forwarded scheme only from a configured reverse proxy.
+func (cfg Config) IsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if r.Header.Get("X-Forwarded-Proto") != "https" {
+		return false
+	}
+	remote, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	for _, prefix := range cfg.TrustedProxies {
+		if prefix.Contains(remote.Addr().Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+
+func (cfg Config) AllowOrigin(r *http.Request) bool {
+	if len(r.Header.Values("Origin")) > 1 {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" || slices.Contains(cfg.AllowedOrigins, origin) {
+		return true
+	}
+	scheme := "http"
+	if cfg.IsHTTPS(r) {
+		scheme = "https"
+	}
+	return origin == scheme+"://"+r.Host
 }

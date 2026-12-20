@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"github.com/homecore/homecore/core/internal/bus"
 	"github.com/homecore/homecore/core/internal/config"
 	"github.com/homecore/homecore/core/internal/db"
@@ -31,12 +33,13 @@ func TestSkinAPIAndApprovals(t *testing.T) {
 	if url == "" {
 		t.Skip("requires HOMECORE_TEST_DATABASE_URL")
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(t.Context())
 	pool, err := db.Connect(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	defer cancel()
 	b, err := bus.StartEmbedded("127.0.0.1", -1, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -106,4 +109,40 @@ func TestSkinAPIAndApprovals(t *testing.T) {
 	}
 	call("POST", "/api/approvals/"+name+"/resolve", `{"decision":"approved"}`, 200)
 	call("POST", "/api/approvals/"+name+"/resolve", `{"decision":"rejected"}`, 409)
+
+	// The durable consumer processes the replay before the fresh event. Only
+	// the latter may surface as a new approval on the authenticated socket.
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/ws", http.Header{"Authorization": {"Bearer " + token}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	next := uuid.NewString()
+	fresh, _ := sdk.NewEnvelope(next, sdk.SubjectApprovalCreated, "core.calendar", sdk.ApprovalRequestEvent{ApprovalID: next, ModuleID: "core.calendar", Title: "Next", ActionType: "add"})
+	defer pool.Exec(ctx, "DELETE FROM approvals WHERE id=$1", next)
+	for _, raw := range [][]byte{event, fresh} {
+		if _, err = b.JS.Publish(sdk.SubjectApprovalCreated, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = conn.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var frame struct {
+			Event string
+			Data  sdk.Envelope
+		}
+		if err = conn.ReadJSON(&frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Event == sdk.SubjectApprovalCreated {
+			if frame.Data.ID != next {
+				t.Fatalf("resolved approval replayed: %s", frame.Data.ID)
+			}
+			break
+		}
+	}
 }

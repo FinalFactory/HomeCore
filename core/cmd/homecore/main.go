@@ -22,7 +22,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	v, err := vault.New(cfg.MasterKey)
+	v, err := vault.New(cfg.VaultKey)
 	if err != nil {
 		log.Fatalf("init vault: %v", err)
 	}
@@ -40,7 +40,7 @@ func main() {
 	defer eventBus.Close()
 	log.Printf("Embedded NATS JetStream listening at %s", eventBus.Server.ClientURL())
 
-	modMgr := modules.NewManager(pool, cfg.MasterKey, cfg.DockerSock)
+	modMgr := modules.NewManager(pool, cfg.TokenPrivateKey, cfg.DockerSock)
 	if err := modMgr.DiscoverLocalManifests(ctx, cfg.ModulesDir, map[string]string{
 		"core.mail": cfg.MailURL, "core.calendar": cfg.CalendarURL,
 		"core.llm-sorter": cfg.LLMURL, "core.tailscale": cfg.TailscaleURL,

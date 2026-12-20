@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -13,29 +14,26 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 4096,
-	CheckOrigin:     func(r *http.Request) bool { return true },
-}
-
 type client struct {
 	userID string
+	token  string
 	conn   *websocket.Conn
 	send   chan []byte
 }
 
 // Hub maintains active WebSocket connections for Web UI and Android Companion push.
 type Hub struct {
-	mu      sync.RWMutex
-	clients map[*client]struct{}
-	authSvc *auth.Service
+	mu       sync.RWMutex
+	clients  map[*client]struct{}
+	authSvc  *auth.Service
+	upgrader websocket.Upgrader
 }
 
-func NewHub(authSvc *auth.Service, nc *nats.Conn) *Hub {
+func NewHub(authSvc *auth.Service, nc *nats.Conn, allowOrigin func(*http.Request) bool) *Hub {
 	h := &Hub{
-		clients: make(map[*client]struct{}),
-		authSvc: authSvc,
+		clients:  make(map[*client]struct{}),
+		authSvc:  authSvc,
+		upgrader: websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 4096, CheckOrigin: allowOrigin},
 	}
 	if nc != nil {
 		for _, subj := range []string{
@@ -60,6 +58,15 @@ func NewHub(authSvc *auth.Service, nc *nats.Conn) *Hub {
 }
 
 func (h *Hub) Broadcast(eventType string, rawPayload []byte) {
+	var userID string
+	if eventType == sdk.SubjectNotifyPush {
+		var env sdk.Envelope
+		var push sdk.PushNotificationEvent
+		if json.Unmarshal(rawPayload, &env) != nil || env.Type != eventType || json.Unmarshal(env.Payload, &push) != nil {
+			return
+		}
+		userID = push.UserID
+	}
 	frame, err := json.Marshal(map[string]any{
 		"event":     eventType,
 		"timestamp": time.Now().UTC(),
@@ -71,6 +78,9 @@ func (h *Hub) Broadcast(eventType string, rawPayload []byte) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for c := range h.clients {
+		if userID != "" && c.userID != userID {
+			continue
+		}
 		select {
 		case c.send <- frame:
 		default:
@@ -80,17 +90,19 @@ func (h *Hub) Broadcast(eventType string, rawPayload []byte) {
 }
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	u, err := h.authSvc.ResolveToken(r.Context(), auth.ExtractToken(r))
+	token := auth.ExtractToken(r)
+	u, err := h.authSvc.ResolveToken(r.Context(), token)
 	if err != nil {
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	c := &client{
 		userID: u.ID,
+		token:  token,
 		conn:   conn,
 		send:   make(chan []byte, 64),
 	}
@@ -98,7 +110,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.clients[c] = struct{}{}
 	h.mu.Unlock()
 
-	go h.writePump(c)
+	go h.writePump(r.Context(), c)
 	h.readPump(c)
 }
 
@@ -122,7 +134,8 @@ func (h *Hub) readPump(c *client) {
 	}
 }
 
-func (h *Hub) writePump(c *client) {
+func (h *Hub) writePump(ctx context.Context, c *client) {
+	defer c.conn.Close()
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -136,7 +149,15 @@ func (h *Hub) writePump(c *client) {
 			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 				return
 			}
+		case <-ctx.Done():
+			return
 		case <-ticker.C:
+			work, cancel := context.WithTimeout(ctx, 5*time.Second)
+			u, err := h.authSvc.ResolveToken(work, c.token)
+			cancel()
+			if err != nil || u.ID != c.userID {
+				return
+			}
 			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return

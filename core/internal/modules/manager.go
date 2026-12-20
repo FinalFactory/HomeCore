@@ -2,11 +2,14 @@ package modules
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/homecore/homecore/core/internal/auth"
 	sdk "github.com/homecore/homecore/sdk/go"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -25,6 +28,7 @@ type ModuleRecord struct {
 	Name                string              `json:"name"`
 	Version             string              `json:"version"`
 	Description         string              `json:"description"`
+	ManifestSHA256      string              `json:"manifest_sha256"`
 	Manifest            sdk.Manifest        `json:"manifest"`
 	ApprovedPermissions sdk.Permissions     `json:"approved_permissions"`
 	PendingPermissions  *sdk.PermissionDiff `json:"pending_permissions,omitempty"`
@@ -35,21 +39,31 @@ type ModuleRecord struct {
 }
 
 type Manager struct {
-	db        *pgxpool.Pool
-	masterKey []byte
-	docker    *DockerClient
-	mu        sync.RWMutex
-	cache     map[string]*ModuleRecord
-	http      *http.Client
+	db       *pgxpool.Pool
+	privKey  ed25519.PrivateKey
+	docker   *DockerClient
+	mu       sync.RWMutex
+	cache    map[string]*ModuleRecord
+	http     *http.Client
+	reloadMu sync.Mutex
 }
 
-func NewManager(db *pgxpool.Pool, masterKey []byte, dockerSock string) *Manager {
+func NewManager(db *pgxpool.Pool, privKey ed25519.PrivateKey, dockerSock string) *Manager {
 	return &Manager{
-		db:        db,
-		masterKey: masterKey,
-		docker:    NewDockerClient(dockerSock),
-		cache:     make(map[string]*ModuleRecord),
-		http:      &http.Client{Timeout: 3 * time.Second},
+		db:      db,
+		privKey: privKey,
+		docker:  NewDockerClient(dockerSock),
+		cache:   make(map[string]*ModuleRecord),
+		http: &http.Client{
+			Timeout:       3 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Transport: &http.Transport{
+				DialContext:           (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
+				TLSHandshakeTimeout:   5 * time.Second,
+				ResponseHeaderTimeout: 15 * time.Second,
+				IdleConnTimeout:       90 * time.Second,
+			},
+		},
 	}
 }
 
@@ -60,8 +74,11 @@ func (m *Manager) DockerAvailable() bool {
 // DiscoverLocalManifests scans modules/*/module.yaml on startup and registers/updates them.
 func (m *Manager) DiscoverLocalManifests(ctx context.Context, modulesDir string, endpoints map[string]string) error {
 	entries, err := os.ReadDir(modulesDir)
+	if os.IsNotExist(err) {
+		return m.ReloadCache(ctx)
+	}
 	if err != nil {
-		return nil // optional in container deployments
+		return err
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -77,116 +94,144 @@ func (m *Manager) DiscoverLocalManifests(ctx context.Context, modulesDir string,
 			log.Printf("WARN: invalid manifest at %s: %v", manifestPath, err)
 			continue
 		}
-		endpoint := parsed.Runtime.Endpoint
-		if override := endpoints[parsed.ID]; override != "" {
-			endpoint = override
-		}
-		if endpoint == "" {
-			endpoint = fmt.Sprintf("http://localhost:%d", parsed.Runtime.Port)
-		}
-		autoApprove := strings.HasPrefix(parsed.ID, "core.")
-		if _, err := m.RegisterManifest(ctx, raw, endpoint, autoApprove); err != nil {
+		if _, err := m.RegisterManifest(ctx, raw, endpoints[parsed.ID], true); err != nil {
 			log.Printf("WARN: register module %s: %v", parsed.ID, err)
 		}
 	}
 	return m.ReloadCache(ctx)
 }
 
-func (m *Manager) RegisterManifest(ctx context.Context, rawYAML []byte, endpoint string, autoApproveFirstParty bool) (*ModuleRecord, error) {
-	parsed, err := sdk.ParseManifest(rawYAML)
-	if err != nil {
-		return nil, err
+var (
+	ErrInvalid  = errors.New("invalid module")
+	ErrNotFound = errors.New("module not found")
+	ErrChanged  = errors.New("module manifest changed")
+)
+
+// Bind out-of-band endpoint overrides to the same approval as the YAML.
+func manifestDigest(raw, endpoint string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(raw+"\x00"+endpoint)))
+}
+
+func endpointFor(parsed *sdk.Manifest, override string, local bool) (string, error) {
+	if !local && strings.HasPrefix(parsed.ID, "core.") {
+		return "", fmt.Errorf("%w: reserved namespace", ErrInvalid)
 	}
+	endpoint := override
 	if endpoint == "" {
 		endpoint = parsed.Runtime.Endpoint
 	}
-	if endpoint == "" {
+	if local && endpoint == "" {
 		endpoint = fmt.Sprintf("http://localhost:%d", parsed.Runtime.Port)
 	}
-
-	var existingApprovedRaw []byte
-	var existingStatus string
-	err = m.db.QueryRow(ctx,
-		`SELECT approved_permissions, status FROM modules WHERE id = $1`, parsed.ID,
-	).Scan(&existingApprovedRaw, &existingStatus)
-
-	var approved sdk.Permissions
-	var pending *sdk.PermissionDiff
-	status := "pending_approval"
-
-	if err != nil {
-		// Brand-new module.
-		if autoApproveFirstParty {
-			approved = parsed.Permissions
-			status = "active"
-		} else {
-			diff := sdk.DiffPermissions(sdk.Permissions{}, parsed.Permissions)
-			pending = &diff
+	for _, value := range []string{endpoint, parsed.Runtime.Endpoint} {
+		if value == "" && endpoint != "" {
+			continue
 		}
-	} else {
-		_ = json.Unmarshal(existingApprovedRaw, &approved)
-		diff := sdk.DiffPermissions(approved, parsed.Permissions)
-		if diff.RequiresApproval() {
-			if autoApproveFirstParty {
-				approved = parsed.Permissions
-				status = "active"
-			} else {
-				pending = &diff
-				status = "pending_approval"
-			}
-		} else {
-			status = existingStatus
-			if status == "" {
-				status = "active"
-			}
+		u, err := url.Parse(value)
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.Fragment != "" {
+			return "", fmt.Errorf("%w: invalid HTTP endpoint", ErrInvalid)
 		}
 	}
-
-	approvedJSON, _ := json.Marshal(approved)
-	var pendingJSON []byte
-	if pending != nil {
-		pendingJSON, _ = json.Marshal(pending)
-	}
-
-	_, err = m.db.Exec(ctx, `
-		INSERT INTO modules (id, name, version, description, manifest_yaml, approved_permissions, pending_permissions, status, endpoint, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
-		ON CONFLICT (id) DO UPDATE SET
-			name = EXCLUDED.name,
-			version = EXCLUDED.version,
-			description = EXCLUDED.description,
-			manifest_yaml = EXCLUDED.manifest_yaml,
-			approved_permissions = EXCLUDED.approved_permissions,
-			pending_permissions = EXCLUDED.pending_permissions,
-			status = EXCLUDED.status,
-			endpoint = EXCLUDED.endpoint,
-			updated_at = NOW()
-	`, parsed.ID, parsed.Name, parsed.Version, parsed.Description, string(rawYAML), approvedJSON, pendingJSON, status, endpoint)
-	if err != nil {
-		return nil, err
-	}
-	_ = m.ReloadCache(ctx)
-	return m.Get(parsed.ID), nil
+	return endpoint, nil
 }
 
-func (m *Manager) ApproveModule(ctx context.Context, id string) (*ModuleRecord, error) {
-	rec := m.Get(id)
-	if rec == nil {
-		return nil, fmt.Errorf("module %s not found", id)
+func (m *Manager) RegisterManifest(ctx context.Context, rawYAML []byte, override string, local bool) (*ModuleRecord, error) {
+	parsed, err := sdk.ParseManifest(rawYAML)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	approvedJSON, _ := json.Marshal(rec.Manifest.Permissions)
-	_, err := m.db.Exec(ctx,
-		`UPDATE modules SET approved_permissions = $1, pending_permissions = NULL, status = 'active', updated_at = NOW() WHERE id = $2`,
-		approvedJSON, id,
-	)
+	endpoint, err := endpointFor(parsed, override, local)
 	if err != nil {
 		return nil, err
 	}
-	_ = m.ReloadCache(ctx)
+	err = pgx.BeginFunc(ctx, m.db, func(tx pgx.Tx) error {
+		// Insert first so racing initial registrations also serialize on the same row.
+		tag, err := tx.Exec(ctx, `INSERT INTO modules (id, name, version, manifest_yaml, endpoint)
+            VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING`, parsed.ID, parsed.Name, parsed.Version, string(rawYAML), endpoint)
+		if err != nil {
+			return err
+		}
+		var oldRaw, oldEndpoint, status string
+		var approved sdk.Permissions
+		err = tx.QueryRow(ctx, `SELECT manifest_yaml, endpoint, status, approved_permissions
+            FROM modules WHERE id = $1 FOR UPDATE`, parsed.ID).Scan(&oldRaw, &oldEndpoint, &status, &approved)
+		if err != nil {
+			return err
+		}
+		old, err := sdk.ParseManifest([]byte(oldRaw))
+		if err != nil {
+			return err
+		}
+		diff := sdk.DiffPermissions(approved, parsed.Permissions)
+		switch {
+		case oldEndpoint != endpoint || old.Runtime != parsed.Runtime:
+			status = "pending_approval"
+		case local && strings.HasPrefix(parsed.ID, "core.") && tag.RowsAffected() == 1:
+			status = "active"
+		case diff.RequiresApproval():
+			status = "pending_approval"
+		}
+		var pending *sdk.PermissionDiff
+		if status == "active" {
+			approved = parsed.Permissions
+		} else if diff.RequiresApproval() {
+			pending = &diff
+		}
+		_, err = tx.Exec(ctx, `UPDATE modules SET
+            name = $2, version = $3, description = $4, manifest_yaml = $5,
+            approved_permissions = $6, pending_permissions = $7, status = $8,
+            endpoint = $9, updated_at = NOW() WHERE id = $1`, parsed.ID, parsed.Name, parsed.Version, parsed.Description, string(rawYAML), approved, pending, status, endpoint)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return m.refresh(ctx, parsed.ID)
+}
+
+func (m *Manager) ApproveModule(ctx context.Context, id string, expected *string) (*ModuleRecord, error) {
+	err := pgx.BeginFunc(ctx, m.db, func(tx pgx.Tx) error {
+		var raw, endpoint string
+		err := tx.QueryRow(ctx, `SELECT manifest_yaml,endpoint FROM modules WHERE id=$1 FOR UPDATE`, id).Scan(&raw, &endpoint)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if expected != nil && *expected != manifestDigest(raw, endpoint) {
+			return ErrChanged
+		}
+		parsed, err := sdk.ParseManifest([]byte(raw))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE modules SET approved_permissions = $1, pending_permissions = NULL,
+            status = 'active', updated_at = NOW() WHERE id = $2`, parsed.Permissions, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return m.refresh(ctx, id)
+}
+
+func (m *Manager) refresh(ctx context.Context, id string) (*ModuleRecord, error) {
+	// A client disconnect after commit must not leave the old endpoint authorized.
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := m.ReloadCache(work); err != nil {
+		m.mu.Lock()
+		delete(m.cache, id)
+		m.mu.Unlock()
+		return nil, err
+	}
 	return m.Get(id), nil
 }
 
 func (m *Manager) ReloadCache(ctx context.Context) error {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
 	rows, err := m.db.Query(ctx, `
 		SELECT id, name, version, description, manifest_yaml, approved_permissions, pending_permissions, status, endpoint, updated_at
 		FROM modules ORDER BY id ASC
@@ -204,10 +249,15 @@ func (m *Manager) ReloadCache(ctx context.Context) error {
 		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Version, &rec.Description, &rawYAML, &approvedRaw, &pendingRaw, &rec.Status, &rec.Endpoint, &rec.UpdatedAt); err != nil {
 			return err
 		}
-		if parsed, err := sdk.ParseManifest([]byte(rawYAML)); err == nil {
-			rec.Manifest = *parsed
+		parsed, err := sdk.ParseManifest([]byte(rawYAML))
+		if err != nil {
+			return err
 		}
-		_ = json.Unmarshal(approvedRaw, &rec.ApprovedPermissions)
+		rec.Manifest = *parsed
+		rec.ManifestSHA256 = manifestDigest(rawYAML, rec.Endpoint)
+		if err := json.Unmarshal(approvedRaw, &rec.ApprovedPermissions); err != nil {
+			return err
+		}
 		if len(pendingRaw) > 0 {
 			var diff sdk.PermissionDiff
 			if json.Unmarshal(pendingRaw, &diff) == nil && diff.RequiresApproval() {
@@ -216,7 +266,15 @@ func (m *Manager) ReloadCache(ctx context.Context) error {
 		}
 		next[rec.ID] = &rec
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
+	for id, rec := range next {
+		if prev := m.cache[id]; prev != nil && prev.ManifestSHA256 == rec.ManifestSHA256 && prev.Status == rec.Status {
+			rec.Healthy = prev.Healthy
+		}
+	}
 	m.cache = next
 	m.mu.Unlock()
 	return nil
@@ -232,12 +290,35 @@ func (m *Manager) List(ctx context.Context) []*ModuleRecord {
 	m.mu.RUnlock()
 
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items
+}
+
+func (m *Manager) PollHealth(ctx context.Context) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		m.pollOnce(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (m *Manager) pollOnce(ctx context.Context) {
 	var wg sync.WaitGroup
-	for _, rec := range items {
-		wg.Go(func() { rec.Healthy = m.checkHealth(ctx, rec) })
+	for _, rec := range m.List(ctx) {
+		wg.Go(func() {
+			healthy := m.checkHealth(ctx, rec)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if current := m.cache[rec.ID]; current != nil && current.UpdatedAt.Equal(rec.UpdatedAt) {
+				current.Healthy = healthy
+			}
+		})
 	}
 	wg.Wait()
-	return items
 }
 
 func (m *Manager) Get(id string) *ModuleRecord {
@@ -258,7 +339,7 @@ func (m *Manager) checkHealth(ctx context.Context, rec *ModuleRecord) bool {
 	if hp == "" {
 		hp = "/healthz"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(rec.Endpoint, "/")+hp, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(rec.Endpoint, "/")+"/"+strings.TrimLeft(hp, "/"), nil)
 	if err != nil {
 		return false
 	}
@@ -268,68 +349,4 @@ func (m *Manager) checkHealth(ctx context.Context, rec *ModuleRecord) bool {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode >= 200 && resp.StatusCode < 300
-}
-
-func (m *Manager) IssueTokenFor(rec *ModuleRecord) (string, error) {
-	return sdk.IssueModuleToken(m.masterKey, sdk.ModuleClaims{
-		ModuleID:  rec.ID,
-		API:       rec.ApprovedPermissions.API,
-		Subscribe: rec.ApprovedPermissions.Events.Subscribe,
-		Publish:   rec.ApprovedPermissions.Events.Publish,
-		ExpiresAt: time.Now().Add(15 * time.Minute).Unix(),
-	})
-}
-
-// ProxyHandler forwards /m/{moduleID}/... to the module with a scoped capability token.
-func (m *Manager) ProxyHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		trimmed := strings.TrimPrefix(r.URL.Path, "/m/")
-		parts := strings.SplitN(trimmed, "/", 2)
-		if len(parts) == 0 || parts[0] == "" {
-			http.Error(w, `{"error":"missing module id"}`, http.StatusBadRequest)
-			return
-		}
-		moduleID := parts[0]
-		subPath := "/"
-		if len(parts) == 2 {
-			subPath = "/" + parts[1]
-		}
-
-		rec := m.Get(moduleID)
-		if rec == nil {
-			http.Error(w, `{"error":"module not found"}`, http.StatusNotFound)
-			return
-		}
-		if rec.Status != "active" {
-			http.Error(w, `{"error":"module pending permission approval or disabled"}`, http.StatusForbidden)
-			return
-		}
-		target, err := url.Parse(rec.Endpoint)
-		if err != nil {
-			http.Error(w, `{"error":"invalid module endpoint"}`, http.StatusBadGateway)
-			return
-		}
-		tok, err := m.IssueTokenFor(rec)
-		if err != nil {
-			http.Error(w, `{"error":"failed to mint module token"}`, http.StatusInternalServerError)
-			return
-		}
-
-		proxy := httputil.NewSingleHostReverseProxy(target)
-		origDirector := proxy.Director
-		proxy.Director = func(req *http.Request) {
-			origDirector(req)
-			req.URL.Path = subPath
-			req.Host = target.Host
-			req.Header.Set(sdk.HeaderModuleToken, tok)
-			if u := auth.UserFromContext(r.Context()); u != nil {
-				req.Header.Set(sdk.HeaderUserID, u.ID)
-				req.Header.Set(sdk.HeaderUserRole, u.Role)
-			}
-		}
-		proxy.ErrorHandler = func(w http.ResponseWriter, req *http.Request, err error) {
-			http.Error(w, fmt.Sprintf(`{"error":"module %s unreachable: %v"}`, moduleID, err), http.StatusBadGateway)
-		}
-		proxy.ServeHTTP(w, r)
-	})
 }
