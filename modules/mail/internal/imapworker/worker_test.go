@@ -63,6 +63,55 @@ func TestUIDCursor(t *testing.T) {
 	}
 }
 
+func TestMessageText(t *testing.T) {
+	for _, tc := range []struct{ name, plain, html, text, snippet string }{
+		{
+			name:    "markup in a text/plain part",
+			plain:   "Test --<br><strong>Acme Workshop</strong> - Support<br>\r\n<small style=\"color:#888\">Sent &amp; signed&nbsp;by Tom&#39;s desk</small><style>small{color:red}</style><!-- sig -->",
+			text:    "Test --\nAcme Workshop - Support\nSent & signed by Tom's desk",
+			snippet: "Test -- Acme Workshop - Support Sent & signed by Tom's desk",
+		},
+		{
+			name:    "addresses, links and comparisons are not tags",
+			plain:   "Write to Ada <ada@example.org>\r\n  or see <https://example.org/a?b=1&copy=2> if a < b",
+			text:    "Write to Ada <ada@example.org>\r\n  or see <https://example.org/a?b=1&copy=2> if a < b",
+			snippet: "Write to Ada <ada@example.org> or see <https://example.org/a?b=1&copy=2> if a < b",
+		},
+		{
+			name:    "entities in a preview without tags",
+			plain:   "Fish &amp; chips\n\n&euro;5&nbsp;each &#8211; today",
+			text:    "Fish &amp; chips\n\n&euro;5&nbsp;each &#8211; today",
+			snippet: "Fish & chips €5 each – today",
+		},
+		{
+			name:    "text from the HTML part",
+			html:    "<p>Hello &amp;\n   welcome</p>\n<table><tr><td>Tom&#39;s</td><td><b>or</b>der</td></tr></table><div>Bye&nbsp;now</div>",
+			text:    "Hello & welcome\nTom's order\nBye now",
+			snippet: "Hello & welcome Tom's order Bye now",
+		},
+		{
+			name:    "plain text wins over the HTML part",
+			plain:   " Plain\n",
+			html:    "<p>Rich</p>",
+			text:    "Plain",
+			snippet: "Plain",
+		},
+		{
+			name:    "long previews are cut after 180 characters",
+			plain:   strings.Repeat("x", 179) + "<b>äö</b>",
+			text:    strings.Repeat("x", 179) + "äö",
+			snippet: strings.Repeat("x", 179) + "ä…",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text, snippet := messageText(tc.plain, tc.html)
+			if text != tc.text || snippet != tc.snippet {
+				t.Fatalf("text %q, snippet %q", text, snippet)
+			}
+		})
+	}
+}
+
 func TestMailbox(t *testing.T) {
 	pool := testdb.Pool(t)
 	ctx := context.Background()
