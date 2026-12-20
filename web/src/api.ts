@@ -8,7 +8,10 @@ export interface Manifest extends ActiveSkin {
   app_name: string;
   docker_available?: boolean;
   docker_error?: string;
+  /** Only active, running modules. Empty on a fresh install. */
   nav: NavEntry[];
+  /** Active, running modules that ship a settings UI. */
+  settings_sections?: ModuleSettingsSection[];
   modules: ModuleRecord[];
 }
 export interface SearchResult {
@@ -19,27 +22,6 @@ export interface SearchResult {
   snippet?: string;
   timestamp: string;
   deep_link: string;
-}
-export interface CalendarEvent {
-  id: string;
-  title: string;
-  start_iso: string;
-  end_iso: string;
-  location?: string;
-  description?: string;
-}
-export interface Enrichment {
-  provider?: string;
-  model?: string;
-  category?: string;
-  summary?: string;
-  possible_prompt_injection?: boolean;
-  extracted?: {
-    appointment?: Omit<CalendarEvent, 'id'>;
-    tracking_number?: string;
-    carrier?: string;
-    invoice_amount?: number;
-  };
 }
 
 export interface User {
@@ -81,13 +63,20 @@ export interface ModuleContainer {
   status: string;
 }
 
+export interface EgressRule {
+  description: string;
+  ports?: number[];
+}
+
+export type ModuleStatus = 'available' | 'active' | 'pending_approval' | 'disabled';
+
 export interface ModuleRecord {
   id: string;
   name: string;
   version: string;
   description: string;
   manifest_sha256?: string;
-  status: string;
+  status: ModuleStatus;
   endpoint: string;
   healthy: boolean;
   container?: ModuleContainer;
@@ -101,15 +90,17 @@ export interface ModuleRecord {
     permissions: {
       api?: string[];
       events?: { subscribe?: string[]; publish?: string[] };
-      network?: { egress?: { description: string; ports?: number[] }[] };
+      network?: { egress?: EgressRule[] };
       secrets?: string[];
     };
+    ui?: { nav_items?: { label: string; icon?: string; path: string }[] };
   };
   pending_permissions?: {
     added_api?: string[];
     added_subscribe?: string[];
     added_publish?: string[];
     added_secrets?: string[];
+    added_egress?: EgressRule[];
   };
 }
 
@@ -122,48 +113,37 @@ export interface NavEntry {
   healthy: boolean;
 }
 
-export interface MailAccount {
-  id: string;
+export interface ModuleSettingsSection {
+  module_id: string;
   label: string;
-  email_address: string;
-  color: string;
-  provider: string;
-  supports_bcc?: boolean;
-  imap_host: string;
-  imap_port: number;
-  smtp_host: string;
-  smtp_port: number;
-  username: string;
-  sync_mode: string;
-  enabled: boolean;
-  last_sync_at?: string;
-  last_error: string;
-  unread_count: number;
+  icon?: string;
+  path: string;
+  healthy: boolean;
 }
 
-export interface MailMessage {
-  id: string;
-  account_id: string;
-  account_email: string;
-  account_color: string;
-  folder: string;
-  from_addr: string;
-  from_name: string;
-  to_addrs: string[];
-  subject: string;
-  snippet: string;
-  is_read: boolean;
-  is_starred: boolean;
-  is_archived: boolean;
-  labels: string[];
-  has_attachments: boolean;
-  received_at: string;
-  body_plain?: string;
-  body_html?: string;
-  cc_addrs?: string[];
-  auth_results?: Partial<Record<'spf' | 'dkim' | 'dmarc', string | boolean>>;
-  enrichment?: Enrichment;
-  message_id_hdr?: string;
+export type WidgetTone = 'default' | 'accent' | 'positive' | 'warning' | 'danger' | 'info';
+export interface WidgetMetric {
+  label: string;
+  value: string;
+  tone?: WidgetTone;
+}
+export interface WidgetAlert {
+  level: 'info' | 'warning' | 'error';
+  message: string;
+}
+export type WidgetStatus = 'ok' | 'degraded' | 'warning' | 'error' | 'idle';
+export interface ModuleWidget {
+  module_id: string;
+  title: string;
+  icon?: string;
+  status: WidgetStatus;
+  status_text?: string;
+  summary?: string;
+  metrics?: WidgetMetric[];
+  alerts?: WidgetAlert[];
+  action_path?: string;
+  action_label?: string;
+  updated_at: string;
 }
 
 export interface ApprovalItem {
@@ -176,6 +156,9 @@ export interface ApprovalItem {
   status: string;
   created_at: string;
 }
+
+type PasskeyChallenge = { challenge_id: string; options: { publicKey: any } };
+type PasskeyFinish = { challenge_id: string; name: string; credential: Record<string, unknown> };
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -191,159 +174,72 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+const post = (body?: unknown): RequestInit => ({
+  method: 'POST',
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+});
+const moduleUrl = (id: string, action: string) => `/api/modules/${encodeURIComponent(id)}/${action}`;
+
+// Core only. Modules bring their own UI and talk to their own API under /m/<id>/.
 export const api = {
   authStatus: () => req<AuthStatus>('/api/auth/status'),
   setup: (body: { username: string; display_name: string; password: string }) =>
-    req<{ user: User; token: string }>('/api/auth/setup', { method: 'POST', body: JSON.stringify(body) }),
+    req<{ user: User; token: string }>('/api/auth/setup', post(body)),
   login: (body: { username: string; password: string; device_name?: string }) =>
-    req<{ user: User; token: string }>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
-  logout: () => req('/api/auth/logout', { method: 'POST' }),
+    req<{ user: User; token: string }>('/api/auth/login', post(body)),
+  logout: () => req('/api/auth/logout', post()),
 
   passkeySetupBegin: (display_name: string) =>
-    req<{ challenge_id: string; options: { publicKey: any } }>('/api/auth/passkey/setup/begin', {
-      method: 'POST',
-      body: JSON.stringify({ display_name }),
-    }),
-  passkeySetupFinish: (body: { challenge_id: string; name: string; credential: Record<string, unknown> }) =>
-    req<{ user: User; token: string }>('/api/auth/passkey/setup/finish', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  passkeyLoginBegin: () =>
-    req<{ challenge_id: string; options: { publicKey: any } }>('/api/auth/passkey/login/begin', {
-      method: 'POST',
-    }),
+    req<PasskeyChallenge>('/api/auth/passkey/setup/begin', post({ display_name })),
+  passkeySetupFinish: (body: PasskeyFinish) =>
+    req<{ user: User; token: string }>('/api/auth/passkey/setup/finish', post(body)),
+  passkeyLoginBegin: () => req<PasskeyChallenge>('/api/auth/passkey/login/begin', post()),
   passkeyLoginFinish: (body: { challenge_id: string; device_name?: string; credential: Record<string, unknown> }) =>
-    req<{ user: User; token: string }>('/api/auth/passkey/login/finish', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    req<{ user: User; token: string }>('/api/auth/passkey/login/finish', post(body)),
   recoveryBegin: (token: string) =>
-    req<{ challenge_id: string; user: User; options: { publicKey: any } }>('/api/auth/recovery/begin', {
-      method: 'POST',
-      body: JSON.stringify({ token }),
-    }),
-  recoveryFinish: (body: {
-    token: string;
-    challenge_id: string;
-    name: string;
-    clear_existing: boolean;
-    credential: Record<string, unknown>;
-  }) =>
-    req<{ user: User; token: string }>('/api/auth/recovery/finish', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    req<PasskeyChallenge & { user: User }>('/api/auth/recovery/begin', post({ token })),
+  recoveryFinish: (body: PasskeyFinish & { token: string; clear_existing: boolean }) =>
+    req<{ user: User; token: string }>('/api/auth/recovery/finish', post(body)),
   listPasskeys: () => req<{ passkeys: PasskeyInfo[]; has_password: boolean }>('/api/auth/passkeys'),
-  addPasskeyBegin: () =>
-    req<{ challenge_id: string; options: { publicKey: any } }>('/api/auth/passkeys/register/begin', {
-      method: 'POST',
-    }),
-  addPasskeyFinish: (body: { challenge_id: string; name: string; credential: Record<string, unknown> }) =>
-    req<PasskeyInfo>('/api/auth/passkeys/register/finish', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  deletePasskey: (id: string) =>
-    req('/api/auth/passkeys/' + encodeURIComponent(id), { method: 'DELETE' }),
+  addPasskeyBegin: () => req<PasskeyChallenge>('/api/auth/passkeys/register/begin', post()),
+  addPasskeyFinish: (body: PasskeyFinish) => req<PasskeyInfo>('/api/auth/passkeys/register/finish', post(body)),
+  deletePasskey: (id: string) => req('/api/auth/passkeys/' + encodeURIComponent(id), { method: 'DELETE' }),
+  /** An empty new_password removes the password (passkey-only); Core refuses when no passkey is enrolled. */
   setPassword: (body: { current_password?: string; new_password: string }) =>
     req('/api/auth/password', { method: 'PUT', body: JSON.stringify(body) }),
   listUsers: () => req<{ users: UserSummary[] }>('/api/users'),
   createUser: (body: { username: string; display_name: string; password: string; role: string }) =>
-    req<{ user: User }>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
+    req<{ user: User }>('/api/users', post(body)),
   deleteUser: (id: string) => req('/api/users/' + encodeURIComponent(id), { method: 'DELETE' }),
 
+  health: () => req<{ status: string; service: string; docker_available?: boolean }>('/api/healthz'),
   uiManifest: () => req<Manifest>('/api/ui/manifest'),
+  dashboardWidgets: () => req<{ widgets: ModuleWidget[] }>('/api/dashboard/widgets'),
   skins: () => req<ActiveSkin & { skins: SkinManifest[] }>('/api/skins'),
   activate: (skin_id: string, scheme: Scheme) =>
     req<ActiveSkin>('/api/skins/active', { method: 'PUT', body: JSON.stringify({ skin_id, scheme }) }),
   search: (q: string, signal: AbortSignal) =>
     req<{ results: SearchResult[] }>('/api/search?q=' + encodeURIComponent(q), { signal }),
-  network: () => req<{ state: string; url?: string }>('/m/core.tailscale/status'),
-  events: (from: Date, to: Date, signal?: AbortSignal) =>
-    req<{ events: CalendarEvent[] }>(
-      '/m/core.calendar/events?' + new URLSearchParams({ from: from.toISOString(), to: to.toISOString() }),
-      { signal },
-    ),
-  addEvent: (body: Omit<CalendarEvent, 'id'>) =>
-    req('/m/core.calendar/events', { method: 'POST', body: JSON.stringify(body) }),
-  classify: (m: MailMessage) =>
-    req<Enrichment>('/m/core.llm-sorter/classify', {
-      method: 'POST',
-      body: JSON.stringify({ subject: m.subject, body: m.body_plain || m.snippet }),
-    }),
+
   listModules: () =>
     req<{ docker_available: boolean; docker_error?: string; modules: ModuleRecord[] }>('/api/modules'),
   registerModule: (manifest_yaml: string, endpoint?: string) =>
-    req<ModuleRecord>('/api/modules/register', {
-      method: 'POST',
-      body: JSON.stringify({ manifest_yaml, endpoint: endpoint || '' }),
-    }),
+    req<ModuleRecord>('/api/modules/register', post({ manifest_yaml, endpoint: endpoint || '' })),
   approveModule: (id: string, manifest_sha256?: string) =>
-    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/approve`, {
-      method: 'POST',
-      body: JSON.stringify(manifest_sha256 ? { manifest_sha256 } : {}),
-    }),
+    req<ModuleRecord>(moduleUrl(id, 'approve'), post(manifest_sha256 ? { manifest_sha256 } : {})),
   installModule: (
     id: string,
     body?: { manifest_sha256?: string; image?: string; env?: Record<string, string>; pull_always?: boolean },
-  ) =>
-    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/install`, {
-      method: 'POST',
-      body: JSON.stringify(body ?? {}),
-    }),
-  startModule: (id: string) =>
-    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/start`, { method: 'POST' }),
-  stopModule: (id: string) =>
-    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
-  restartModule: (id: string) =>
-    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/restart`, { method: 'POST' }),
+  ) => req<ModuleRecord>(moduleUrl(id, 'install'), post(body ?? {})),
+  startModule: (id: string) => req<ModuleRecord>(moduleUrl(id, 'start'), post()),
+  stopModule: (id: string) => req<ModuleRecord>(moduleUrl(id, 'stop'), post()),
+  restartModule: (id: string) => req<ModuleRecord>(moduleUrl(id, 'restart'), post()),
   updateModule: (id: string, image?: string) =>
-    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/update`, {
-      method: 'POST',
-      body: JSON.stringify(image ? { image } : {}),
-    }),
+    req<ModuleRecord>(moduleUrl(id, 'update'), post(image ? { image } : {})),
   uninstallModule: (id: string, purgeData = false) =>
-    req<ModuleRecord>(
-      `/api/modules/${encodeURIComponent(id)}/container${purgeData ? '?purge_data=true' : ''}`,
-      { method: 'DELETE' },
-    ),
+    req<ModuleRecord>(moduleUrl(id, 'container') + (purgeData ? '?purge_data=true' : ''), { method: 'DELETE' }),
 
   listApprovals: () => req<{ approvals: ApprovalItem[] }>('/api/approvals'),
   resolveApproval: (id: string, decision: 'approved' | 'rejected') =>
-    req(`/api/approvals/${encodeURIComponent(id)}/resolve`, {
-      method: 'POST',
-      body: JSON.stringify({ decision }),
-    }),
-
-  mail: {
-    listAccounts: () => req<{ accounts: MailAccount[] }>('/m/core.mail/accounts'),
-    createAccount: (body: Record<string, unknown>) =>
-      req('/m/core.mail/accounts', { method: 'POST', body: JSON.stringify(body) }),
-    deleteAccount: (id: string) =>
-      req(`/m/core.mail/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    syncAccount: (id: string) =>
-      req(`/m/core.mail/accounts/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
-    listMessages: (params: { q?: string; account_id?: string; view?: string }, signal: AbortSignal) => {
-      const qs = new URLSearchParams({ limit: '200' });
-      if (params.q) qs.set('q', params.q);
-      if (params.account_id) qs.set('account_id', params.account_id);
-      if (params.view) qs.set('view', params.view);
-      return req<{ messages: MailMessage[]; query: string }>(`/m/core.mail/messages?${qs.toString()}`, {
-        signal,
-      });
-    },
-    getMessage: (id: string) => req<MailMessage>(`/m/core.mail/messages/${encodeURIComponent(id)}`),
-    patchMessage: (id: string, body: Record<string, unknown>) =>
-      req(`/m/core.mail/messages/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
-    send: (body: {
-      account_id: string;
-      to: string[];
-      cc: string[];
-      bcc: string[];
-      subject: string;
-      body_plain: string;
-      in_reply_to?: string;
-    }) => req('/m/core.mail/send', { method: 'POST', body: JSON.stringify(body) }),
-  },
+    req(`/api/approvals/${encodeURIComponent(id)}/resolve`, post({ decision })),
 };

@@ -154,3 +154,73 @@ function stageSkin(skin: SkinManifest, requested: Scheme, root: HTMLElement) {
     set(prefix + 'radius', radii[rule?.radius_override ?? 'inherit']);
   }
 }
+
+// Tokens the stylesheet derives from a skin (aliases, density, radius, type).
+// A module frame needs them resolved, because it has no access to Core's CSS.
+const derivedTokens = [
+  'success',
+  'link',
+  'text-body',
+  'text-subtle',
+  'accent-wash',
+  'scrollbar',
+  'tint-fill',
+  'tint-border',
+  'shadow',
+  'scrim',
+  'font-sans',
+  'font-mono',
+  'radius',
+  'radius-xs',
+  'radius-sm',
+  'radius-lg',
+  'radius-pill',
+  'control',
+  ...[1, 2, 3, 4, 5, 6].map((n) => 'space-' + n),
+  ...['caption', 'meta', 'body', 'reading', 'title-sm', 'title', 'title-lg', 'headline'].map((n) => 'type-' + n),
+];
+
+export interface SkinMessage {
+  type: 'homecore:skin';
+  scheme: Scheme;
+  vars: Record<string, string>;
+}
+
+type StyleReader = { getPropertyValue(name: string): string };
+
+/** The active skin as resolved CSS custom properties, ready to post to a module frame. */
+export function skinMessage(
+  root: { style: Iterable<string> & StyleReader; dataset: { scheme?: string } } = document.documentElement,
+  computed: StyleReader = getComputedStyle(root as HTMLElement),
+): SkinMessage {
+  const names = new Set([
+    ...Array.from(root.style).filter((name) => name.startsWith('--')),
+    ...derivedTokens.map((name) => '--' + name),
+  ]);
+  const vars: Record<string, string> = {};
+  for (const name of names) {
+    const value = computed.getPropertyValue(name).trim() || root.style.getPropertyValue(name).trim();
+    if (value) vars[name] = value;
+  }
+  return { type: 'homecore:skin', scheme: root.dataset.scheme === 'light' ? 'light' : 'dark', vars };
+}
+
+// The sign-in screen has no skin yet (the manifest needs a session), so it
+// follows the scheme this browser last used, then the system preference.
+const schemeKey = 'homecore.scheme';
+export function rememberScheme(scheme: Scheme) {
+  try {
+    localStorage.setItem(schemeKey, scheme);
+  } catch {
+    /* private mode: fall back to the system preference */
+  }
+}
+export function preferredScheme(): Scheme {
+  try {
+    const stored = localStorage.getItem(schemeKey);
+    if (stored === 'light' || stored === 'dark') return stored;
+  } catch {
+    /* ignore */
+  }
+  return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
