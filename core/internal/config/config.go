@@ -64,7 +64,7 @@ func Load() Config {
 		CoreInternalURL:    envOr("HOMECORE_CORE_INTERNAL_URL", "http://core:8080"),
 		NATSInternalURL:    envOr("HOMECORE_NATS_INTERNAL_URL", "nats://core:4222"),
 		DefaultOllamaURL:   envOr("OLLAMA_URL", "http://host.docker.internal:11434"),
-		DefaultOllamaModel: envOr("OLLAMA_MODEL", "qwen2.5:7b"),
+		DefaultOllamaModel: envOr("OLLAMA_MODEL", "qwen3.5:4b"),
 		TailscaleAuthKey:   strings.TrimSpace(os.Getenv("TAILSCALE_AUTH_KEY")),
 		CalendarURL:        os.Getenv("HOMECORE_CALENDAR_URL"),
 		LLMURL:             os.Getenv("HOMECORE_LLM_URL"),

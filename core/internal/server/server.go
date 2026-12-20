@@ -37,12 +37,14 @@ type Server struct {
 	modMgr     *modules.Manager
 	wsHub      *ws.Hub
 	httpCli    *http.Client
+	started    time.Time
 }
 
 func New(cfg config.Config, pool *pgxpool.Pool, v *vault.Vault, b *bus.Bus, modMgr *modules.Manager) *Server {
 	authSvc := auth.NewService(pool)
 	return &Server{
 		cfg:        cfg,
+		started:    time.Now(),
 		challenges: auth.NewChallengeStore(),
 		db:         pool,
 		vault:      v,
@@ -64,6 +66,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/setup", s.handleAuthSetup)
 	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("POST /api/auth/pair/exchange", s.handlePairExchange)
 	mux.HandleFunc("POST /api/auth/passkey/setup/begin", s.handlePasskeySetupBegin)
 	mux.HandleFunc("POST /api/auth/passkey/setup/finish", s.handlePasskeySetupFinish)
 	mux.HandleFunc("POST /api/auth/passkey/login/begin", s.handlePasskeyLoginBegin)
@@ -85,6 +88,9 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /api/auth/passkeys/register/finish", s.handleAddPasskeyFinish)
 	authed.HandleFunc("DELETE /api/auth/passkeys/{id}", s.handleDeletePasskey)
 	authed.HandleFunc("PUT /api/auth/password", s.handleSetPassword)
+	authed.HandleFunc("POST /api/auth/pair/create", s.handlePairCreate)
+	authed.HandleFunc("GET /api/auth/sessions", s.handleListSessions)
+	authed.HandleFunc("DELETE /api/auth/sessions/{id}", s.handleRevokeSession)
 	authed.HandleFunc("GET /api/users", admin(s.handleListUsers))
 	authed.HandleFunc("POST /api/users", admin(s.handleCreateUser))
 	authed.HandleFunc("DELETE /api/users/{id}", admin(s.handleDeleteUser))
@@ -104,6 +110,9 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /api/modules/{id}/restart", admin(s.handleRestartModule))
 	authed.HandleFunc("POST /api/modules/{id}/update", admin(s.handleUpdateModule))
 	authed.HandleFunc("DELETE /api/modules/{id}/container", admin(s.handleUninstallModule))
+	authed.HandleFunc("GET /api/modules/{id}/config", admin(s.handleGetModuleConfig))
+	authed.HandleFunc("PUT /api/modules/{id}/config", admin(s.handleUpdateModuleConfig))
+	authed.HandleFunc("GET /api/modules/{id}/logs", admin(s.handleModuleLogs))
 	authed.HandleFunc("GET /api/approvals", s.handleListApprovals)
 	authed.HandleFunc("POST /api/approvals/{id}/resolve", admin(s.handleResolveApproval))
 	authed.HandleFunc("GET /api/search", s.handleGlobalSearch)
@@ -118,11 +127,11 @@ func (s *Server) Routes() http.Handler {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSON(w, http.StatusOK, s.buildInfo(map[string]any{
 		"status":           "ok",
 		"service":          "homecore-core",
 		"docker_available": s.modMgr.DockerAvailable(),
-	})
+	}))
 }
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
@@ -254,15 +263,14 @@ func (s *Server) handleUIManifest(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	s.writeActive(w, r, map[string]any{
+	s.writeActive(w, r, s.buildInfo(map[string]any{
 		"app_name":          "HomeCore",
 		"docker_available":  s.modMgr.DockerAvailable(),
 		"docker_error":      s.modMgr.DockerError(),
 		"nav":               nav,
 		"settings_sections": sections,
 		"modules":           mods,
-	})
+	}))
 }
 
 func (s *Server) handleListModules(w http.ResponseWriter, r *http.Request) {

@@ -20,12 +20,16 @@ func (s *Server) handleSkins(w http.ResponseWriter, r *http.Request) {
 	s.writeActive(w, r, map[string]any{"skins": list})
 }
 
+// writeActive answers with out plus the caller's active skin. The skin list and
+// the UI manifest both go through it, and neither may be cached: a stale copy
+// would keep showing a skin or module set that has since changed.
 func (s *Server) writeActive(w http.ResponseWriter, r *http.Request, out map[string]any) {
 	skin, scheme, err := s.skinMgr.Active(r.Context(), auth.UserFromContext(r.Context()).ID)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	out["active_skin"] = skin
 	out["active_scheme"] = scheme
 	out["skin_id"] = skin.ID

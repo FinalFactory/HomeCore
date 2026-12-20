@@ -22,6 +22,9 @@ const (
 	labelManaged       = "homecore.managed"
 	labelModuleID      = "homecore.module.id"
 	labelModuleVersion = "homecore.module.version"
+	// labelUserEnv lists the env keys an administrator set, so they can be told
+	// apart from the variables an image brings along.
+	labelUserEnv       = "homecore.module.env"
 	defaultNetworkName = "homecore-net"
 )
 
@@ -55,12 +58,15 @@ type ContainerSummary struct {
 }
 
 type ContainerSpec struct {
-	ModuleID      string
-	Version       string
-	Name          string
-	Alias         string
-	Image         string
-	Env           []string
+	ModuleID    string
+	Version     string
+	Name        string
+	Alias       string
+	Image       string
+	Env         []string
+	UserEnvKeys []string
+	// NoStart leaves the new container created but stopped.
+	NoStart       bool
 	Binds         []string
 	MemoryLimitMB int
 	PullAlways    bool
@@ -143,32 +149,47 @@ func (d *DockerClient) Error() string {
 }
 
 func (d *DockerClient) doJSON(ctx context.Context, method, path string, body any, out any) (int, error) {
+	status, rawResp, err := d.doRaw(ctx, method, path, body, 4<<20)
+	if err != nil {
+		return status, err
+	}
+	if out != nil && len(rawResp) > 0 {
+		if err := json.Unmarshal(rawResp, out); err != nil {
+			return status, err
+		}
+	}
+	return status, nil
+}
+
+// doRaw performs one Engine API call and returns at most limit bytes of the
+// response body. Error responses are turned into errors carrying Docker's message.
+func (d *DockerClient) doRaw(ctx context.Context, method, path string, body any, limit int64) (int, []byte, error) {
 	if !d.Available() {
-		return 0, fmt.Errorf("docker engine unavailable: %s", d.Error())
+		return 0, nil, fmt.Errorf("docker engine unavailable: %s", d.Error())
 	}
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, d.baseURL+path, reader)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return resp.StatusCode, err
+		return resp.StatusCode, nil, err
 	}
 	if resp.StatusCode >= 300 {
 		msg := strings.TrimSpace(string(rawResp))
@@ -178,14 +199,9 @@ func (d *DockerClient) doJSON(ctx context.Context, method, path string, body any
 		if json.Unmarshal(rawResp, &apiErr) == nil && apiErr.Message != "" {
 			msg = apiErr.Message
 		}
-		return resp.StatusCode, fmt.Errorf("docker %s %s (%d): %s", method, path, resp.StatusCode, msg)
+		return resp.StatusCode, nil, fmt.Errorf("docker %s %s (%d): %s", method, path, resp.StatusCode, msg)
 	}
-	if out != nil && len(rawResp) > 0 {
-		if err := json.Unmarshal(rawResp, out); err != nil {
-			return resp.StatusCode, err
-		}
-	}
-	return resp.StatusCode, nil
+	return resp.StatusCode, rawResp, nil
 }
 
 func (d *DockerClient) ListManaged(ctx context.Context) ([]SiblingContainer, error) {
@@ -238,7 +254,11 @@ type containerInspect struct {
 		Image  string            `json:"Image"`
 		Labels map[string]string `json:"Labels"`
 		Env    []string          `json:"Env"`
+		Tty    bool              `json:"Tty"`
 	} `json:"Config"`
+	State struct {
+		Running bool `json:"Running"`
+	} `json:"State"`
 	NetworkSettings struct {
 		Networks map[string]struct {
 			Aliases []string `json:"Aliases"`
@@ -364,6 +384,22 @@ func (d *DockerClient) ImageRepoDigests(ctx context.Context, imageID string) ([]
 		return nil, err
 	}
 	return info.RepoDigests, nil
+}
+
+// ImageEnv returns the environment an image defines itself, as KEY=value entries.
+func (d *DockerClient) ImageEnv(ctx context.Context, imageID string) ([]string, error) {
+	if strings.TrimSpace(imageID) == "" {
+		return nil, errors.New("image id is required")
+	}
+	var info struct {
+		Config struct {
+			Env []string `json:"Env"`
+		} `json:"Config"`
+	}
+	if _, err := d.doJSON(ctx, http.MethodGet, "/images/"+url.PathEscape(imageID)+"/json", nil, &info); err != nil {
+		return nil, err
+	}
+	return info.Config.Env, nil
 }
 
 func (d *DockerClient) RemoteImageDigest(ctx context.Context, image string) (string, error) {
@@ -529,6 +565,7 @@ func (d *DockerClient) CreateAndStartModule(ctx context.Context, spec ContainerS
 			labelManaged:       "true",
 			labelModuleID:      spec.ModuleID,
 			labelModuleVersion: spec.Version,
+			labelUserEnv:       strings.Join(spec.UserEnvKeys, ","),
 		},
 		"HostConfig": hostCfg,
 		"NetworkingConfig": map[string]any{
@@ -563,8 +600,10 @@ func (d *DockerClient) CreateAndStartModule(ctx context.Context, spec ContainerS
 		}
 	}
 
-	if err := d.StartContainer(ctx, created.ID, spec.ModuleID); err != nil {
-		return nil, err
+	if !spec.NoStart {
+		if err := d.StartContainer(ctx, created.ID, spec.ModuleID); err != nil {
+			return nil, err
+		}
 	}
 	return d.FindModuleContainer(ctx, spec.ModuleID)
 }
