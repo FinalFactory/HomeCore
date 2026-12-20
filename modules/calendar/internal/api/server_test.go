@@ -34,6 +34,12 @@ func TestValidation(t *testing.T) {
 	request(t, h, "GET", "/events?from=oops", "", 400)
 	request(t, h, "GET", "/events?from=2026-02-02&to=2026-02-01", "", 400)
 	request(t, h, "POST", "/calendars", `{"name":" "}`, 400)
+	request(t, h, "DELETE", "/calendars/default", "", 400)
+	request(t, h, "PATCH", "/calendars/default", `{"name":"  "}`, 400)
+	request(t, h, "PATCH", "/calendars/default", `{"color":"red"}`, 400)
+	request(t, h, "PATCH", "/calendars/default", `{}`, 400)
+	request(t, h, "POST", "/import.ics", `{"ics":"oops"}`, 400)
+	request(t, h, "POST", "/import.ics", `{"ics":"`+strings.Repeat("x", 4<<20)+`"}`, 413)
 	request(t, h, "POST", "/events", `{"title":"broken"}`, 400)
 	request(t, h, "POST", "/events", `{"title":"x","start_iso":"2026-12-01T10:00:00Z","end_iso":"2026-12-01T09:00:00Z"}`, 400)
 	request(t, h, "PATCH", "/events/x", `{"unknown":true}`, 400)
@@ -88,7 +94,10 @@ func TestPostgres(t *testing.T) {
 		}
 	}
 	h := s.Routes(sdk.NewStaticKeyProvider(testPub))
-	request(t, h, "POST", "/calendars", `{"name":"Family"}`, 201)
+	var family calendar
+	if err = json.Unmarshal([]byte(request(t, h, "POST", "/calendars", `{"name":"Family"}`, 201)), &family); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(request(t, h, "GET", "/calendars", "", 200), "Family") {
 		t.Error("calendar missing")
 	}
@@ -103,6 +112,10 @@ func TestPostgres(t *testing.T) {
 	}
 	exec("DELETE FROM calendar_events WHERE id='next'")
 	path := "/events/" + e.ID
+	request(t, h, "GET", "/events/missing", "", 404)
+	if !strings.Contains(request(t, h, "GET", path, "", 200), "Visit") {
+		t.Fatal("missing event")
+	}
 	request(t, h, "PATCH", path, `{"end_iso":"2026-12-01T08:00:00Z"}`, 400)
 	request(t, h, "PATCH", path, `{"location":"Köln"}`, 200)
 	if !strings.Contains(request(t, h, "GET", "/events?from=2026-12-01T10:05:00Z&to=2026-12-02", "", 200), "Köln") || strings.Contains(request(t, h, "GET", "/events?from=2026-12-01T11:00:00Z", "", 200), "Visit") {
@@ -114,9 +127,45 @@ func TestPostgres(t *testing.T) {
 			t.Fatalf("bad search for %s", q)
 		}
 	}
-	if !strings.Contains(request(t, h, "GET", "/export.ics", "", 200), "UID:"+e.ID+"@homecore") {
+	exported := request(t, h, "GET", "/export.ics", "", 200)
+	if !strings.Contains(exported, "UID:"+e.ID+"@homecore") {
 		t.Error("missing ICS")
 	}
+	t.Run("ImportAndManage", func(t *testing.T) {
+		cpath := "/calendars/" + family.ID
+		request(t, h, "PATCH", cpath, `{"name":"Travel"}`, 200)
+		check := func(body string, imported, skipped int) {
+			t.Helper()
+			var counts struct{ Imported, Skipped int }
+			if json.Unmarshal([]byte(body), &counts) != nil || counts.Imported != imported || counts.Skipped != skipped {
+				t.Fatal(body)
+			}
+		}
+		r := httptest.NewRequest("POST", "/import.ics", strings.NewReader(exported))
+		r.Header.Set("Content-Type", "text/calendar; charset=utf-8")
+		signRequest(r, false)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		check(w.Body.String(), 0, 1)
+		const item = "BEGIN:VEVENT\nSUMMARY:Trip\nDTSTART;VALUE=DATE:20280401\nEND:VEVENT\n"
+		raw := "BEGIN:VCALENDAR\n" + item + item + strings.Replace(item, "SUMMARY", "UID:abc\nSUMMARY", 1) + strings.Replace(item, "SUMMARY", "UID:abc\nSUMMARY", 1) + "BEGIN:VEVENT\nEND:VEVENT\nEND:VCALENDAR"
+		body, _ := json.Marshal(map[string]string{"ics": raw, "calendar_id": family.ID})
+		check(request(t, h, "POST", "/import.ics", string(body), 200), 2, 3)
+		check(request(t, h, "POST", "/import.ics", string(body), 200), 0, 5)
+		if !strings.Contains(request(t, h, "GET", "/export.ics?calendar_id="+family.ID, "", 200), "DTSTART;VALUE=DATE:20280401") {
+			t.Fatal("all-day lost")
+		}
+		var changed calendar
+		if json.Unmarshal([]byte(request(t, h, "PATCH", cpath, `{"color":"#11AAff"}`, 200)), &changed) != nil || changed.Name != "Travel" || changed.Color != "#11AAff" || changed.EventCount != 2 {
+			t.Fatal(changed)
+		}
+		request(t, h, "DELETE", cpath, "", 204)
+		request(t, h, "DELETE", cpath, "", 404)
+		request(t, h, "POST", "/import.ics", string(body), 404)
+		if strings.Contains(request(t, h, "GET", "/events", "", 200), "Trip") {
+			t.Fatal("orphaned events")
+		}
+	})
 	request(t, h, "DELETE", path, "", 204)
 	request(t, h, "DELETE", path, "", 404)
 	exec("INSERT INTO approvals VALUES('a','pending','calendar.create_event',$1,'untrusted')", sample)

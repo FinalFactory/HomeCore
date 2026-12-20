@@ -38,6 +38,10 @@ func (s Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /calendars", s.calendars)
 	mux.HandleFunc("POST /calendars", s.addCalendar)
+	mux.HandleFunc("PATCH /calendars/{id}", s.updateCalendar)
+	mux.HandleFunc("DELETE /calendars/{id}", s.deleteCalendar)
+	mux.HandleFunc("POST /import.ics", s.importICS)
+	mux.HandleFunc("GET /events/{id}", s.event)
 	mux.HandleFunc("GET /events", s.events)
 	mux.HandleFunc("GET /export.ics", s.events)
 	mux.HandleFunc("POST /events", s.addEvent)
@@ -65,7 +69,9 @@ func fail(w http.ResponseWriter, err error) {
 	var pgErr *pgconn.PgError
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		http.Error(w, "event not found", 404)
+		http.Error(w, "calendar or event not found", 404)
+	case errors.As(err, &pgErr) && pgErr.Code == "23505":
+		http.Error(w, "event already exists in this calendar", 409)
 	case errors.As(err, &pgErr) && (pgErr.Code == "23503" || pgErr.Code == "23514" || pgErr.Code == "22021"):
 		http.Error(w, "invalid calendar or event", 400)
 	default:
@@ -75,13 +81,15 @@ func fail(w http.ResponseWriter, err error) {
 }
 
 type calendar struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Color string `json:"color"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Color      string `json:"color"`
+	EventCount int64  `json:"event_count"`
 }
 
 func (s Server) calendars(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.DB.Query(r.Context(), "SELECT id,name,color FROM calendar_calendars ORDER BY name,id")
+	rows, err := s.DB.Query(r.Context(), `SELECT c.id,c.name,c.color,count(e.id) FROM calendar_calendars c
+ LEFT JOIN calendar_events e ON e.calendar_id=c.id GROUP BY c.id ORDER BY c.name,c.id`)
 	if err != nil {
 		fail(w, err)
 		return
@@ -97,12 +105,11 @@ func (s Server) calendars(w http.ResponseWriter, r *http.Request) {
 var colorPattern = regexp.MustCompile("^#[a-fA-F0-9]{6}$")
 
 func (s Server) addCalendar(w http.ResponseWriter, r *http.Request) {
-	var c calendar
-	if !read(w, r, &c) {
+	var input struct{ Name, Color string }
+	if !read(w, r, &input) {
 		return
 	}
-	c.ID = uuid.NewString()
-	c.Name = strings.TrimSpace(c.Name)
+	c := calendar{ID: uuid.NewString(), Name: strings.TrimSpace(input.Name), Color: input.Color}
 	if c.Color == "" {
 		c.Color = "#387858"
 	}
@@ -117,7 +124,67 @@ func (s Server) addCalendar(w http.ResponseWriter, r *http.Request) {
 	write(w, 201, c)
 }
 
-const fields = "id,calendar_id,title,location,description,start_at,end_at,updated_at"
+func (s Server) updateCalendar(w http.ResponseWriter, r *http.Request) {
+	var patch struct{ Name, Color *string }
+	if !read(w, r, &patch) {
+		return
+	}
+	if patch.Name != nil {
+		*patch.Name = strings.TrimSpace(*patch.Name)
+	}
+	if (patch.Name == nil && patch.Color == nil) || (patch.Name != nil && *patch.Name == "") || (patch.Color != nil && !colorPattern.MatchString(*patch.Color)) {
+		http.Error(w, "provide a name or hex color", 400)
+		return
+	}
+	var c calendar
+	err := s.DB.QueryRow(r.Context(), `UPDATE calendar_calendars c SET name=coalesce($2,name),color=coalesce($3,color) WHERE id=$1
+ RETURNING id,name,color,(SELECT count(*) FROM calendar_events WHERE calendar_id=c.id)`, r.PathValue("id"), patch.Name, patch.Color).Scan(&c.ID, &c.Name, &c.Color, &c.EventCount)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	write(w, 200, c)
+}
+
+func (s Server) deleteCalendar(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "default" {
+		http.Error(w, "cannot delete the default calendar", 400)
+		return
+	}
+	ctx := r.Context()
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		// Block new references while deleting the calendar and its events.
+		if err := tx.QueryRow(ctx, "SELECT id FROM calendar_calendars WHERE id=$1 FOR UPDATE", id).Scan(&id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM calendar_events WHERE calendar_id=$1", id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM calendar_calendars WHERE id=$1", id)
+		return err
+	})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+const fields = "id,calendar_id,title,location,description,start_at,end_at,updated_at,all_day,uid"
+
+func scanEvent(row pgx.Row, e *ics.Event) error {
+	return row.Scan(&e.ID, &e.CalendarID, &e.Title, &e.Location, &e.Description, &e.Start, &e.End, &e.Updated, &e.AllDay, &e.UID)
+}
+
+func (s Server) event(w http.ResponseWriter, r *http.Request) {
+	var e ics.Event
+	if err := scanEvent(s.DB.QueryRow(r.Context(), "SELECT "+fields+" FROM calendar_events WHERE id=$1", r.PathValue("id")), &e); err != nil {
+		fail(w, err)
+		return
+	}
+	write(w, 200, e)
+}
 
 func bounds(raw string) (*time.Time, error) {
 	if raw == "" {
@@ -168,6 +235,7 @@ type changes struct {
 	Description *string    `json:"description"`
 	Start       *time.Time `json:"start_iso"`
 	End         *time.Time `json:"end_iso"`
+	AllDay      *bool      `json:"all_day"`
 }
 
 func (c changes) apply(e *ics.Event) bool {
@@ -189,6 +257,12 @@ func (c changes) apply(e *ics.Event) bool {
 	if c.End != nil {
 		e.End = c.End.UTC()
 	}
+	if c.AllDay != nil {
+		e.AllDay = *c.AllDay
+	}
+	if e.AllDay && (!e.Start.Equal(e.Start.Truncate(24*time.Hour)) || !e.End.Equal(e.End.Truncate(24*time.Hour))) {
+		return false
+	}
 	return e.CalendarID != "" && e.Title != "" && !e.Start.IsZero() && e.Start.Year() > 0 && e.End.Year() <= 9999 && e.End.Truncate(time.Second).After(e.Start.Truncate(time.Second)) && !strings.ContainsRune(e.Title+e.Description+e.Location+e.CalendarID, 0)
 }
 
@@ -203,8 +277,14 @@ type querier interface {
 }
 
 func insert(ctx context.Context, db querier, e *ics.Event) error {
-	return db.QueryRow(ctx, `INSERT INTO calendar_events(id,calendar_id,title,location,description,start_at,end_at)
- VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING updated_at`, e.ID, e.CalendarID, e.Title, e.Location, e.Description, e.Start, e.End).Scan(&e.Updated)
+	return db.QueryRow(ctx, insertSQL+" RETURNING updated_at", eventArgs(e)...).Scan(&e.Updated)
+}
+
+const insertSQL = `INSERT INTO calendar_events(id,calendar_id,title,location,description,start_at,end_at,all_day,uid)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`
+
+func eventArgs(e *ics.Event) []any {
+	return []any{e.ID, e.CalendarID, e.Title, e.Location, e.Description, e.Start, e.End, e.AllDay, e.UID}
 }
 
 func (s Server) addEvent(w http.ResponseWriter, r *http.Request) {
@@ -239,15 +319,15 @@ func (s Server) updateEvent(w http.ResponseWriter, r *http.Request) {
 	var e ics.Event
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, "SELECT "+fields+" FROM calendar_events WHERE id=$1 FOR UPDATE", r.PathValue("id"))
-		if err := row.Scan(&e.ID, &e.CalendarID, &e.Title, &e.Location, &e.Description, &e.Start, &e.End, &e.Updated); err != nil {
+		if err := scanEvent(row, &e); err != nil {
 			return err
 		}
 		if !c.apply(&e) {
 			return errInvalid
 		}
 		return tx.QueryRow(ctx, `UPDATE calendar_events SET calendar_id=$2,title=$3,location=$4,
- description=$5,start_at=$6,end_at=$7,updated_at=now() WHERE id=$1 RETURNING updated_at`,
-			e.ID, e.CalendarID, e.Title, e.Location, e.Description, e.Start, e.End).Scan(&e.Updated)
+ description=$5,start_at=$6,end_at=$7,all_day=$8,updated_at=now() WHERE id=$1 RETURNING updated_at`,
+			e.ID, e.CalendarID, e.Title, e.Location, e.Description, e.Start, e.End, e.AllDay).Scan(&e.Updated)
 	})
 	if errors.Is(err, errInvalid) {
 		http.Error(w, err.Error(), 400)

@@ -16,6 +16,11 @@ CREATE TABLE IF NOT EXISTS calendar_events (
     end_at TIMESTAMPTZ NOT NULL CHECK (end_at > start_at),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE calendar_events ADD COLUMN IF NOT EXISTS all_day BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE calendar_events ADD COLUMN IF NOT EXISTS uid TEXT NOT NULL DEFAULT '';
+-- Match native events against the UID written by the export, too.
+CREATE UNIQUE INDEX IF NOT EXISTS calendar_event_uid ON calendar_events
+    (calendar_id, COALESCE(NULLIF(uid,''),id || '@homecore'));
 CREATE INDEX IF NOT EXISTS calendar_events_range ON calendar_events(start_at,end_at);
 CREATE INDEX IF NOT EXISTS calendar_title_trgm ON calendar_events USING gin(title gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS calendar_location_trgm ON calendar_events USING gin(location gin_trgm_ops);
