@@ -13,7 +13,7 @@ func (s *Server) widget(w http.ResponseWriter, r *http.Request) {
 	var errors []string
 	err := s.db.QueryRow(r.Context(), `SELECT
  (SELECT count(*)::text FROM mail_accounts),
- count(*) FILTER(WHERE NOT is_read AND NOT is_archived)::text,count(*)::text,
+ count(*) FILTER(WHERE folder='INBOX' AND NOT is_read AND NOT is_archived)::text,count(*)::text,
  ARRAY(SELECT label || ' — ' || last_error FROM mail_accounts WHERE last_error<>'' ORDER BY label,id)
  FROM mail_messages WHERE NOT is_deleted`).Scan(&accounts, &unread, &total, &errors)
 	if err != nil {

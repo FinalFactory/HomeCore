@@ -45,6 +45,7 @@ aside h3 {
   background: var(--surface-hover);
 }
 .tools {
+  z-index: 1;
   display: flex;
   gap: 6px;
   position: sticky;
@@ -57,6 +58,8 @@ aside h3 {
   flex: 1;
 }
 .message {
+  grid-template-columns: minmax(0, 1fr);
+  scroll-margin-top: 70px;
   width: 100%;
   display: grid;
   gap: 4px;
@@ -154,6 +157,134 @@ fieldset {
 #providerDialog {
   width: min(560px, calc(100vw - 24px));
 }
+summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 550;
+}
+summary + * {
+  margin-top: 10px;
+}
+.shortcuts {
+  padding: 18px 6px;
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--text-muted);
+}
+.account-pill {
+  justify-self: start;
+  max-width: 100%;
+  margin-top: 3px;
+  font-weight: 500;
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--account) 55%, var(--border));
+  background: color-mix(in srgb, var(--account) 14%, var(--surface-bar));
+}
+.account-pill::before {
+  display: inline-block;
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--account);
+  margin-right: 5px;
+}
+mark {
+  background: color-mix(in srgb, var(--warning) 36%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+article > .stack,
+.insight,
+#rules,
+.card,
+.provider-item {
+  grid-template-columns: minmax(0, 1fr);
+}
+article .row,
+#outgoingFiles {
+  gap: 6px;
+}
+article button,
+#labels input {
+  font-size: 13px;
+  padding: 7px 10px;
+}
+#labels input {
+  width: 130px;
+}
+.chip {
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  padding: 5px 11px;
+  text-decoration: none;
+  font-size: 13px;
+  background: var(--surface-raised);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.chip:hover {
+  border-color: var(--accent);
+}
+.insight {
+  gap: 8px;
+}
+.warning {
+  padding: 12px;
+  border: 1px solid var(--warning);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--warning);
+}
+#mailHTML {
+  width: 100%;
+  height: clamp(320px, 55dvh, 840px);
+  border: 0;
+  background: var(--surface-panel);
+}
+#outgoingFiles:empty {
+  display: none;
+}
+#send[inert] {
+  opacity: 0.65;
+}
+input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+input[role="switch"] {
+  appearance: none;
+  cursor: pointer;
+  border-radius: 20px;
+  padding: 3px;
+  width: 36px;
+  background: var(--surface-base);
+}
+input[role="switch"]::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+input[role="switch"]:checked {
+  background: var(--accent);
+}
+input[role="switch"]:checked::before {
+  transform: translateX(14px);
+  background: var(--on-accent);
+}
+.condition {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.3fr auto;
+  gap: 6px;
+}
+.condition.boolean {
+  grid-template-columns: 1fr 1fr auto;
+}
+#ruleDialog {
+  width: min(94vw, 700px);
+}
 @media (max-width: 1000px) {
   #inbox {
     grid-template-columns: minmax(270px, 38%) 1fr;
@@ -163,7 +294,8 @@ fieldset {
     grid-column: 1/-1;
     padding: 8px;
   }
-  aside h3 {
+  aside h3,
+  .shortcuts {
     display: none;
   }
   #filters {
@@ -177,6 +309,33 @@ fieldset {
   }
 }
 @media (max-width: 720px) {
+  .condition,
+  .condition.boolean {
+    grid-template-columns: 1fr 1fr auto;
+  }
+  .condition button {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .condition input {
+    grid-column: 1/-1;
+  }
+  #messages {
+    flex: 1;
+  }
+  .tools {
+    padding: 8px;
+  }
+  #inbox {
+    max-height: calc(100dvh - 138px);
+  }
+  main > header .row {
+    gap: 6px;
+  }
+  main > header button {
+    font-size: 13px;
+    padding: 8px;
+  }
   #inbox {
     display: flex;
     flex-direction: column;

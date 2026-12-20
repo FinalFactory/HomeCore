@@ -9,7 +9,8 @@ import (
 
 func TestUIAndWidget(t *testing.T) {
 	s := Server{db: testdb.Pool(t)}
-	if _, err := s.db.Exec(t.Context(), `UPDATE mail_accounts SET last_error='offline'; INSERT INTO mail_messages(id,account_id,subject) VALUES ('msg','a','Holzleiste')`); err != nil {
+	if _, err := s.db.Exec(t.Context(), `UPDATE mail_accounts SET last_error='offline';
+		INSERT INTO mail_messages(id,account_id,subject,folder) VALUES ('msg','a','Holzleiste','INBOX'),('sent','a','Reply','SENT')`); err != nil {
 		t.Fatal(err)
 	}
 	widget := moduletest.CheckUI(t, "core.mail", s.Routes)

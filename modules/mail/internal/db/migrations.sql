@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS mail_attachments (
     blob_sha TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_mail_attachments_message ON mail_attachments(message_id);
+
 CREATE TABLE IF NOT EXISTS mail_rules (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -89,6 +91,7 @@ ALTER TABLE mail_messages
     ADD COLUMN IF NOT EXISTS backfill BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS uidvalidity BIGINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS llm_category TEXT,
+    ADD COLUMN IF NOT EXISTS llm_labels TEXT[] NOT NULL DEFAULT '{}',
     ADD COLUMN IF NOT EXISTS llm_summary TEXT,
     ADD COLUMN IF NOT EXISTS llm_extracted JSONB,
     ADD COLUMN IF NOT EXISTS llm_provider TEXT,

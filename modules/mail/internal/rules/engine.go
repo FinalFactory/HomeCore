@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,12 +14,12 @@ type Condition struct {
 }
 
 type Actions struct {
-	AddLabels     []string `json:"add_labels,omitempty"`
-	MarkRead      bool     `json:"mark_read,omitempty"`
-	Star          bool     `json:"star,omitempty"`
-	Archive       bool     `json:"archive,omitempty"`
-	NotifyHigh    bool     `json:"notify_high,omitempty"`
-	SuppressPush  bool     `json:"suppress_push,omitempty"`
+	AddLabels    []string `json:"add_labels,omitempty"`
+	MarkRead     bool     `json:"mark_read,omitempty"`
+	Star         bool     `json:"star,omitempty"`
+	Archive      bool     `json:"archive,omitempty"`
+	NotifyHigh   bool     `json:"notify_high,omitempty"`
+	SuppressPush bool     `json:"suppress_push,omitempty"`
 }
 
 type Rule struct {
@@ -49,6 +50,46 @@ type Outcome struct {
 	NotifyHigh   bool
 	SuppressPush bool
 	MatchedRules []string
+}
+
+func (r Rule) Validate() error {
+	if strings.TrimSpace(r.Name) == "" || len(r.Conditions) == 0 {
+		return errors.New("name and at least one condition are required")
+	}
+	if r.Priority < 0 || r.Priority > 2147483647 {
+		return errors.New("invalid priority")
+	}
+	if r.MatchMode != "any" && r.MatchMode != "all" && r.MatchMode != "none" {
+		return errors.New("invalid match mode")
+	}
+	if r.SafetyMode != "auto" && r.SafetyMode != "approve" {
+		return errors.New("invalid safety mode")
+	}
+	for _, c := range r.Conditions {
+		switch c.Field {
+		case "has_attachment":
+			if c.Operator != "is_true" || (c.Value != "" && c.Value != "true" && c.Value != "false") {
+				return errors.New("attachment conditions require a boolean")
+			}
+			continue
+		case "account", "from", "to", "subject", "body":
+		default:
+			return errors.New("invalid condition field")
+		}
+		if c.Value == "" {
+			return errors.New("condition value is required")
+		}
+		switch c.Operator {
+		case "equals", "contains":
+		case "regex":
+			if _, err := regexp.Compile("(?i)" + c.Value); err != nil {
+				return errors.New("invalid regular expression")
+			}
+		default:
+			return errors.New("invalid condition operator")
+		}
+	}
+	return nil
 }
 
 func Evaluate(rules []Rule, msg MessageInput) Outcome {

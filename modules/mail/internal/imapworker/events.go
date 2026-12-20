@@ -71,10 +71,13 @@ func (m *Manager) applyEnrichment(ctx context.Context, subject string, data []by
 		return errInvalidEvent
 	}
 	suspicious := e.PossiblePromptInjection || subject == sdk.SubjectMailSuspicious
-	_, err := m.db.Exec(ctx, `UPDATE mail_messages SET llm_category=$2,llm_summary=$3,llm_extracted=$4,
+	for i := range e.Labels {
+		e.Labels[i] = sdk.CleanUTF8(e.Labels[i])
+	}
+	_, err := m.db.Exec(ctx, `UPDATE mail_messages SET llm_category=$2,llm_summary=$3,llm_extracted=$4,llm_labels=COALESCE($9::text[],'{}'),
  possible_prompt_injection=possible_prompt_injection OR $5,llm_provider=$6,llm_model=$7,enriched_at=NOW(),
  labels=CASE WHEN $5 AND NOT ('needs-review'=ANY(labels)) THEN array_append(labels,'needs-review') ELSE labels END
- WHERE id=$1 AND ($8='' OR account_id=$8)`, e.MessageID, sdk.CleanUTF8(e.Category), sdk.CleanUTF8(e.Summary), e.Extracted, suspicious, sdk.CleanUTF8(e.Provider), sdk.CleanUTF8(e.Model), e.AccountID)
+ WHERE id=$1 AND ($8='' OR account_id=$8)`, e.MessageID, sdk.CleanUTF8(e.Category), sdk.CleanUTF8(e.Summary), e.Extracted, suspicious, sdk.CleanUTF8(e.Provider), sdk.CleanUTF8(e.Model), e.AccountID, e.Labels)
 	return err
 }
 
