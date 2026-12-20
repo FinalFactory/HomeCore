@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -25,12 +26,13 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.update
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MailScreen(session: Session, selected: String?, open: (String?) -> Unit) {
     val accounts by remember(session) { session.dao.accounts() }.collectAsStateWithLifecycle(emptyList())
     val refresh by session.refresh.collectAsStateWithLifecycle()
     var account by rememberSaveable { mutableStateOf<String?>(null) }
-    var archive by rememberSaveable { mutableStateOf(false) }
+    var folder by rememberSaveable { mutableStateOf(MailFolder.Inbox) }
     var query by rememberSaveable { mutableStateOf("") }
     var composing by remember { mutableStateOf(false) }
     val skin = LocalSkin.current
@@ -39,17 +41,17 @@ fun MailScreen(session: Session, selected: String?, open: (String?) -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     var error by remember { mutableStateOf<String?>(null) }
     val term = query.trim()
-    var remote by remember(account, archive, term) { mutableStateOf(emptyList<String>()) }
+    var remote by remember(account, folder, term) { mutableStateOf(emptyList<String>()) }
     var loading by remember { mutableStateOf(false) }
-    val rows by remember(account, archive, term, remote) {
-        session.dao.search(account, archive, term, remote)
+    val rows by remember(account, folder, term, remote) {
+        session.dao.search(account, folder.view, term, remote)
     }.collectAsStateWithLifecycle(emptyList())
-    LaunchedEffect(account, archive, term, refresh) {
+    LaunchedEffect(account, folder, term, refresh) {
         delay(if (term.isEmpty()) 150 else 350)
         loading = true
         error = null
         attempt({ error = "Mail unavailable · Showing cached results" }) {
-            remote = session.sync(account, archive, term)
+            remote = session.sync(account, folder, term)
         }
         loading = false
     }
@@ -97,32 +99,40 @@ fun MailScreen(session: Session, selected: String?, open: (String?) -> Unit) {
                     var expanded by remember { mutableStateOf(false) }
                     Box {
                         TextButton({ expanded = true }) {
-                            Text(if (archive) "Archive" else "Inbox")
+                            Text(folder.title)
                             Icon(Icons.Default.ArrowDropDown, null)
                         }
                         DropdownMenu(expanded, { expanded = false }) {
-                            listOf("Inbox", "Archive").forEachIndexed { index, label ->
-                                DropdownMenuItem({ Text(label) }, { archive = index == 1; expanded = false })
+                            MailFolder.entries.forEach { item ->
+                                DropdownMenuItem({ Text(item.title) }, { folder = item; expanded = false })
                             }
                         }
                     }
                     IconButton({ session.refresh.update { it + 1 } }) { Icon(Icons.Default.Refresh, "Sync") }
                 }
             }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(it, Modifier.padding(12.dp), color = c.warning, style = HomeCoreType.meta) }
-            if (rows.isEmpty() && !loading) Text(if (term.isEmpty()) "No messages" else "No matches for “$term”",
-                Modifier.padding(20.dp), color = c.textMuted)
-            key(account, archive, term) {
-                LazyColumn {
-                    items(rows, key = { it.id }) { mail ->
-                        val accountColor = color(accounts.find { it.id == mail.accountId }?.color)
-                            ?: c.palette[Math.floorMod(mail.accountId.hashCode(), c.palette.size)]
-                        MailRow(mail, accountColor, term, { open(mail.id) }) { left ->
-                            scope.launch {
-                                attempt({ error = "Change failed · Try again when connected" }) {
-                                    if (left) session.patch(mail.id, archive = !mail.archived)
-                                    else session.patch(mail.id, read = !mail.read)
+            key(account, folder, term) {
+                PullToRefreshBox(isRefreshing = loading, onRefresh = { session.refresh.update { it + 1 } },
+                    modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        if (rows.isEmpty() && !loading) item {
+                            Text(if (term.isEmpty()) "No messages" else "No matches for “$term”",
+                                Modifier.padding(20.dp), color = c.textMuted)
+                        }
+                        items(rows, key = { it.id }) { mail ->
+                            val accountColor = color(mail.accountColor) ?: color(accounts.find { it.id == mail.accountId }?.color)
+                                ?: c.palette[Math.floorMod(mail.accountId.hashCode(), c.palette.size)]
+                            MailRow(mail, accountColor, term, { open(mail.id) }) { left ->
+                                scope.launch {
+                                    attempt({ error = "Change failed · Try again when connected" }) {
+                                        val change = when {
+                                            !left -> MailChange(read = !mail.read)
+                                            mail.deleted -> MailChange(deleted = false)
+                                            else -> MailChange(archived = !mail.archived)
+                                        }
+                                        session.patch(mail.id, change)
+                                    }
                                 }
                             }
                         }
@@ -146,15 +156,18 @@ private fun MailRow(mail: MailEntity, tint: Color, term: String, open: () -> Uni
     })
     fun highlight(value: String) = buildAnnotatedString {
         append(value)
-        val index = if (term.isBlank()) -1 else value.indexOf(term, ignoreCase = true)
-        if (index >= 0) addStyle(SpanStyle(c.markText, background = c.markBg, fontWeight = FontWeight.Bold),
-            index, index + term.length)
+        var index = if (term.isBlank()) -1 else value.indexOf(term, ignoreCase = true)
+        while (index >= 0) {
+            addStyle(SpanStyle(c.markText, background = c.markBg, fontWeight = FontWeight.Bold),
+                index, index + term.length)
+            index = value.indexOf(term, index + term.length, ignoreCase = true)
+        }
     }
     SwipeToDismissBox(state, backgroundContent = {
         val left = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
         Box(Modifier.fillMaxSize().background(c.accentWash).padding(20.dp),
             contentAlignment = if (left) Alignment.CenterEnd else Alignment.CenterStart) {
-            Text(if (left) (if (mail.archived) "Restore" else "Archive")
+            Text(if (left) (if (mail.archived || mail.deleted) "Restore" else "Archive")
                 else (if (mail.read) "Mark unread" else "Mark read"), color = c.accent)
         }
     }) {
@@ -166,6 +179,7 @@ private fun MailRow(mail: MailEntity, tint: Color, term: String, open: () -> Uni
                     overflow = TextOverflow.Ellipsis, style = HomeCoreType.reading,
                     color = if (mail.read) c.textBody else c.textStrong,
                     fontWeight = if (mail.read) FontWeight.Normal else FontWeight.Bold)
+                if (mail.starred) Icon(Icons.Default.Star, "Starred", tint = c.warning, modifier = Modifier.size(18.dp))
                 Text(remember(mail.received) { dateLabel(mail.received) }, style = HomeCoreType.caption, color = c.textMuted)
             }
             Text(highlight(mail.subject.ifBlank { "(No subject)" }), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -177,12 +191,28 @@ private fun MailRow(mail: MailEntity, tint: Color, term: String, open: () -> Uni
                 .border(1.dp, lerp(background, tint, c.tintBorder), pill).padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(7.dp).background(tint, pill))
-                Text("To: ${mail.accountEmail}", Modifier.padding(start = 5.dp), style = HomeCoreType.caption,
+                Text(highlight("To: ${mail.accountEmail}"), Modifier.padding(start = 5.dp), style = HomeCoreType.caption,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            LabelChips(mail.labels)
         }
     }
     HorizontalDivider()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LabelChips(labels: List<String>) {
+    if (labels.isEmpty()) return
+    val c = LocalSkin.current.colors
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        labels.distinct().forEach { label ->
+            val tone = c.palette[Math.floorMod(label.hashCode(), c.palette.size)]
+            Surface(shape = HomeCoreSpace.pill, color = tone.copy(alpha = c.tintFill)) {
+                Text(label, Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = HomeCoreType.caption)
+            }
+        }
+    }
 }
 
 private fun dateLabel(value: String) = runCatching {

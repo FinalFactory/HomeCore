@@ -6,7 +6,6 @@ import android.net.Uri
 import android.net.Network
 import android.net.ConnectivityManager
 import android.os.*
-import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
 import de.homecore.app.*
@@ -76,7 +75,6 @@ class HomeCorePushService : Service() {
                 }
             }
         }
-        if (intent?.getStringExtra("key") == session.key) scope.launch { act(session, intent) }
         return START_STICKY
     }
 
@@ -183,14 +181,14 @@ class HomeCorePushService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setStyle(NotificationCompat.BigTextStyle().bigText(push.body))
         fun button(label: String, verb: String, id: String) {
-            val intent = Intent(this, HomeCorePushService::class.java).apply {
+            val intent = Intent(this, PushActionReceiver::class.java).apply {
                 action = verb
-                data = "homecore-action://$verb/$id".toUri()
+                data = "homecore-action://$verb/${session.key}/$id".toUri()
                 putExtra("key", session.key)
                 putExtra("tag", push.tag)
                 if (verb == "copy") putExtra("code", push.code)
             }
-            val pending = PendingIntent.getForegroundService(this, 0, intent, flags)
+            val pending = PendingIntent.getBroadcast(this, 0, intent, flags)
             builder.addAction(NotificationCompat.Action.Builder(0, label, pending)
                 .setAuthenticationRequired(true).build())
         }
@@ -198,7 +196,7 @@ class HomeCorePushService : Service() {
             is Destination.Calendar -> builder.setContentIntent(open("homecore://calendar/event/${dest.id}"))
             is Destination.Mail -> {
                 builder.setContentIntent(open("homecore://mail/msg/${dest.id}"))
-                if (push.code != null) button("Copy 2FA code", "copy", dest.id)
+                if (push.code != null) button("Copy code", "copy", dest.id)
                 button("Mark read", "read", dest.id)
                 button("Archive", "archive", dest.id)
             }
@@ -211,36 +209,6 @@ class HomeCorePushService : Service() {
             }
         }
         manager.notify(push.tag, 1, builder.build())
-    }
-
-    private suspend fun act(session: Session, intent: Intent) {
-        if (getSystemService(KeyguardManager::class.java).isDeviceLocked) return
-        val id = intent.data?.lastPathSegment?.takeIf(::validId) ?: return
-        try {
-            when (intent.action) {
-                "read" -> session.patch(id, read = true)
-                "archive" -> session.patch(id, archive = true)
-                "approve", "reject" -> session.resolve(id, intent.action == "approve")
-                "copy" -> {
-                    val clip = ClipData.newPlainText("HomeCore code", intent.getStringExtra("code") ?: return)
-                    clip.description.extras = PersistableBundle().apply {
-                        putBoolean("android.content.extra.IS_SENSITIVE", true)
-                    }
-                    getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                    return
-                }
-                else -> return
-            }
-            manager.cancel(intent.getStringExtra("tag"), 1)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (e is HttpFailure && e.status == 401) {
-                session.expired.value = true
-                return
-            }
-            Toast.makeText(this, "Action failed. Open HomeCore to retry.", Toast.LENGTH_LONG).show()
-        }
     }
 
     override fun onDestroy() {

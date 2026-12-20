@@ -21,7 +21,6 @@ import de.homecore.app.ui.screens.*
 import de.homecore.app.ui.theme.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.update
-import kotlinx.serialization.json.decodeFromJsonElement
 
 private enum class Tab { Mail, Approvals, Modules }
 
@@ -36,14 +35,14 @@ suspend fun attempt(failure: (Exception) -> Unit, block: suspend () -> Unit) {
 }
 
 @Composable
-fun HomeCoreApp(app: HomeCore, session: Session?, destination: Destination?, consumed: () -> Unit) {
+fun HomeCoreApp(app: HomeCore, session: Session?, destination: Destination?, pairing: Pairing? = null, consumed: () -> Unit) {
     if (session == null) {
-        HomeCoreTheme(remember { HomeCoreSkin() }) { LoginScreen(app) }
+        HomeCoreTheme(remember { HomeCoreSkin() }) { LoginScreen(app, pairing) }
         return
     }
     key(session.key) {
         var skin by remember { mutableStateOf(HomeCoreSkin()) }
-        var modules by remember { mutableStateOf(emptyList<Module>()) }
+        var modules by remember { mutableStateOf(ModuleMenu()) }
         var offline by remember { mutableStateOf(false) }
         val expired by session.expired.collectAsStateWithLifecycle()
         val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -66,8 +65,7 @@ fun HomeCoreApp(app: HomeCore, session: Session?, destination: Destination?, con
                             }) {
                                 val manifest = session.api.manifest()
                                 skin = SkinParser.parse(manifest)
-                                modules = wire.decodeFromJsonElement<List<Module>>(manifest.getValue("nav"))
-                                    .filter { it.id != "core.mail" && session.api.origin.moduleUrl(it.path) != null }
+                                modules = moduleMenu(manifest, session.api.origin)
                                 offline = false
                             }
                         }
@@ -97,7 +95,8 @@ fun HomeCoreApp(app: HomeCore, session: Session?, destination: Destination?, con
                 when (destination) {
                     is Destination.Calendar -> {
                         select(Tab.Modules)
-                        module = Module("core.calendar", "Calendar", "/calendar?event=${destination.id}")
+                        module = Module("core.calendar", "Calendar",
+                            "/m/core.calendar/ui/?event=${destination.id}&item=${destination.id}")
                     }
                     is Destination.Mail -> { select(Tab.Mail); message = destination.id }
                     is Destination.Approvals -> { select(Tab.Approvals); approval = destination.id }

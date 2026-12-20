@@ -10,11 +10,15 @@ class PushPayloadParserTest {
     @Test fun formatsEnrichedAppointmentWithoutNullFields() {
         val payload = wire.parseToJsonElement("""{"summary":"Dentist","extracted":{
             "carrier":null,"appointment":{"location":"Bonn","start_iso":"2027-01-05"}}}""").jsonObject
-        assertEquals("Dentist\nlocation · Bonn\nstart iso · 2027-01-05", payload.extractionText())
+        val insight = payload.insight()
+        assertEquals("Dentist", insight.summary)
+        assertNull(insight.carrier)
+        assertEquals("Bonn", insight.appointment?.string("location"))
+        assertEquals("2027-01-05", insight.appointment?.string("start_iso"))
     }
 
     @Test fun summaryWithoutFieldsIsStillUseful() {
-        assertEquals("Visit", wire.parseToJsonElement("""{"summary":"Visit"}""").jsonObject.extractionText())
+        assertEquals("Visit", wire.parseToJsonElement("""{"summary":"Visit"}""").jsonObject.insight().summary)
     }
 
     @Test fun identifiesProvidersAndSuppressesSuspiciousFields() {
@@ -22,7 +26,7 @@ class PushPayloadParserTest {
         assertEquals("OpenAI (Cloud)", fields("""{"provider":"openai"}""").providerLabel())
         assertEquals("Ollama (Local)", fields("""{"provider":"ollama"}""").providerLabel())
         assertEquals("LLM Sorter", fields("{}").providerLabel())
-        assertNull(fields("""{"possible_prompt_injection":true,"summary":"ignored"}""").extractionText())
+        assertNull(fields("""{"possible_prompt_injection":true,"summary":"ignored"}""").insight().summary)
     }
 
     @Test fun decodesApprovalPayload() {

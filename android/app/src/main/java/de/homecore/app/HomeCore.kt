@@ -14,6 +14,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import de.homecore.app.data.*
 import de.homecore.app.push.HomeCorePushService
+import java.io.File
 import java.security.KeyStore
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -59,7 +60,15 @@ class HomeCore : Application() {
 
     suspend fun login(url: String, username: String, password: String, device: String) {
         val origin = serverOrigin(url)
-        val result = HomeCoreApi(origin).login(username.trim(), password, device)
+        saveSession(origin, HomeCoreApi(origin).login(username.trim(), password, device.trim()))
+    }
+
+    suspend fun pair(url: String, code: String, device: String) {
+        val origin = serverOrigin(url)
+        saveSession(origin, HomeCoreApi(origin).pair(requireNotNull(Pairing.normalize(code)), device.trim()))
+    }
+
+    private fun saveSession(origin: okhttp3.HttpUrl, result: JsonObject) {
         val token = requireNotNull(result.string("token")?.takeIf { it.matches(Regex("[A-Za-z0-9._~+/=-]+")) })
         val user = requireNotNull(result.obj("user")?.string("id"))
         val key = UUID.randomUUID().toString()
@@ -99,6 +108,7 @@ class HomeCore : Application() {
 
 class Session(private val app: HomeCore, url: String, token: String, val user: String, val key: String) {
     val api = HomeCoreApi(serverOrigin(url), token)
+    val attachments = File(app.cacheDir, "attachments/$key")
     val cookie = "homecore_session=$token; Secure; HttpOnly; SameSite=Strict; Path=/"
     private val db = Room.databaseBuilder(app, HomeCoreDatabase::class.java, "mail-$key.db")
         .fallbackToDestructiveMigration(dropAllTables = true)
@@ -111,21 +121,21 @@ class Session(private val app: HomeCore, url: String, token: String, val user: S
     private val mailLock = Mutex()
     private val approvalLock = Mutex()
 
-    suspend fun sync(account: String?, archive: Boolean, term: String) = mailLock.withLock {
-        val rows = api.messages(account, archive, term)
+    suspend fun sync(account: String?, folder: MailFolder, term: String) = mailLock.withLock {
+        val rows = api.messages(account, folder, term)
         dao.upsert(rows)
         rows.map { it.id }
     }
 
     suspend fun detail(id: String) = mailLock.withLock {
-        val (message, body) = api.detail(id)
+        val (message, body) = api.detail(id, dao.isDeleted(id) == true)
         dao.saveDetail(message, body)
         message
     }
 
-    suspend fun patch(id: String, read: Boolean? = null, archive: Boolean? = null) = mailLock.withLock {
-        api.patch(id, read, archive)
-        dao.flags(id, read, archive)
+    suspend fun patch(id: String, change: MailChange) = mailLock.withLock {
+        api.patch(id, change)
+        dao.flags(id, change.read, change.archived, change.starred, change.deleted)
         refresh.update { it + 1 }
     }
 
@@ -134,16 +144,13 @@ class Session(private val app: HomeCore, url: String, token: String, val user: S
     }
 
     suspend fun resolve(id: String, approve: Boolean) = approvalLock.withLock {
-        val pending = api.approvals().filter { it.status == "pending" }
-        approvals.value = pending
-        if (pending.any { it.id == id }) {
-            api.resolve(id, approve)
-            approvals.value = pending.filterNot { it.id == id }
-        }
+        api.resolve(id, approve)
+        approvals.value = approvals.value.filterNot { it.id == id }
         app.getSystemService(NotificationManager::class.java).cancel("approval/$id", 1)
     }
 
     suspend fun close() = mailLock.withLock {
+        attachments.deleteRecursively()
         db.close()
         app.deleteDatabase("mail-$key.db")
     }
