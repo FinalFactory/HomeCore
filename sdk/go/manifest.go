@@ -43,9 +43,10 @@ type ResourceConfig struct {
 }
 
 type DependencyConfig struct {
-	Modules   []ModuleDependency `yaml:"modules,omitempty" json:"modules,omitempty"`
-	Database  bool               `yaml:"database,omitempty" json:"database,omitempty"`
-	BlobStore bool               `yaml:"blob_store,omitempty" json:"blob_store,omitempty"`
+	CoreVersion string             `yaml:"core_version,omitempty" json:"core_version,omitempty"`
+	Modules     []ModuleDependency `yaml:"modules,omitempty" json:"modules,omitempty"`
+	Database    bool               `yaml:"database,omitempty" json:"database,omitempty"`
+	BlobStore   bool               `yaml:"blob_store,omitempty" json:"blob_store,omitempty"`
 }
 
 type ModuleDependency struct {
@@ -150,6 +151,9 @@ func (m *Manifest) Validate() error {
 	}
 	if !semverPattern.MatchString(m.Version) {
 		return fmt.Errorf("invalid semver version %q", m.Version)
+	}
+	if err := ValidateCoreVersionConstraint(m.Dependencies.CoreVersion); err != nil {
+		return err
 	}
 	switch m.Runtime.Type {
 	case "container":

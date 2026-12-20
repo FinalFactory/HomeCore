@@ -8,6 +8,7 @@ runtime:
   port: 8083
   health_path: /healthz
 dependencies:
+  core_version: ">=0.2.0 <0.3.0"
   database: true
 permissions:
   api: [mail:read_body, approvals:create]

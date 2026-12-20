@@ -99,3 +99,10 @@ CREATE TABLE IF NOT EXISTS pairing_codes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pairing_codes_user ON pairing_codes (user_id);
+
+-- Key-value store for Core settings (e.g. daily update check toggle & persisted last check report).
+CREATE TABLE IF NOT EXISTS core_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

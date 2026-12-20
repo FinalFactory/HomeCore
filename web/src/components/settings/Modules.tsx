@@ -60,14 +60,47 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
   const [working, setWorking] = useState('');
   const [updateMap, setUpdateMap] = useState<Record<string, ModuleUpdateStatus>>({});
   const [checkedAt, setCheckedAt] = useState<string>('');
+  const [autoCheck, setAutoCheck] = useState<boolean>(true);
   const [updateNote, setUpdateNote] = useState<{ tone: 'info' | 'positive' | 'warning'; text: string }>();
   const { run, busy, error } = useAction();
   const { installed, catalog } = partitionModules(modules);
   const entries = frameable(nav);
   const close = () => setOpen(undefined);
 
+  useEffect(() => {
+    let active = true;
+    api
+      .getModuleUpdates()
+      .then((state) => {
+        if (!active) return;
+        setAutoCheck(state.auto_check_enabled);
+        if (state.last_report) {
+          const next: Record<string, ModuleUpdateStatus> = {};
+          for (const item of state.last_report.results) next[item.module_id] = item;
+          setUpdateMap(next);
+          setCheckedAt(state.last_report.checked_at);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const managedInstalled = installed.filter((m) => !!dockerAvailable && isContainer(m) && !!m.container);
-  const updatableIds = managedInstalled.filter((m) => updateMap[m.id]?.update_available).map((m) => m.id);
+  const updatableIds = managedInstalled
+    .filter((m) => {
+      const u = updateMap[m.id];
+      return (u?.update_available && !u.blocked_by_core) || u?.force_update_required || m.core_compatibility === 'core_too_high';
+    })
+    .map((m) => m.id);
+
+  const toggleAutoCheck = (enabled: boolean) =>
+    run(async () => {
+      setAutoCheck(enabled);
+      const saved = await api.setAutoUpdateCheck(enabled);
+      setAutoCheck(saved.auto_check_enabled);
+    });
 
   const act = (m: ModuleRecord, label: string, work: () => Promise<unknown>) =>
     run(async () => {
@@ -173,10 +206,21 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
           <span className="count">{installed.length}</span>
           <div className="tools end">
             {managedInstalled.length > 0 && (
-              <button className="act-secondary" disabled={busy} onClick={checkAllUpdates}>
-                <RefreshCw />
-                {working === 'all:check' ? 'Checking…' : 'Check for updates'}
-              </button>
+              <>
+                <label className="row" style={{ gap: '6px', fontSize: 'var(--type-caption)', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={autoCheck}
+                    disabled={busy}
+                    onChange={(e) => toggleAutoCheck(e.target.checked)}
+                  />
+                  Daily check
+                </label>
+                <button className="act-secondary" disabled={busy} onClick={checkAllUpdates}>
+                  <RefreshCw />
+                  {working === 'all:check' ? 'Checking…' : 'Check for updates'}
+                </button>
+              </>
             )}
             {updatableIds.length > 0 && (
               <button className="act-primary" disabled={busy} onClick={updateAll}>
@@ -210,6 +254,12 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
             const running = m.container?.state === 'running';
             const managed = !!dockerAvailable && isContainer(m) && !!m.container;
             const upd = updateMap[m.id];
+            const installedVer = upd?.installed_version || m.installed_version || m.container?.version || m.version;
+            const availVer = upd?.available_version || m.version;
+            const compat = upd?.compatibility && upd.compatibility !== 'ok' ? upd.compatibility : m.core_compatibility;
+            const compatMsg = upd?.compatibility_message || m.core_compatibility_message;
+            const blockedByCore = Boolean(upd?.blocked_by_core || compat === 'core_too_low');
+            const forceRequired = Boolean(upd?.force_update_required || compat === 'core_too_high');
             const image = imageRef(m.container?.image);
             const pending = (label: string) => working === m.id + ':' + label;
             return (
@@ -220,13 +270,31 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                 <div className="grow">
                   <div className="row wrap title">
                     <h3>{m.name}</h3>
-                    <span className="tag">v{m.version}</span>
+                    <span className="tag" title={m.container ? 'Installed container version' : 'Module version'}>
+                      v{installedVer}
+                    </span>
                     <Badge tone={state.tone}>
                       <i className="dot" />
                       {state.label}
                     </Badge>
-                    {upd?.update_available && <Badge tone="info">Update available</Badge>}
-                    {upd && !upd.update_available && !upd.error && <Badge tone="positive">Up to date</Badge>}
+                    {forceRequired && (
+                      <Badge tone="warning" title={compatMsg}>
+                        Force update required
+                      </Badge>
+                    )}
+                    {blockedByCore && (
+                      <Badge tone="danger" title={compatMsg}>
+                        Needs newer Core
+                      </Badge>
+                    )}
+                    {!forceRequired && !blockedByCore && upd?.update_available && (
+                      <Badge tone="info">
+                        {availVer && availVer !== installedVer ? `Update v${availVer}` : 'Update available'}
+                      </Badge>
+                    )}
+                    {!forceRequired && !blockedByCore && upd && !upd.update_available && !upd.error && (
+                      <Badge tone="positive">Up to date</Badge>
+                    )}
                     {upd?.error && (
                       <Badge tone="warning" title={upd.error}>
                         Check failed
@@ -238,7 +306,13 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                     {' · '}
                     {m.container ? m.container.status || m.container.state : isContainer(m) ? 'No container' : 'External service'}
                     {memory(m) ? ' · ' + memory(m) + ' MB limit' : ''}
+                    {m.manifest.dependencies?.core_version ? ' · Core ' + m.manifest.dependencies.core_version : ''}
                   </small>
+                  {compatMsg && (
+                    <small style={{ color: blockedByCore ? 'var(--danger)' : 'var(--warning)', display: 'block', marginTop: '4px' }}>
+                      {compatMsg}
+                    </small>
+                  )}
                   {image && (
                     <small className="imageRef" title={'Running image: ' + m.container!.image}>
                       <Package />
@@ -287,12 +361,13 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                   )}
                   {managed && (
                     <button
-                      className={upd?.update_available ? 'act-primary sm' : 'act-secondary sm'}
-                      disabled={busy}
+                      className={forceRequired || (upd?.update_available && !blockedByCore) ? 'act-primary sm' : 'act-secondary sm'}
+                      disabled={busy || blockedByCore}
+                      title={blockedByCore ? compatMsg : undefined}
                       onClick={() => act(m, 'update', () => api.updateModule(m.id))}
                     >
                       <RefreshCw />
-                      {pending('update') ? 'Updating…' : 'Update'}
+                      {pending('update') ? 'Updating…' : forceRequired ? 'Force update' : 'Update'}
                     </button>
                   )}
                   {managed && running && (
@@ -342,7 +417,8 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
           {catalog.map((m, i) => {
             const api_scopes = m.manifest.permissions.api?.length ?? 0;
             const secrets = m.manifest.permissions.secrets?.length ?? 0;
-            const blocked = isContainer(m) && !dockerAvailable;
+            const coreBlocked = m.core_compatibility === 'core_too_low';
+            const blocked = (isContainer(m) && !dockerAvailable) || coreBlocked;
             return (
               <article key={m.id} className="card storeCard">
                 <header>
@@ -353,10 +429,14 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                     <h3 className="clip">{m.name}</h3>
                     <small className="clip">
                       v{m.version} · <code>{m.id}</code>
+                      {m.manifest.dependencies?.core_version ? ` · Core ${m.manifest.dependencies.core_version}` : ''}
                     </small>
                   </div>
                 </header>
                 <p className="clamp">{m.description || 'No description provided.'}</p>
+                {coreBlocked && m.core_compatibility_message && (
+                  <small style={{ color: 'var(--danger)' }}>{m.core_compatibility_message}</small>
+                )}
                 <ul className="facts">
                   <li>
                     <KeyRound />
@@ -369,8 +449,21 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                   </li>
                 </ul>
                 <footer>
-                  <small>{blocked ? 'Needs the Docker engine' : memory(m) ? memory(m) + ' MB memory limit' : ''}</small>
-                  <button className="act-primary sm" disabled={blocked} onClick={() => setOpen({ kind: 'review', module: m })}>
+                  <small>
+                    {coreBlocked
+                      ? 'Needs newer Core'
+                      : isContainer(m) && !dockerAvailable
+                        ? 'Needs the Docker engine'
+                        : memory(m)
+                          ? memory(m) + ' MB memory limit'
+                          : ''}
+                  </small>
+                  <button
+                    className="act-primary sm"
+                    disabled={blocked}
+                    title={coreBlocked ? m.core_compatibility_message : undefined}
+                    onClick={() => setOpen({ kind: 'review', module: m })}
+                  >
                     <Download />
                     Install
                   </button>

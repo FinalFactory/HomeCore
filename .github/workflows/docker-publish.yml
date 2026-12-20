@@ -61,6 +61,15 @@ jobs:
             tags+=("--tag" "${image}:latest")
           fi
 
+          extra_labels=()
+          manifest_file="modules/${{ matrix.name }}/module.yaml"
+          if [[ -f "$manifest_file" ]]; then
+            core_req="$(sed -nE 's/^[[:space:]]*core_version:[[:space:]]*"?([^"#]+)"?.*/\1/p' "$manifest_file" | head -n1 | xargs)"
+            if [[ -n "$core_req" ]]; then
+              extra_labels+=("--label" "homecore.core_version=${core_req}")
+            fi
+          fi
+
           docker buildx create --use --name homecore-builder 2>/dev/null || docker buildx use homecore-builder
           docker buildx build \
             --platform linux/amd64 \
@@ -69,6 +78,7 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.version=${tag}" \
+            "${extra_labels[@]}" \
             "${tags[@]}" \
             --push \
             .

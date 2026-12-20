@@ -59,6 +59,10 @@
     "dependencies": {
       "type": "object",
       "properties": {
+        "core_version": {
+          "type": "string",
+          "description": "Required HomeCore Core semver range, e.g. '>=0.2.0 <0.3.0'"
+        },
         "modules": {
           "type": "array",
           "items": {

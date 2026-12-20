@@ -60,6 +60,7 @@ func (s *Server) Start(ctx context.Context) error {
 	}, nats.Durable("core-approvals"), nats.ManualAck(), nats.AckExplicit())
 	if err == nil {
 		go s.modMgr.PollHealth(ctx)
+		go s.modMgr.RunAutoUpdateChecker(ctx)
 		go s.authSvc.CleanupSessions(ctx)
 	}
 	return err

@@ -82,6 +82,8 @@ export interface ModuleContainer {
   id: string;
   name: string;
   image: string;
+  version?: string;
+  core_version?: string;
   state: string;
   status: string;
 }
@@ -89,18 +91,31 @@ export interface ModuleContainer {
 export interface ModuleUpdateStatus {
   module_id: string;
   name: string;
+  installed_version?: string;
+  available_version?: string;
+  required_core_version?: string;
   current_image: string;
   target_image: string;
   current_digest?: string;
   remote_digest?: string;
   update_available: boolean;
+  compatibility?: 'ok' | 'core_too_low' | 'core_too_high';
+  compatibility_message?: string;
+  blocked_by_core?: boolean;
+  force_update_required?: boolean;
   error?: string;
 }
 
 export interface UpdateCheckReport {
   checked_at: string;
+  core_version?: string;
   updates_available: number;
   results: ModuleUpdateStatus[];
+}
+
+export interface UpdateSettingsState {
+  auto_check_enabled: boolean;
+  last_report?: UpdateCheckReport;
 }
 
 export interface ModuleUpdateResult {
@@ -136,6 +151,9 @@ export interface ModuleRecord {
   id: string;
   name: string;
   version: string;
+  installed_version?: string;
+  core_compatibility?: 'ok' | 'core_too_low' | 'core_too_high';
+  core_compatibility_message?: string;
   description: string;
   manifest_sha256?: string;
   status: ModuleStatus;
@@ -148,6 +166,11 @@ export interface ModuleRecord {
       image?: string;
       port?: number;
       resources?: { memory_limit_mb?: number };
+    };
+    dependencies?: {
+      core_version?: string;
+      database?: boolean;
+      blob_store?: boolean;
     };
     permissions: {
       api?: string[];
@@ -302,6 +325,12 @@ export const api = {
   restartModule: (id: string) => req<ModuleRecord>(moduleUrl(id, 'restart'), post()),
   updateModule: (id: string, image?: string) =>
     req<ModuleRecord>(moduleUrl(id, 'update'), post(image ? { image } : {})),
+  getModuleUpdates: () => req<UpdateSettingsState>('/api/modules/updates'),
+  setAutoUpdateCheck: (auto_check_enabled: boolean) =>
+    req<UpdateSettingsState>('/api/modules/updates/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ auto_check_enabled }),
+    }),
   checkModuleUpdates: () => req<UpdateCheckReport>('/api/modules/check-updates', post()),
   updateAllModules: (module_ids?: string[], force = false) =>
     req<{ updated: number; failed: number; results: ModuleUpdateResult[] }>(

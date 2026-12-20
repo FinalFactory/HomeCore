@@ -7,6 +7,8 @@ runtime:
   endpoint: http://tailscale:8084
   port: 8084
   health_path: /healthz
+dependencies:
+  core_version: ">=0.2.0 <0.3.0"
 permissions:
   secrets: [tailscale_auth_key]
   network:

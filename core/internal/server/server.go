@@ -100,6 +100,8 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /api/skins", admin(s.handleInstallSkin))
 	authed.HandleFunc("PUT /api/skins/active", s.handleActiveSkin)
 	authed.HandleFunc("GET /api/modules", s.handleListModules)
+	authed.HandleFunc("GET /api/modules/updates", admin(s.handleGetModuleUpdates))
+	authed.HandleFunc("PUT /api/modules/updates/settings", admin(s.handleUpdateModuleSettings))
 	authed.HandleFunc("POST /api/modules/register", admin(s.handleRegisterModule))
 	authed.HandleFunc("POST /api/modules/check-updates", admin(s.handleCheckModuleUpdates))
 	authed.HandleFunc("POST /api/modules/update-all", admin(s.handleUpdateAllModules))
@@ -339,7 +341,7 @@ func writeModuleLifecycleErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, modules.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, modules.ErrChanged):
+	case errors.Is(err, modules.ErrChanged), errors.Is(err, modules.ErrCoreIncompatible):
 		writeErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, modules.ErrDockerUnavailable):
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
@@ -410,6 +412,26 @@ func (s *Server) handleUpdateModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleGetModuleUpdates(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, s.modMgr.GetUpdateSettings(r.Context()))
+}
+
+func (s *Server) handleUpdateModuleSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AutoCheckEnabled *bool `json:"auto_check_enabled"`
+	}
+	if err := sdk.DecodeJSON(w, r, apiLimit, &req); err != nil || req.AutoCheckEnabled == nil {
+		writeErr(w, http.StatusBadRequest, "auto_check_enabled boolean is required")
+		return
+	}
+	if err := s.modMgr.SetAutoUpdateCheck(r.Context(), *req.AutoCheckEnabled); err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.modMgr.GetUpdateSettings(r.Context()))
 }
 
 func (s *Server) handleCheckModuleUpdates(w http.ResponseWriter, r *http.Request) {

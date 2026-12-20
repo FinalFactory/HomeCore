@@ -19,9 +19,12 @@ import (
 )
 
 const (
-	labelManaged       = "homecore.managed"
-	labelModuleID      = "homecore.module.id"
-	labelModuleVersion = "homecore.module.version"
+	labelManaged          = "homecore.managed"
+	labelModuleID         = "homecore.module.id"
+	labelModuleVersion    = "homecore.module.version"
+	labelCoreVersion      = "homecore.module.core_version"
+	labelOCIVersion       = "org.opencontainers.image.version"
+	labelImageCoreVersion = "homecore.core_version"
 	// labelUserEnv lists the env keys an administrator set, so they can be told
 	// apart from the variables an image brings along.
 	labelUserEnv       = "homecore.module.env"
@@ -50,16 +53,19 @@ type SiblingContainer struct {
 }
 
 type ContainerSummary struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Image  string `json:"image"`
-	State  string `json:"state"` // running | exited | created | paused | restarting
-	Status string `json:"status"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Image       string `json:"image"`
+	Version     string `json:"version,omitempty"`
+	CoreVersion string `json:"core_version,omitempty"`
+	State       string `json:"state"` // running | exited | created | paused | restarting
+	Status      string `json:"status"`
 }
 
 type ContainerSpec struct {
 	ModuleID    string
 	Version     string
+	CoreVersion string
 	Name        string
 	Alias       string
 	Image       string
@@ -72,6 +78,9 @@ type ContainerSpec struct {
 	PullAlways    bool
 	Network       string
 	ExtraNetworks []string
+	// ValidateCoreVersion, when set, runs after pulling the target image and
+	// before stopping any existing container.
+	ValidateCoreVersion func(constraint string) error
 }
 
 func NewDockerClient(socketPath string) *DockerClient {
@@ -229,6 +238,15 @@ func (d *DockerClient) FindModuleContainer(ctx context.Context, moduleID string)
 	return nil, nil
 }
 
+func cleanVersionLabel(raw string) string {
+	v := strings.TrimSpace(raw)
+	v = strings.TrimPrefix(v, "v")
+	if v == "" || v == "latest" || v == "rc" {
+		return ""
+	}
+	return v
+}
+
 func (c *SiblingContainer) Summary() *ContainerSummary {
 	if c == nil {
 		return nil
@@ -237,12 +255,22 @@ func (c *SiblingContainer) Summary() *ContainerSummary {
 	if len(c.Names) > 0 {
 		name = strings.TrimPrefix(c.Names[0], "/")
 	}
+	ver := cleanVersionLabel(c.Labels[labelOCIVersion])
+	if ver == "" {
+		ver = cleanVersionLabel(c.Labels[labelModuleVersion])
+	}
+	coreVer := strings.TrimSpace(c.Labels[labelCoreVersion])
+	if coreVer == "" {
+		coreVer = strings.TrimSpace(c.Labels[labelImageCoreVersion])
+	}
 	return &ContainerSummary{
-		ID:     c.ID,
-		Name:   name,
-		Image:  c.Image,
-		State:  c.State,
-		Status: c.Status,
+		ID:          c.ID,
+		Name:        name,
+		Image:       c.Image,
+		Version:     ver,
+		CoreVersion: coreVer,
+		State:       c.State,
+		Status:      c.Status,
 	}
 }
 
@@ -386,6 +414,24 @@ func (d *DockerClient) ImageRepoDigests(ctx context.Context, imageID string) ([]
 	return info.RepoDigests, nil
 }
 
+func (d *DockerClient) ImageLabels(ctx context.Context, image string) (map[string]string, error) {
+	if !d.Available() {
+		return nil, fmt.Errorf("docker engine unavailable: %s", d.Error())
+	}
+	if strings.TrimSpace(image) == "" {
+		return nil, nil
+	}
+	var info struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	if _, err := d.doJSON(ctx, http.MethodGet, "/images/"+url.PathEscape(image)+"/json", nil, &info); err != nil {
+		return nil, err
+	}
+	return info.Config.Labels, nil
+}
+
 // ImageEnv returns the environment an image defines itself, as KEY=value entries.
 func (d *DockerClient) ImageEnv(ctx context.Context, imageID string) ([]string, error) {
 	if strings.TrimSpace(imageID) == "" {
@@ -512,6 +558,24 @@ func (d *DockerClient) CreateAndStartModule(ctx context.Context, spec ContainerS
 		}
 	}
 
+	effectiveVersion := cleanVersionLabel(spec.Version)
+	effectiveCoreVersion := strings.TrimSpace(spec.CoreVersion)
+	if imgLabels, err := d.ImageLabels(ctx, spec.Image); err == nil && len(imgLabels) > 0 {
+		if v := cleanVersionLabel(imgLabels[labelOCIVersion]); v != "" {
+			effectiveVersion = v
+		}
+		if cv := strings.TrimSpace(imgLabels[labelImageCoreVersion]); cv != "" {
+			effectiveCoreVersion = cv
+		} else if cv := strings.TrimSpace(imgLabels[labelCoreVersion]); cv != "" {
+			effectiveCoreVersion = cv
+		}
+	}
+	if spec.ValidateCoreVersion != nil && effectiveCoreVersion != "" {
+		if err := spec.ValidateCoreVersion(effectiveCoreVersion); err != nil {
+			return nil, err
+		}
+	}
+
 	// Stop & remove any previously managed container for this module (or matching name).
 	if existing, err := d.FindModuleContainer(ctx, spec.ModuleID); err == nil && existing != nil {
 		_ = d.StopContainer(ctx, existing.ID, spec.ModuleID)
@@ -558,15 +622,20 @@ func (d *DockerClient) CreateAndStartModule(ctx context.Context, spec ContainerS
 		aliases = append(aliases, spec.Alias)
 	}
 
+	labels := map[string]string{
+		labelManaged:       "true",
+		labelModuleID:      spec.ModuleID,
+		labelModuleVersion: effectiveVersion,
+		labelUserEnv:       strings.Join(spec.UserEnvKeys, ","),
+	}
+	if effectiveCoreVersion != "" {
+		labels[labelCoreVersion] = effectiveCoreVersion
+	}
+
 	createBody := map[string]any{
-		"Image": spec.Image,
-		"Env":   spec.Env,
-		"Labels": map[string]string{
-			labelManaged:       "true",
-			labelModuleID:      spec.ModuleID,
-			labelModuleVersion: spec.Version,
-			labelUserEnv:       strings.Join(spec.UserEnvKeys, ","),
-		},
+		"Image":      spec.Image,
+		"Env":        spec.Env,
+		"Labels":     labels,
 		"HostConfig": hostCfg,
 		"NetworkingConfig": map[string]any{
 			"EndpointsConfig": map[string]any{

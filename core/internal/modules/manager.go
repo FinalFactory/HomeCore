@@ -18,25 +18,29 @@ import (
 	"sync"
 	"time"
 
+	"github.com/homecore/homecore/core/internal/version"
 	sdk "github.com/homecore/homecore/sdk/go"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type ModuleRecord struct {
-	ID                  string              `json:"id"`
-	Name                string              `json:"name"`
-	Version             string              `json:"version"`
-	Description         string              `json:"description"`
-	ManifestSHA256      string              `json:"manifest_sha256"`
-	Manifest            sdk.Manifest        `json:"manifest"`
-	ApprovedPermissions sdk.Permissions     `json:"approved_permissions"`
-	PendingPermissions  *sdk.PermissionDiff `json:"pending_permissions,omitempty"`
-	Status              string              `json:"status"` // available | active | pending_approval | disabled
-	Endpoint            string              `json:"endpoint"`
-	Healthy             bool                `json:"healthy"`
-	Container           *ContainerSummary   `json:"container,omitempty"`
-	UpdatedAt           time.Time           `json:"updated_at"`
+	ID                       string              `json:"id"`
+	Name                     string              `json:"name"`
+	Version                  string              `json:"version"`
+	InstalledVersion         string              `json:"installed_version,omitempty"`
+	CoreCompatibility        string              `json:"core_compatibility,omitempty"`
+	CoreCompatibilityMessage string              `json:"core_compatibility_message,omitempty"`
+	Description              string              `json:"description"`
+	ManifestSHA256           string              `json:"manifest_sha256"`
+	Manifest                 sdk.Manifest        `json:"manifest"`
+	ApprovedPermissions      sdk.Permissions     `json:"approved_permissions"`
+	PendingPermissions       *sdk.PermissionDiff `json:"pending_permissions,omitempty"`
+	Status                   string              `json:"status"` // available | active | pending_approval | disabled
+	Endpoint                 string              `json:"endpoint"`
+	Healthy                  bool                `json:"healthy"`
+	Container                *ContainerSummary   `json:"container,omitempty"`
+	UpdatedAt                time.Time           `json:"updated_at"`
 }
 
 type RuntimeOptions struct {
@@ -55,14 +59,18 @@ type RuntimeOptions struct {
 }
 
 type Manager struct {
-	db       *pgxpool.Pool
-	privKey  ed25519.PrivateKey
-	docker   *DockerClient
-	opts     RuntimeOptions
-	mu       sync.RWMutex
-	cache    map[string]*ModuleRecord
-	http     *http.Client
-	reloadMu sync.Mutex
+	db          *pgxpool.Pool
+	privKey     ed25519.PrivateKey
+	docker      *DockerClient
+	opts        RuntimeOptions
+	coreVersion string
+	mu          sync.RWMutex
+	cache       map[string]*ModuleRecord
+	http        *http.Client
+	reloadMu    sync.Mutex
+	updateMu    sync.RWMutex
+	lastReport  *UpdateCheckReport
+	autoCheck   *bool
 }
 
 func NewManager(db *pgxpool.Pool, privKey ed25519.PrivateKey, dockerSock string) *Manager {
@@ -335,11 +343,80 @@ func (m *Manager) ReloadCache(ctx context.Context) error {
 	return nil
 }
 
+func (m *Manager) CoreVersion() string {
+	if strings.TrimSpace(m.coreVersion) != "" {
+		return strings.TrimSpace(m.coreVersion)
+	}
+	return version.AppVersion
+}
+
+func versionFromImageTag(image string) string {
+	_, tag, err := splitImageRef(image)
+	if err != nil {
+		return ""
+	}
+	v := cleanVersionLabel(tag)
+	if v == "" || strings.HasPrefix(v, "sha256:") {
+		return ""
+	}
+	if _, err := sdk.CheckCoreVersion(v, ">=0.0.0"); err != nil {
+		return ""
+	}
+	return v
+}
+
+func (m *Manager) enrichRecord(rec *ModuleRecord) {
+	if rec == nil {
+		return
+	}
+	if rec.Container != nil {
+		if rec.Container.Version != "" {
+			rec.InstalledVersion = rec.Container.Version
+		} else if v := versionFromImageTag(rec.Container.Image); v != "" {
+			rec.InstalledVersion = v
+		}
+	}
+	coreVer := m.CoreVersion()
+	rec.CoreCompatibility = string(sdk.CoreCompatOK)
+	rec.CoreCompatibilityMessage = ""
+
+	if rec.Container != nil && strings.TrimSpace(rec.Container.CoreVersion) != "" {
+		if status, err := sdk.CheckCoreVersion(coreVer, rec.Container.CoreVersion); err == nil && status != sdk.CoreCompatOK {
+			rec.CoreCompatibility = string(status)
+			if status == sdk.CoreCompatTooHigh {
+				rec.CoreCompatibilityMessage = fmt.Sprintf("Installed module supports Core %s (running v%s). Force update required.", rec.Container.CoreVersion, coreVer)
+			} else {
+				rec.CoreCompatibilityMessage = fmt.Sprintf("Installed module requires Core %s (running v%s). Update Core.", rec.Container.CoreVersion, coreVer)
+			}
+			return
+		}
+	}
+	if req := strings.TrimSpace(rec.Manifest.Dependencies.CoreVersion); req != "" {
+		if status, err := sdk.CheckCoreVersion(coreVer, req); err == nil && status != sdk.CoreCompatOK {
+			rec.CoreCompatibility = string(status)
+			if status == sdk.CoreCompatTooLow {
+				if rec.Container != nil {
+					rec.CoreCompatibilityMessage = fmt.Sprintf("Update requires Core %s (running v%s). Update Core before updating this module.", req, coreVer)
+				} else {
+					rec.CoreCompatibilityMessage = fmt.Sprintf("Requires Core %s (running v%s). Update Core before installing.", req, coreVer)
+				}
+			} else {
+				rec.CoreCompatibilityMessage = fmt.Sprintf("Module targets Core %s (running v%s).", req, coreVer)
+			}
+		}
+	}
+}
+
 func (m *Manager) List(ctx context.Context) []*ModuleRecord {
 	m.mu.RLock()
 	items := make([]*ModuleRecord, 0, len(m.cache))
 	for _, v := range m.cache {
 		cp := *v
+		if v.Container != nil {
+			cc := *v.Container
+			cp.Container = &cc
+		}
+		m.enrichRecord(&cp)
 		items = append(items, &cp)
 	}
 	m.mu.RUnlock()
@@ -395,6 +472,11 @@ func (m *Manager) Get(id string) *ModuleRecord {
 	defer m.mu.RUnlock()
 	if rec, ok := m.cache[id]; ok {
 		cp := *rec
+		if rec.Container != nil {
+			cc := *rec.Container
+			cp.Container = &cc
+		}
+		m.enrichRecord(&cp)
 		return &cp
 	}
 	return nil

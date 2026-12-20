@@ -8,12 +8,15 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	sdk "github.com/homecore/homecore/sdk/go"
 )
 
 var (
 	ErrDockerUnavailable = errors.New("docker engine unavailable")
 	ErrNotContainer      = errors.New("module runtime is not a managed container")
 	ErrNotInstalled      = errors.New("module container is not installed")
+	ErrCoreIncompatible  = errors.New("core version incompatible")
 	safeEnvKeyPattern    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
 )
 
@@ -252,7 +255,12 @@ func (m *Manager) syncContainerState(ctx context.Context, id string) *ModuleReco
 		cur.Container = summary
 		cur.Healthy = healthy
 		cp := *cur
+		if summary != nil {
+			cc := *summary
+			cp.Container = &cc
+		}
 		m.mu.Unlock()
+		m.enrichRecord(&cp)
 		return &cp
 	}
 	m.mu.Unlock()
@@ -274,6 +282,23 @@ func (m *Manager) InstallModule(ctx context.Context, id string, req InstallOptio
 	if req.ManifestSHA256 != nil && *req.ManifestSHA256 != rec.ManifestSHA256 {
 		return nil, ErrChanged
 	}
+	coreVer := m.CoreVersion()
+	checkCompat := func(constraint string) error {
+		if strings.TrimSpace(constraint) == "" {
+			return nil
+		}
+		status, err := sdk.CheckCoreVersion(coreVer, constraint)
+		if err != nil {
+			return nil
+		}
+		if status == sdk.CoreCompatTooLow {
+			return fmt.Errorf("%w: %s requires Core %s (running v%s); update Core first", ErrCoreIncompatible, rec.Name, constraint, coreVer)
+		}
+		return nil
+	}
+	if err := checkCompat(rec.Manifest.Dependencies.CoreVersion); err != nil {
+		return nil, err
+	}
 	image, err := m.resolveModuleImage(rec, req.Image)
 	if err != nil {
 		return nil, err
@@ -290,19 +315,21 @@ func (m *Manager) InstallModule(ctx context.Context, id string, req InstallOptio
 
 	alias := moduleAlias(rec.ID)
 	spec := ContainerSpec{
-		ModuleID:      rec.ID,
-		Version:       rec.Version,
-		Name:          moduleContainerName(rec.ID),
-		Alias:         alias,
-		Image:         image,
-		Env:           env,
-		UserEnvKeys:   userEnvKeys,
-		NoStart:       req.keepStopped,
-		Binds:         m.buildModuleBinds(rec),
-		MemoryLimitMB: rec.Manifest.Runtime.Resources.MemoryLimitMB,
-		PullAlways:    req.PullAlways,
-		Network:       primaryNet,
-		ExtraNetworks: extraNets,
+		ModuleID:            rec.ID,
+		Version:             rec.Version,
+		CoreVersion:         rec.Manifest.Dependencies.CoreVersion,
+		Name:                moduleContainerName(rec.ID),
+		Alias:               alias,
+		Image:               image,
+		Env:                 env,
+		UserEnvKeys:         userEnvKeys,
+		NoStart:             req.keepStopped,
+		Binds:               m.buildModuleBinds(rec),
+		MemoryLimitMB:       rec.Manifest.Runtime.Resources.MemoryLimitMB,
+		PullAlways:          req.PullAlways,
+		Network:             primaryNet,
+		ExtraNetworks:       extraNets,
+		ValidateCoreVersion: checkCompat,
 	}
 
 	if _, err := m.docker.CreateAndStartModule(ctx, spec); err != nil {
