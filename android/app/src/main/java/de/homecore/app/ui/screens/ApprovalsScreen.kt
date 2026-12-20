@@ -8,7 +8,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import de.homecore.app.*
-import de.homecore.app.data.Approval
+import de.homecore.app.data.*
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import kotlinx.serialization.json.JsonObject
 import de.homecore.app.ui.theme.*
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -40,12 +45,22 @@ fun ApprovalsScreen(session: Session, approvals: List<Approval>, focus: String?)
                     Text(item.module, color = skin.colors.warning, style = HomeCoreType.meta)
                     Text(item.title, style = HomeCoreType.title)
                     Text(item.description, color = skin.colors.textBody)
+                    if (item.actionType == "calendar.create_event") {
+                        val event = item.payload as? JsonObject
+                        fun field(key: String) = event?.string(key)?.takeIf(String::isNotBlank) ?: "Not specified"
+                        fun time(key: String) = runCatching {
+                            OffsetDateTime.parse(field(key)).atZoneSameInstant(ZoneId.systemDefault())
+                                .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM))
+                        }.getOrElse { field(key) }
+                        Text("Title · " + field("title"))
+                        Text("Starts · " + time("start_iso"))
+                        Text("Ends · " + time("end_iso"))
+                        Text("Location · " + field("location"))
+                    }
                     if (failed) Text("Could not resolve. Refresh and retry.", color = skin.colors.danger)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button({ resolve(true) }, enabled = !busy, shape = MaterialTheme.shapes.small) { Text("Approve") }
-                        OutlinedButton({ resolve(false) }, enabled = !busy, shape = MaterialTheme.shapes.small) {
-                            Text("Reject", color = skin.colors.danger)
-                        }
+                        ActionButton({ resolve(true) }, enabled = !busy, intent = IntentStyle.Positive) { Text("Approve") }
+                        ActionButton({ resolve(false) }, enabled = !busy, intent = IntentStyle.DangerMild) { Text("Reject") }
                     }
                 }
             }

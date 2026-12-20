@@ -39,7 +39,7 @@ fun LoginScreen(app: HomeCore) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             OutlinedTextField(device, { device = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Device name") })
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-            Button({
+            ActionButton({
                 busy = true
                 scope.launch {
                     attempt({
@@ -51,8 +51,7 @@ fun LoginScreen(app: HomeCore) {
                     }) { app.login(url, user, password, device) }
                     busy = false
                 }
-            }, Modifier.fillMaxWidth(), enabled = !busy && user.isNotBlank() && password.isNotEmpty() && device.isNotBlank(),
-                shape = MaterialTheme.shapes.small) { Text(if (busy) "Connecting…" else "Sign in") }
+            }, Modifier.fillMaxWidth(), enabled = !busy && user.isNotBlank() && password.isNotEmpty() && device.isNotBlank()) { Text(if (busy) "Connecting…" else "Sign in") }
         }
     }
 }

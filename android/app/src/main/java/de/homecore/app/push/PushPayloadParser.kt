@@ -4,6 +4,7 @@ import de.homecore.app.data.*
 import kotlinx.serialization.json.*
 
 sealed interface Destination {
+    data class Calendar(val id: String) : Destination
     data class Mail(val id: String) : Destination
     data class Approvals(val id: String? = null) : Destination
 }
@@ -11,9 +12,11 @@ sealed interface Destination {
 object DeepLinkParser {
     fun parse(link: String?): Destination? {
         if (link == null) return null
+        val calendar = "homecore://calendar/event/"
         val mail = "homecore://mail/msg/"
         val approvals = "homecore://approvals"
         return when {
+            link.startsWith(calendar) -> link.removePrefix(calendar).takeIf(::validId)?.let(Destination::Calendar)
             link.startsWith(mail) -> link.removePrefix(mail).takeIf(::validId)?.let(Destination::Mail)
             link == approvals -> Destination.Approvals()
             link.startsWith("$approvals/") ->
@@ -32,10 +35,12 @@ data class Push(
     val account: String? = null,
 ) {
     val tag get() = when (destination) {
+        is Destination.Calendar -> "calendar/${destination.id}"
         is Destination.Mail -> "mail/${destination.id}"
         is Destination.Approvals -> "approval/${destination.id}"
     }
     val channel get() = when {
+        destination is Destination.Calendar -> "calendar"
         destination is Destination.Approvals -> "approvals"
         code != null || high -> "mail_high_2fa"
         else -> "mail_normal"

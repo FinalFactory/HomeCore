@@ -1,13 +1,25 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { CalendarDays, Home, House, Mail, Search, Sun, Moon, LogOut, Palette, Menu } from 'lucide-react';
-import { api, type AuthStatus, type User, type ActiveSkin, type SearchResult, type Enrichment } from './api';
+import { api, type AuthStatus, type User, type ActiveSkin, type SearchResult } from './api';
 import { applySkin, type Scheme, type SkinManifest } from './skin';
-import { Hit, Sheet, useAction, useResource } from './components/shared';
-import { Dashboard, Picker } from './components/Dashboard';
+import { liveUpdates, pageFor, paths, searchTarget, type Page } from './client';
+import { Hit, Queue, Sheet, useAction, useResource } from './components/shared';
+import { Dashboard, Modules, Picker } from './components/Dashboard';
 import { InboxView } from './components/Mail';
 import { Calendar } from './components/Calendar';
 
 export default function App() {
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    const expire = () => setExpired(true);
+    window.addEventListener('session-expired', expire);
+    return () => window.removeEventListener('session-expired', expire);
+  }, []);
+  if (expired) return <Login status={{ authenticated: false, needs_setup: false }} />;
+  return <Session />;
+}
+
+function Session() {
   const status = useResource('session', api.authStatus);
   if (status.error)
     return (
@@ -126,43 +138,60 @@ function GlobalSearch({ close, open }: { close: () => void; open: (hit: SearchRe
 }
 
 const pages = { Core: Home, Mail, Calendar: CalendarDays };
-export type Page = keyof typeof pages;
+function readTarget() {
+  const params = new URLSearchParams(location.search);
+  const id = params.get(location.pathname === '/calendar' ? 'event' : 'message');
+  return id && /^[\w-]{1,128}$/.test(id) ? { id, date: params.get('date') ?? undefined } : undefined;
+}
+
 function Workspace({ user }: { user: User }) {
-  const [page, setPage] = useState<Page>('Core');
-  const [target, setTarget] = useState<SearchResult>();
+  const [page, setPage] = useState(() => pageFor(window.location.pathname));
+  const [target, setTarget] = useState<{ id: string; date?: string } | undefined>(readTarget);
   const [popup, setPopup] = useState<'search' | 'skins' | 'menu'>();
-  const [rev, bump] = useState(0);
-  const refresh = () => bump((n) => n + 1);
+  const [rev, bump] = useState({ mail: 0, approvals: 0, manifest: 0, calendar: 0, network: 0 });
+  const refresh = () =>
+    bump((r) => ({
+      mail: r.mail + 1,
+      approvals: r.approvals + 1,
+      manifest: r.manifest + 1,
+      calendar: r.calendar + 1,
+      network: r.network + 1,
+    }));
   const [live, setLive] = useState(false);
-  const [enriched, setEnriched] = useState<Record<string, Enrichment>>({});
-  const manifest = useResource('manifest', api.uiManifest, rev);
-  const skins = useResource('skins', api.skins, rev);
-  const approvals = useResource('approvals', api.listApprovals, rev);
-  const accounts = useResource('accounts', api.mail.listAccounts, rev);
+  const [skinError, setSkinError] = useState(false);
+  const manifest = useResource('manifest', api.uiManifest, rev.manifest);
+  const [skinRevision, retrySkins] = useState(0);
+  const skins = useResource('skins', api.skins, skinRevision);
+  const approvals = useResource('approvals', api.listApprovals, rev.approvals);
+  const accounts = useResource('accounts', api.mail.listAccounts, rev.mail);
   const [active, setActive] = useState<ActiveSkin>();
   const { run, busy, error } = useAction();
   useEffect(() => {
     let stopped = false,
       timer: number;
+    let backoff = 1000;
+    const updates = liveUpdates((domain) => bump((r) => ({ ...r, [domain]: r[domain] + 1 })));
+    const pop = () => {
+      setPage(pageFor(location.pathname));
+      setTarget(readTarget());
+      setPopup(undefined);
+    };
+    window.addEventListener('popstate', pop);
     function connect() {
       const ws = new WebSocket(
         (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/ws',
       );
       ws.onopen = () => {
+        if (stopped) return;
+        backoff = 1000;
         setLive(true);
-        refresh();
       };
-      ws.onmessage = (e) => {
-        const frame = JSON.parse(e.data);
-        if (frame.event === 'mail.enriched' || frame.event === 'mail.suspicious_prompt') {
-          const result = frame.data?.payload;
-          if (result?.message_id) setEnriched((prev) => ({ ...prev, [result.message_id]: result }));
-        } else refresh();
-      };
+      ws.onmessage = (e) => updates.receive(e.data);
       ws.onclose = () => {
         if (!stopped) {
           setLive(false);
-          timer = window.setTimeout(connect, 4000);
+          timer = window.setTimeout(connect, backoff + Math.random() * 500);
+          backoff = Math.min(30000, backoff * 2);
         }
       };
       socket = ws;
@@ -182,7 +211,10 @@ function Workspace({ user }: { user: User }) {
       stopped = true;
       clearTimeout(timer);
       clearInterval(poll);
+      socket.onmessage = null;
       socket.close();
+      updates.dispose();
+      window.removeEventListener('popstate', pop);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('keydown', key);
     };
@@ -191,9 +223,21 @@ function Workspace({ user }: { user: User }) {
     if (manifest.data) setActive(manifest.data);
   }, [manifest.data]);
   useLayoutEffect(() => {
-    if (active) applySkin(active.active_skin, active.active_scheme);
+    if (!active) return;
+    try {
+      applySkin(active.active_skin, active.active_scheme);
+      setSkinError(false);
+    } catch {
+      setSkinError(true);
+    }
   }, [active]);
-  function go(p: Page, result?: SearchResult) {
+  function go(p: Page, result?: { id: string; date?: string }) {
+    const url = new URL(paths[p], location.origin);
+    if (result && (p === 'Mail' || p === 'Calendar')) {
+      url.searchParams.set(p === 'Mail' ? 'message' : 'event', result.id);
+      if (p === 'Calendar' && result.date) url.searchParams.set('date', result.date);
+    }
+    if (url.href !== location.href) history.pushState(null, '', url.href);
     setTarget(result);
     setPage(p);
     setPopup(undefined);
@@ -212,7 +256,7 @@ function Workspace({ user }: { user: User }) {
       refresh();
     });
   const picker = <Picker skins={skins.data?.skins ?? [skin]} active={active} choose={choose} busy={busy} />;
-  const nav = (Object.keys(pages) as Page[]).map((p) => {
+  const nav = (Object.keys(pages) as (keyof typeof pages)[]).map((p) => {
     const Icon = pages[p];
     return (
       <button
@@ -255,8 +299,8 @@ function Workspace({ user }: { user: User }) {
             <Palette />
           </button>
           <button
-            disabled={busy || !skin.schemes.light}
-            title={skin.schemes.light ? 'Switch color scheme' : 'This skin only supports dark mode'}
+            disabled={busy || !skin?.schemes?.light}
+            title={skin?.schemes?.light ? 'Switch color scheme' : 'This skin only supports dark mode'}
             aria-label="Switch color scheme"
             onClick={() => choose(skin, scheme === 'light' ? 'dark' : 'light')}
           >
@@ -282,9 +326,28 @@ function Workspace({ user }: { user: User }) {
       </header>
       <main className="stack" key={page}>
         {error}
+        {skinError && <p role="alert">Couldn’t apply this skin. Choose another in Appearance.</p>}
         {(manifest.error || approvals.error || skins.error) && (
           <div className="error" role="alert">
-            Core refresh failed. <button onClick={refresh}>Retry</button>
+            Core refresh failed.{' '}
+            <button
+              onClick={() => {
+                if (skins.error) retrySkins((n) => n + 1);
+                refresh();
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {page === 'Approvals' && (
+          <div className="scroll">
+            <Queue items={items} refresh={refresh} />
+          </div>
+        )}
+        {page === 'Modules' && (
+          <div className="scroll">
+            <Modules modules={manifest.data?.modules ?? []} refresh={refresh} />
           </div>
         )}
         {page === 'Core' && (
@@ -295,44 +358,39 @@ function Workspace({ user }: { user: User }) {
             accounts={accounts.data?.accounts}
             picker={picker}
             go={go}
-            rev={rev}
+            rev={rev.network}
+            calendarRev={rev.calendar}
             refresh={refresh}
           />
         )}
         {page === 'Mail' && (
           <InboxView
-            key={target?.item_id}
-            initial={target?.item_id}
+            key={target?.id}
+            initial={target?.id}
             accounts={accounts.data?.accounts ?? []}
             accountsError={accounts.error}
-            enriched={enriched}
-            refresh={refresh}
-            rev={rev}
+            refresh={() => bump((r) => ({ ...r, mail: r.mail + 1 }))}
+            rev={rev.mail}
           />
         )}
         {page === 'Calendar' && (
           <Calendar
-            key={target?.item_id}
-            initial={target?.timestamp}
+            key={target?.id}
+            initial={target?.date}
+            eventId={target?.id}
             items={items}
             refresh={refresh}
-            rev={rev}
+            rev={rev.calendar}
           />
         )}
       </main>
       {popup === 'search' && (
         <GlobalSearch
           close={close}
-          open={(hit) =>
-            go(
-              hit.module_id === 'core.mail'
-                ? 'Mail'
-                : hit.module_id === 'core.calendar'
-                  ? 'Calendar'
-                  : 'Core',
-              hit,
-            )
-          }
+          open={(hit) => {
+            const result = searchTarget(hit);
+            go(result.page, result);
+          }}
         />
       )}
       {popup === 'skins' && (

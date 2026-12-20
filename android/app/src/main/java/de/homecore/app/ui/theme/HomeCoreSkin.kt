@@ -1,5 +1,8 @@
 package de.homecore.app.ui.theme
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.Modifier
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,43 +22,39 @@ fun color(value: String?): Color? = value?.takeIf(hex::matches)?.let { Color(0xf
 class HomeCoreColors(private val light: Boolean, private val overrides: JsonObject? = null) {
     private fun token(group: String, key: String) = color(overrides?.obj(group)?.string(key))
     private fun pair(dark: Long, day: Long) = Color(if (light) day else dark)
-    val surfaceBase = token("surfaces", "base") ?: pair(0xff0c1316, 0xffedf3f0)
-    val surfaceBar = token("surfaces", "bar") ?: pair(0xff101a1e, 0xfff8fbf9)
+    val surfaceBase = token("surfaces", "base") ?: pair(0xff0c1316, 0xffeef2ed)
+    val surfaceBar = token("surfaces", "bar") ?: pair(0xff101a1e, 0xfff7f9f6)
     val surfacePanel = token("surfaces", "panel") ?: pair(0xff162125, 0xffffffff)
-    val surfaceRaised = token("surfaces", "raised") ?: pair(0xff1b292e, 0xfff1f6f3)
-    val surfaceHover = token("surfaces", "hover") ?: pair(0xff213338, 0xffe6efeb)
-    val surfaceSelected = token("surfaces", "selected") ?: pair(0xff20372f, 0xffd9eddf)
-    val border = token("borders", "default") ?: pair(0xff384b50, 0xffc2d1cb)
-    val borderStrong = token("borders", "strong") ?: pair(0xff637d7d, 0xff71877e)
+    val surfaceRaised = token("surfaces", "raised") ?: pair(0xff1b292e, 0xfff2f5f1)
+    val surfaceHover = token("surfaces", "hover") ?: pair(0xff213338, 0xffe6ede7)
+    val surfaceSelected = token("surfaces", "selected") ?: pair(0xff20372f, 0xffd9ede1)
+    val border = token("borders", "default") ?: pair(0xff384b50, 0xffc3d0c8)
+    val borderStrong = token("borders", "strong") ?: pair(0xff637d7d, 0xff7c9488)
     val scrollbar = pair(0xff58716f, 0xff79938a)
-    val textStrong = token("text", "strong") ?: pair(0xffffffff, 0xff091b16)
-    val text = token("text", "default") ?: pair(0xffeef3f1, 0xff132922)
-    val textBody = token("text", "default") ?: pair(0xffd3dcd8, 0xff2c453d)
-    val textMuted = token("text", "muted") ?: pair(0xffafc0bb, 0xff435e56)
-    val textSubtle = token("text", "muted") ?: pair(0xff9fb3ac, 0xff4d665e)
-    val accent = token("roles", "accent") ?: pair(0xffbcee91, 0xff155f3d)
-    val onAccent = when {
-        accent == pair(0xffbcee91, 0xff155f3d) -> pair(0xff142b1a, 0xffffffff)
-        accent.luminance() > .179f -> Color.Black
-        else -> Color.White
-    }
-    val accentWash = token("surfaces", "selected") ?: pair(0xff263f30, 0xffdef1e4)
-    val hueGreen = pair(0xff77e4b7, 0xff006045)
-    val hueBlue = pair(0xff92c7ff, 0xff174e90)
-    val huePurple = pair(0xffcbb6ff, 0xff60349b)
-    val hueGold = pair(0xffffd08a, 0xff754400)
-    val hueRose = pair(0xffffacb7, 0xff9e2341)
-    val hueCyan = pair(0xff7ddfe8, 0xff005e68)
-    val huePeach = pair(0xffffba92, 0xff903708)
+    val textStrong = token("text", "strong") ?: pair(0xffffffff, 0xff0d241e)
+    val text = token("text", "default") ?: pair(0xffeef3f1, 0xff1a352e)
+    val textBody = text
+    val textMuted = token("text", "muted") ?: pair(0xffa5b7b1, 0xff425c54)
+    val textSubtle = textMuted
+    val accent = token("roles", "accent") ?: pair(0xff55d39a, 0xff0d6b4f)
+    val onAccent = ink(accent)
+    val accentWash = surfaceSelected
+    val hueGreen = pair(0xff55d39a, 0xff0d6b4f)
+    val hueBlue = pair(0xff7ec8ff, 0xff165c96)
+    val huePurple = pair(0xffc7a6ff, 0xff593b9c)
+    val hueGold = pair(0xfff5c469, 0xff8c5206)
+    val hueRose = pair(0xffff8fb1, 0xff9c2855)
+    val hueCyan = pair(0xff63e0d8, 0xff0c6770)
+    val huePeach = pair(0xffffb38a, 0xff9e4816)
     val success = token("roles", "positive") ?: hueGreen
     val warning = token("roles", "warning") ?: hueGold
-    val danger = token("roles", "danger") ?: hueRose
+    val danger = token("roles", "danger") ?: pair(0xffff8c8c, 0xffa62b2b)
     val ai = token("roles", "ai") ?: huePurple
-    val info = token("roles", "info") ?: hueCyan
+    val info = token("roles", "info") ?: hueBlue
     val palette = (overrides?.obj("roles")?.get("category_palette") as? JsonArray)
         ?.takeIf { it.size in 4..12 }?.map { color((it as? JsonPrimitive)?.contentOrNull) }
         ?.takeIf { null !in it }?.filterNotNull()
-        ?: listOf(hueGreen, hueBlue, huePurple, hueGold, hueRose, hueCyan, huePeach)
+        ?: listOf(hueBlue, huePurple, huePeach, hueGreen, hueRose, hueCyan, hueGold)
     val tintFill = if (light) .09f else .13f
     val tintBorder = if (light) .30f else .34f
     val markBg = pair(0xffffe197, 0xffffdc7a)
@@ -99,13 +98,43 @@ object HomeCoreSpace {
 
 enum class MobileNav { BAR, PILL, DRAWER }
 
+enum class IntentStyle(val key: String, val fallback: String) {
+    Primary("primary", "solid"), Positive("positive", "tinted"), DangerMild("danger_mild", "outline")
+}
+
+private fun ink(tone: Color) = if (tone.luminance() > .179f) Color.Black else Color.White
+
+@Composable
+fun ActionButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+                 intent: IntentStyle = IntentStyle.Primary, content: @Composable RowScope.() -> Unit) {
+    val skin = LocalSkin.current
+    val tone = when (intent) {
+        IntentStyle.Primary -> skin.colors.accent
+        IntentStyle.Positive -> skin.colors.success
+        IntentStyle.DangerMild -> skin.colors.danger
+    }
+    val style = skin.emphasis(intent)
+    val fill = when (style) {
+        "solid" -> tone
+        "tinted" -> tone.copy(alpha = .14f)
+        else -> Color.Transparent
+    }
+    Button(onClick, modifier, enabled = enabled, shape = MaterialTheme.shapes.small,
+        colors = ButtonDefaults.buttonColors(containerColor = fill,
+            contentColor = if (style == "solid") ink(tone) else tone),
+        border = if (style == "outline") BorderStroke(1.dp, tone) else null, content = content)
+}
+
 class HomeCoreSkin(
     val light: Boolean = false,
     val colors: HomeCoreColors = HomeCoreColors(light),
     val mobileNav: MobileNav = MobileNav.BAR,
     density: String? = null,
     private val radius: String? = null,
+    private val actions: JsonObject? = null,
 ) {
+    fun emphasis(intent: IntentStyle) = actions?.obj(intent.key)?.string("emphasis")
+        ?.takeIf { it in setOf("solid", "tinted", "outline", "ghost") } ?: intent.fallback
     val gap = when (density) {
         "compact" -> HomeCoreSpace.s2
         "comfortable" -> HomeCoreSpace.s4
@@ -126,7 +155,8 @@ object SkinParser {
         val skin = (active?.obj("manifest") ?: active)?.takeIf {
             it.string("schema_version") in listOf(null, "1")
         }
-        val light = (manifest.string("active_scheme") ?: skin?.string("default_scheme")) == "light"
+        val light = (manifest.string("active_scheme") ?: skin?.string("default_scheme")) == "light" &&
+            skin?.obj("schemes")?.obj("light") != null
         val scheme = skin?.obj("schemes")?.obj(if (light) "light" else "dark")
         val layout = skin?.obj("layout")
         val nav = when (layout?.string("mobile_nav")) {
@@ -135,7 +165,7 @@ object SkinParser {
             else -> MobileNav.BAR
         }
         return HomeCoreSkin(light, HomeCoreColors(light, scheme), nav,
-            layout?.string("density"), skin?.obj("shape")?.string("radius_profile"))
+            layout?.string("density"), skin?.obj("shape")?.string("radius_profile"), skin?.obj("actions"))
     }
 }
 

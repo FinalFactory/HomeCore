@@ -108,6 +108,29 @@ export function Hit({ text = '', q }: { text?: string; q: string }) {
   return parts.map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : p));
 }
 
+export function Appointment({ payload }: Pick<ApprovalItem, 'payload'>) {
+  function field(key: string) {
+    const value = payload?.[key];
+    return typeof value === 'string' && value.trim() ? value : 'Not specified';
+  }
+  function time(key: string) {
+    const iso = field(key);
+    return Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleString() : iso;
+  }
+  return (
+    <dl className="appointment">
+      <dt>Title</dt>
+      <dd>{field('title')}</dd>
+      <dt>Starts</dt>
+      <dd>{time('start_iso')}</dd>
+      <dt>Ends</dt>
+      <dd>{time('end_iso')}</dd>
+      <dt>Location</dt>
+      <dd>{field('location')}</dd>
+    </dl>
+  );
+}
+
 export function Queue({
   items,
   refresh,
@@ -141,6 +164,7 @@ export function Queue({
           <div className="grow">
             <b>{a.title}</b>
             <small>{a.description}</small>
+            {a.action_type === 'calendar.create_event' && <Appointment payload={a.payload} />}
             <small>
               {a.module_id} · {a.action_type}
             </small>

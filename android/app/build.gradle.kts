@@ -6,6 +6,18 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
+fun releaseCode(version: String): Int {
+    require(version.matches(Regex("""(0|[1-9]\d{0,5})\.(0|[1-9]\d?)\.(0|[1-9]\d?)"""))) {
+        "Expected MAJOR.MINOR.PATCH with minor and patch in 0..99"
+    }
+    val (major, minor, patch) = version.split('.').map(String::toLong)
+    val code = major * 10_000 + minor * 100 + patch
+    require(code in 1..2_100_000_000L) { "Version code outside Android range" }
+    return code.toInt()
+}
+
 android {
     namespace = "de.homecore.app"
     compileSdk = 35
@@ -15,8 +27,9 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = providers.gradleProperty("versionCode").orElse("1").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("0.1.0").get()
+        val version = providers.gradleProperty("versionName").orElse("0.1.0").get()
+        versionName = version
+        versionCode = releaseCode(version)
     }
     signingConfigs {
         System.getenv("ANDROID_KEYSTORE_PATH")?.let { path ->
@@ -30,6 +43,8 @@ android {
     }
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.findByName("production")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

@@ -1277,7 +1277,7 @@ button.star {
   padding: 9px 18px;
 }
 .field {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-strong);
   padding: 7px 0;
   gap: 7px;
 }
@@ -1316,9 +1316,16 @@ button.star {
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-snug);
   padding: var(--space-3) 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-strong);
 }
-/* Sender authentication: pass state in the success hue, route in neutral. */
+.appointment {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+.appointment dt { color: var(--text-muted); }
+.appointment dd { margin: 0; }
 .writer .verified {
   margin: 3px 0 3px 48px;
   gap: 6px;
@@ -1522,7 +1529,7 @@ blockquote {
 .act-secondary {
   background: var(--act-secondary-bg, transparent);
   color: var(--act-secondary-fg, var(--text));
-  border: 1px solid var(--act-secondary-border, transparent);
+  border: 1px solid var(--act-secondary-border, var(--border-strong));
   border-radius: var(--act-secondary-radius, var(--radius-sm));
   font-weight: var(--act-secondary-weight, 600);
 }
@@ -1599,7 +1606,8 @@ button[class*='act-']:focus-visible {
 .writer textarea {
   display: block;
   background: transparent;
-  border: none;
+  border: 1px solid var(--border-strong);
+  padding-inline: var(--space-2);
   resize: vertical;
 }
 .writer .subject,
@@ -1673,6 +1681,9 @@ button[class*='act-']:focus-visible {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
   gap: var(--space-3);
+}
+button.card {
+  border-color: var(--border-strong);
 }
 .choices button {
   padding: 10px var(--space-3);

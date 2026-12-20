@@ -19,8 +19,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, type Enrichment, type MailAccount, type MailMessage } from '../api';
+import { providerLabel } from '../client';
 import { hue } from '../skin';
-import { Hit, Sheet, tone, useAction, useResource } from './shared';
+import { Appointment, Hit, Sheet, tone, useAction, useResource } from './shared';
 import { Composer } from './Composer';
 
 const folders = { Inbox, Starred: Star, Archived: Archive, Sent: Send, All: Mail };
@@ -30,7 +31,6 @@ type Props = {
   rev: number;
   refresh: () => void;
   initial?: string;
-  enriched: Record<string, Enrichment>;
 };
 const time = (s: string) =>
   new Date(s).toLocaleString(undefined, {
@@ -56,13 +56,13 @@ function Address({ m, q, color }: { m: MailMessage; q: string; color: string }) 
   );
 }
 
-export function InboxView({ accounts, accountsError, rev, refresh, initial, enriched }: Props) {
+export function InboxView({ accounts, accountsError, rev, refresh, initial }: Props) {
   const [folder, setFolder] = useState<keyof typeof folders>(initial ? 'All' : 'Inbox');
   const [account, setAccount] = useState('');
   const [query, setQuery] = useState('');
   const [selected, select] = useState(initial);
   const [reply, setReply] = useState<MailMessage>();
-  const [dialog, show] = useState<'new' | 'reply' | 'add' | 'settings' | 'filters'>();
+  const [dialog, show] = useState<'new' | 'reply' | 'all' | 'add' | 'settings' | 'filters'>();
   const [sent, setSent] = useState(false);
   const { busy, run, error } = useAction();
   const q = query.trim();
@@ -303,6 +303,15 @@ export function InboxView({ accounts, accountsError, rev, refresh, initial, enri
                   <Reply />
                   Reply
                 </button>
+                <button
+                  className="act-secondary"
+                  onClick={() => {
+                    setReply(m);
+                    show('all');
+                  }}
+                >
+                  Reply all
+                </button>
               </>
             )}
           </div>
@@ -329,7 +338,21 @@ export function InboxView({ accounts, accountsError, rev, refresh, initial, enri
               </div>
               <Address m={m} color={color(m.account_id)} q={q} />
               {m.cc_addrs?.length ? <small className="clip">Cc · {m.cc_addrs.join(', ')}</small> : null}
-              {m.folder !== 'SENT' && <EnrichmentCard message={m} live={enriched[m.id]} />}
+              {m.auth_results && (
+                <small>
+                  {(['spf', 'dkim', 'dmarc'] as const)
+                    .map((key) => {
+                      const value = m.auth_results?.[key];
+                      return (
+                        key.toUpperCase() +
+                        ' ' +
+                        (value === true ? 'pass' : value === false ? 'fail' : value || 'unknown')
+                      );
+                    })
+                    .join(' · ')}
+                </small>
+              )}
+              {m.folder !== 'SENT' && <EnrichmentCard key={m.id} message={m} />}
               <div className="body">
                 <Hit text={m.body_plain || m.snippet} q={q} />
               </div>
@@ -386,11 +409,12 @@ export function InboxView({ accounts, accountsError, rev, refresh, initial, enri
           </button>
         </Sheet>
       )}
-      {(dialog === 'new' || dialog === 'reply') && (
+      {(dialog === 'new' || dialog === 'reply' || dialog === 'all') && (
         <Composer
           accounts={accounts.filter((a) => a.enabled)}
           account={account}
-          reply={dialog === 'reply' ? reply : undefined}
+          reply={dialog === 'new' ? undefined : reply}
+          replyAll={dialog === 'all'}
           close={close}
           sent={() => {
             setSent(true);
@@ -408,17 +432,18 @@ export function InboxView({ accounts, accountsError, rev, refresh, initial, enri
   );
 }
 
-function EnrichmentCard({ message, live }: { message: MailMessage; live?: Enrichment }) {
+function EnrichmentCard({ message }: { message: MailMessage }) {
   const [result, set] = useState<Enrichment>();
   const { run, busy, error } = useAction();
-  const status = useResource('sorter', api.sorter);
-  const data = live ?? result ?? message.enrichment;
-  const local = status.data?.provider === 'ollama';
+  const data = result ?? message.enrichment;
   return (
     <section className="llm">
       <div className="row purple">
         <Sparkles />
-        <b>{status.data && !local ? 'LLM Sorter · ' + status.data.provider : 'Local LLM'}</b>
+        <b>
+          {providerLabel(data?.provider)}
+          {data?.model && ` · ${data.model}`}
+        </b>
         {data?.category && (
           <span className="chip end" style={tone('var(--ai)')}>
             {data.category}
@@ -430,6 +455,7 @@ function EnrichmentCard({ message, live }: { message: MailMessage; live?: Enrich
       ) : data ? (
         <>
           <p>{data.summary}</p>
+          {data.extracted?.appointment && <Appointment payload={data.extracted.appointment} />}
           {data.extracted?.tracking_number && (
             <code>
               {data.extracted.carrier} {data.extracted.tracking_number}
@@ -438,18 +464,16 @@ function EnrichmentCard({ message, live }: { message: MailMessage; live?: Enrich
           {data.extracted?.invoice_amount != null && <small>Amount · {data.extracted.invoice_amount}</small>}
         </>
       ) : (
-        <p>{status.error ? 'Sorter unavailable.' : 'No enrichment yet.'}</p>
+        <p>No enrichment yet.</p>
       )}
       {error}
-      {local && !data && (
-        <button
-          className="link"
-          disabled={busy}
-          onClick={() => run(async () => set(await api.classify(message)))}
-        >
-          {busy ? 'Summarizing…' : 'Summarize locally'}
-        </button>
-      )}
+      <button
+        className="link"
+        disabled={busy}
+        onClick={() => run(async () => set(await api.classify(message)))}
+      >
+        {busy ? 'Analyzing…' : 'Re-analyze'}
+      </button>
     </section>
   );
 }

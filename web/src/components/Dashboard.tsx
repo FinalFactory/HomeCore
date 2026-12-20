@@ -22,7 +22,7 @@ import {
   type User,
 } from '../api';
 import { hue, type Scheme, type SkinManifest } from '../skin';
-import type { Page } from '../App';
+import type { Page } from '../client';
 import { Queue, Sheet, tone, useAction, useResource } from './shared';
 import { Landscape } from './Landscape';
 
@@ -46,7 +46,7 @@ export function Picker({
           {(['dark', 'light'] as const).map((mode) => (
             <button
               key={mode}
-              disabled={busy || !skin.schemes[mode]}
+              disabled={busy || !skin?.schemes?.[mode]}
               className={scheme === mode ? 'active' : ''}
               onClick={() => choose(skin, mode)}
             >
@@ -67,14 +67,16 @@ export function Picker({
       </div>
       <div className="choices">
         {skins.map((s) => {
+          if (!s?.schemes || !s.layout?.nav_position) return null;
           const mode = s.schemes[scheme] ? scheme : s.default_scheme;
-          const colors = s.schemes[mode]!;
+          const colors = s.schemes[mode];
+          if (!colors?.surfaces || !colors.roles || !colors.borders) return null;
           return (
             <button
               key={s.id}
               disabled={busy}
               className="card"
-              aria-pressed={s.id === skin.id}
+              aria-pressed={s.id === skin?.id}
               onClick={() => choose(s, mode)}
             >
               <span
@@ -91,7 +93,7 @@ export function Picker({
                   {!s.schemes.light ? ' · dark only' : ''}
                 </small>
               </span>
-              {s.id === skin.id && <Check />}
+              {s.id === skin?.id && <Check />}
             </button>
           );
         })}
@@ -167,18 +169,18 @@ interface Props {
   picker: ReactNode;
   go: (page: Page) => void;
   rev: number;
+  calendarRev: number;
   refresh: () => void;
 }
-export function Dashboard({ user, modules, items, accounts, picker, go, rev, refresh }: Props) {
-  const [inspect, setInspect] = useState<ModuleRecord>();
+export function Dashboard({ user, modules, items, accounts, picker, go, rev, calendarRev, refresh }: Props) {
   const network = useResource('network', api.network, rev);
-  const calendar = useResource('today', api.events, rev);
   const now = new Date();
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const to = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const calendar = useResource(from.toISOString(), (signal) => api.events(from, to, signal), calendarRev);
   const unread = accounts?.reduce((n, a) => n + a.unread_count, 0);
   const healthy = modules.filter((m) => m.healthy).length;
-  const events = calendar.data?.events.filter(
-    (e) => new Date(e.start_iso).toDateString() === now.toDateString(),
-  ).length;
+  const events = calendar.data?.events.length;
   const stats = [
     { Icon: Mail, n: accounts?.length, label: 'Mail accounts', action: () => go('Mail') },
     { Icon: Inbox, n: unread, label: 'Unread messages', action: () => go('Mail') },
@@ -186,13 +188,13 @@ export function Dashboard({ user, modules, items, accounts, picker, go, rev, ref
       Icon: Box,
       n: healthy + ' / ' + modules.length,
       label: 'Healthy modules',
-      action: () => document.getElementById('modules')?.scrollIntoView(),
+      action: () => go('Modules'),
     },
     {
       Icon: ShieldCheck,
       n: items.filter((i) => i.status === 'pending').length,
       label: 'Pending approvals',
-      action: () => document.getElementById('queue')?.scrollIntoView(),
+      action: () => go('Approvals'),
     },
   ];
   return (
@@ -259,6 +261,17 @@ export function Dashboard({ user, modules, items, accounts, picker, go, rev, ref
           </div>
         </section>
       </div>
+      <Modules modules={modules} refresh={refresh} />
+      {picker}
+    </div>
+  );
+}
+
+export function Modules({ modules, refresh }: Pick<Props, 'modules' | 'refresh'>) {
+  const [inspect, setInspect] = useState<ModuleRecord>();
+  const healthy = modules.filter((m) => m.healthy).length;
+  return (
+    <>
       <section id="modules">
         <div className="row heading wrap">
           <h2>Modules & permissions</h2>
@@ -307,8 +320,7 @@ export function Dashboard({ user, modules, items, accounts, picker, go, rev, ref
         </div>
         {!modules.length && <p>No modules registered.</p>}
       </section>
-      {picker}
       {inspect && <Inspector m={inspect} close={() => setInspect(undefined)} refresh={refresh} />}
-    </div>
+    </>
   );
 }

@@ -7,6 +7,8 @@ import org.junit.Test
 
 class DeepLinkParserTest {
     @Test fun routesOnlyKnownDestinations() {
+        assertEquals(Destination.Calendar("a-123"), DeepLinkParser.parse("homecore://calendar/event/a-123"))
+        assertNull(DeepLinkParser.parse("homecore://calendar/event/a%2Fb"))
         assertEquals(Destination.Mail("a-123"), DeepLinkParser.parse("homecore://mail/msg/a-123"))
         assertEquals(Destination.Approvals(), DeepLinkParser.parse("homecore://approvals"))
         assertEquals(Destination.Approvals("42"), DeepLinkParser.parse("homecore://approvals/42"))

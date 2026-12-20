@@ -16,16 +16,15 @@ jobs:
       run:
         working-directory: android
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
 
   release:
@@ -38,16 +37,15 @@ jobs:
       run:
         working-directory: android
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - uses: gradle/actions/setup-gradle@v4
       - name: Assemble and verify APK
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -58,35 +56,21 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           version="${GITHUB_REF_NAME#android-v}"
-          file=app-release-unsigned.apk
-          suffix=-unsigned
-          if [[ -n "$KEYSTORE$ANDROID_KEYSTORE_PASSWORD$ANDROID_KEY_ALIAS$ANDROID_KEY_PASSWORD" ]]; then
-            : "${KEYSTORE:?}" "${ANDROID_KEYSTORE_PASSWORD:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_KEY_PASSWORD:?}"
-            umask 077
-            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/homecore.jks"
-            trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
-            printf '%s' "$KEYSTORE" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
-            unset KEYSTORE
-            file=app-release.apk
-            suffix=
-          fi
-          ./gradlew --no-daemon assembleRelease -PversionCode="$GITHUB_RUN_NUMBER" -PversionName="$version"
-          asset="HomeCore-$version$suffix.apk"
-          cp "app/build/outputs/apk/release/$file" "$asset"
-          if [[ -z "$suffix" ]]; then
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$asset"
-          fi
-          echo "ASSET=$asset" >> "$GITHUB_ENV"
+          : "${KEYSTORE:?}" "${ANDROID_KEYSTORE_PASSWORD:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_KEY_PASSWORD:?}"
+          umask 077
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/homecore.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          unset KEYSTORE
+          ./gradlew --no-daemon assembleRelease -PversionName="$version"
+          asset="HomeCore-$version.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$asset"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$asset"
+          echo "ASSET=android/$asset" >> "$GITHUB_ENV"
       - name: Publish Obtainium asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          options=()
-          if [[ "$ASSET" == *-unsigned.apk ]]; then
-            options+=(--prerelease --notes "Unsigned development APK. Sign locally before installation.")
-          else
-            options+=(--generate-notes)
-          fi
-          gh release create "$GITHUB_REF_NAME" "$ASSET" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "HomeCore $GITHUB_REF_NAME" "${options[@]}"
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          name: HomeCore ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: ${{ env.ASSET }}

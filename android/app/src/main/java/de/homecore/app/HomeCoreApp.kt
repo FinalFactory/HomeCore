@@ -45,7 +45,7 @@ fun HomeCoreApp(app: HomeCore, session: Session?, destination: Destination?, con
         var skin by remember { mutableStateOf(HomeCoreSkin()) }
         var modules by remember { mutableStateOf(emptyList<Module>()) }
         var offline by remember { mutableStateOf(false) }
-        var expired by remember { mutableStateOf(false) }
+        val expired by session.expired.collectAsStateWithLifecycle()
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         LaunchedEffect(lifecycle) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -60,13 +60,15 @@ fun HomeCoreApp(app: HomeCore, session: Session?, destination: Destination?, con
                     delay(200)
                     coroutineScope {
                         launch {
-                            attempt({ offline = true; expired = it is HttpFailure && it.status == 401 }) {
+                            attempt({
+                                offline = true
+                                if (it is HttpFailure && it.status == 401) session.expired.value = true
+                            }) {
                                 val manifest = session.api.manifest()
                                 skin = SkinParser.parse(manifest)
                                 modules = wire.decodeFromJsonElement<List<Module>>(manifest.getValue("nav"))
                                     .filter { it.id != "core.mail" && session.api.origin.moduleUrl(it.path) != null }
                                 offline = false
-                                expired = false
                             }
                         }
                         launch { attempt({ offline = true }) { session.approvals() } }
@@ -93,6 +95,10 @@ fun HomeCoreApp(app: HomeCore, session: Session?, destination: Destination?, con
             }
             LaunchedEffect(destination) {
                 when (destination) {
+                    is Destination.Calendar -> {
+                        select(Tab.Modules)
+                        module = Module("core.calendar", "Calendar", "/calendar?event=${destination.id}")
+                    }
                     is Destination.Mail -> { select(Tab.Mail); message = destination.id }
                     is Destination.Approvals -> { select(Tab.Approvals); approval = destination.id }
                     null -> return@LaunchedEffect
@@ -138,7 +144,7 @@ fun HomeCoreApp(app: HomeCore, session: Session?, destination: Destination?, con
                             IconButton({ scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Navigation") }
                             Text(label(tab), style = HomeCoreType.title)
                         }
-                        if (offline) TextButton({
+                        if (offline || expired) TextButton({
                             if (expired) app.logout() else session.refresh.update { it + 1 }
                         }) { Text(if (expired) "Session expired · Sign out" else "Offline · Retry") }
                         when (tab) {
@@ -147,7 +153,9 @@ fun HomeCoreApp(app: HomeCore, session: Session?, destination: Destination?, con
                             Tab.Modules -> {
                                 val active = module
                                 if (active == null) ModulesScreen(app, session, modules) { module = it }
-                                else ModuleWebViewScreen(session, active) { module = null }
+                                else key(active.path) {
+                                    ModuleWebViewScreen(session, active) { module = null }
+                                }
                             }
                         }
                     }

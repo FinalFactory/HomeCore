@@ -2,6 +2,12 @@ package de.homecore.app.ui.screens
 
 import android.annotation.SuppressLint
 import android.webkit.*
+import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.core.net.toUri
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,8 +33,30 @@ fun ModuleWebViewScreen(session: Session, module: Module, back: () -> Unit) {
         TextButton({ error = false }) { Text("Could not open this module · Retry") }
         return
     }
+    val context = LocalContext.current
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var external by remember { mutableStateOf<okhttp3.HttpUrl?>(null) }
+    BackHandler(enabled = canGoBack) { webView?.goBack() }
+    external?.let { link ->
+        AlertDialog(onDismissRequest = { external = null },
+            title = { Text("Open in browser?") },
+            text = { Text(link.toString()) },
+            confirmButton = {
+                TextButton({
+                    external = null
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, link.toString().toUri()))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "No browser installed", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Open in browser") }
+            },
+            dismissButton = { TextButton({ external = null }) { Text("Cancel") } })
+    }
     AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
         WebView(context).apply {
+            webView = this
             settings.apply {
                 allowFileAccess = false
                 allowContentAccess = false
@@ -40,7 +68,15 @@ fun ModuleWebViewScreen(session: Session, module: Module, back: () -> Unit) {
             webViewClient = object : WebViewClient() {
                 private fun blocked(request: WebResourceRequest) =
                     request.url.toString().toHttpUrlOrNull()?.sameOrigin(origin) != true
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = blocked(request)
+                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                    canGoBack = view.canGoBack()
+                }
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (!blocked(request)) return false
+                    if (request.isForMainFrame) external = request.url.toString().toHttpUrlOrNull()
+                        ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
+                    return true
+                }
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                     if (blocked(request)) WebResourceResponse("text/plain", "UTF-8", null) else null
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
@@ -52,10 +88,14 @@ fun ModuleWebViewScreen(session: Session, module: Module, back: () -> Unit) {
             }
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
             CookieManager.getInstance().setCookie(origin.toString(), session.cookie) { accepted ->
-                if (accepted) loadUrl(url.toString()) else error = true
+                if (webView === this) {
+                    if (accepted) loadUrl(url.toString()) else error = true
+                }
             }
         }
     }, onRelease = {
+        webView = null
+        canGoBack = false
         it.stopLoading()
         it.clearCache(true)
         it.destroy()
