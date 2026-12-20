@@ -44,20 +44,38 @@
         </article>
       </section>
       <section class="stack" id="settings" hidden>
-        <div id="accounts" class="stack"></div>
+        <section class="card stack">
+          <div class="row between">
+            <div>
+              <h2>Mail providers</h2>
+              <small
+                >Define each mail server once as a template, then add accounts
+                quickly without re-entering host or port settings.</small
+              >
+            </div>
+            <button type="button" class="primary" id="newProviderBtn">
+              ＋ Add provider
+            </button>
+          </div>
+          <div id="providers" class="stack"></div>
+        </section>
+
         <form id="account" class="card">
-          <h2>Add account</h2>
+          <div class="row between">
+            <h2>Add account</h2>
+            <button type="button" id="quickNewProvider">＋ New provider</button>
+          </div>
           <div class="pair">
             <label
-              >Provider<select name="provider">
-                <option value="gmail">Gmail</option>
-                <option value="custom">Custom IMAP + SMTP</option>
-              </select></label
-            >
+              >Provider<select name="provider_id" required></select
+            ></label>
             <label
-              >Account label<input name="label" placeholder="Personal"
+              >Account label<input
+                name="label"
+                placeholder="Defaults to email address"
             /></label>
           </div>
+          <div id="providerSummary" class="provider-summary" hidden></div>
           <div class="pair">
             <label
               >Email address<input
@@ -65,6 +83,7 @@
                 type="email"
                 required
                 autocomplete="off"
+                placeholder="name@example.com"
             /></label>
             <label
               >Password or app password<input
@@ -74,32 +93,97 @@
                 required
             /></label>
           </div>
-          <small id="gmail"
-            >Use a Google app password. IMAP and SMTP hosts are filled in
-            automatically.</small
-          >
-          <fieldset id="custom" class="stack" hidden disabled>
-            <label
-              >Username<input
+          <div class="pair">
+            <label id="usernameRow" hidden
+              >Login username<input
                 name="username"
-                placeholder="Defaults to email address"
+                autocomplete="off"
+                placeholder="Account login username"
             /></label>
-            <div class="pair">
-              <label
-                >IMAP host · TLS 993<input name="imap_host" required /></label
-              ><label>SMTP host<input name="smtp_host" required /></label>
-            </div>
-            <label
-              >SMTP port<select name="smtp_port">
-                <option value="465">465 · TLS</option>
-                <option value="587">587 · STARTTLS</option>
-              </select></label
-            >
-          </fieldset>
+            <label class="color-field"
+              >Badge color<input name="color" type="color" value="#3b82f6"
+            /></label>
+          </div>
           <button class="primary">Add account</button>
         </form>
+
+        <section class="stack">
+          <h2>Connected accounts</h2>
+          <div id="accounts" class="stack"></div>
+        </section>
       </section>
     </main>
+
+    <dialog id="providerDialog">
+      <form id="providerForm">
+        <div class="row between">
+          <h2 id="providerDialogTitle">Add mail provider</h2>
+          <button type="button" data-close>Cancel</button>
+        </div>
+        <small id="providerEditNote" hidden></small>
+        <label
+          >Provider name<input
+            name="name"
+            required
+            maxlength="80"
+            placeholder="e.g. My Mailserver, Fastmail, Mailbox.org"
+        /></label>
+        <div class="pair">
+          <label
+            >IMAP host<input
+              name="imap_host"
+              required
+              placeholder="mail.example.com"
+          /></label>
+          <label
+            >IMAP port<select name="imap_port">
+              <option value="993">993 · TLS</option>
+            </select></label
+          >
+        </div>
+        <div class="pair">
+          <label
+            >SMTP host<input
+              name="smtp_host"
+              required
+              placeholder="mail.example.com"
+          /></label>
+          <label
+            >SMTP port<select name="smtp_port">
+              <option value="465">465 · TLS</option>
+              <option value="587">587 · STARTTLS</option>
+            </select></label
+          >
+        </div>
+        <div class="pair">
+          <label
+            >Default sync mode<select name="default_sync_mode">
+              <option value="two_way">Two-way sync</option>
+              <option value="two_way_keep_archive">
+                Two-way (keep local archive)
+              </option>
+              <option value="pull_only">Pull only</option>
+              <option value="pull_and_delete">Pull &amp; delete on server</option>
+            </select></label
+          >
+          <label
+            >Login username format<select name="username_mode">
+              <option value="email">Full email address</option>
+              <option value="local_part">Prefix before @</option>
+              <option value="manual">Custom per account</option>
+            </select></label
+          >
+        </div>
+        <label
+          >Helper note (optional)<input
+            name="auth_hint"
+            maxlength="240"
+            placeholder="e.g. Use an app password or mailbox password"
+        /></label>
+        <button class="primary" id="providerSaveBtn">Save provider</button>
+      </form>
+    </dialog>
+
     <dialog id="composer">
       <form id="send">
         <div class="row between">

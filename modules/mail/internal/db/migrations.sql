@@ -113,3 +113,29 @@ CREATE TABLE IF NOT EXISTS mail_ingest_failures (
     quarantined_at TIMESTAMPTZ,
     PRIMARY KEY (account_id,uidvalidity,imap_uid)
 );
+
+CREATE TABLE IF NOT EXISTS mail_providers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    imap_host TEXT NOT NULL,
+    imap_port INTEGER NOT NULL DEFAULT 993,
+    smtp_host TEXT NOT NULL,
+    smtp_port INTEGER NOT NULL DEFAULT 465,
+    default_sync_mode TEXT NOT NULL DEFAULT 'two_way', -- two_way | two_way_keep_archive | pull_only | pull_and_delete
+    username_mode TEXT NOT NULL DEFAULT 'email',       -- email | local_part | manual
+    auth_hint TEXT NOT NULL DEFAULT '',
+    builtin BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mail_providers_name_lower ON mail_providers (lower(name));
+
+INSERT INTO mail_providers (id, name, imap_host, imap_port, smtp_host, smtp_port, default_sync_mode, username_mode, auth_hint, builtin)
+VALUES ('gmail', 'Gmail', 'imap.gmail.com', 993, 'smtp.gmail.com', 465, 'two_way', 'email', 'Use a Google App Password (16 characters).', TRUE)
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE mail_accounts
+    ADD COLUMN IF NOT EXISTS provider_id TEXT REFERENCES mail_providers(id) ON DELETE SET NULL;
+
+UPDATE mail_accounts
+SET provider_id = 'gmail'
+WHERE provider_id IS NULL AND (provider = 'gmail' OR lower(imap_host) = 'imap.gmail.com');

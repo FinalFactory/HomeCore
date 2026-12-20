@@ -45,6 +45,15 @@ type Account struct {
 	Provider                            string
 }
 
+type workerConfig struct {
+	IMAPHost    string
+	IMAPPort    int
+	Username    string
+	PasswordEnc string
+	SyncMode    string
+	Provider    string
+}
+
 type Manager struct {
 	rootCtx     context.Context
 	cancel      context.CancelFunc
@@ -62,6 +71,7 @@ type Manager struct {
 	mu      sync.Mutex
 	workers map[string]context.CancelFunc
 	trigger map[string]chan struct{}
+	configs map[string]workerConfig
 }
 
 func NewManager(rootCtx context.Context, db *pgxpool.Pool, box *crypto.Box, js nats.JetStreamContext, blobDir string) *Manager {
@@ -78,6 +88,7 @@ func NewManager(rootCtx context.Context, db *pgxpool.Pool, box *crypto.Box, js n
 		sanitizer: bluemonday.UGCPolicy(),
 		workers:   make(map[string]context.CancelFunc),
 		trigger:   make(map[string]chan struct{}),
+		configs:   make(map[string]workerConfig),
 	}
 	m.run = m.runWorker
 	if js != nil {
@@ -119,10 +130,13 @@ func (m *Manager) Reconcile(queryCtx context.Context) error {
 		return context.Canceled
 	}
 	for id, cancel := range m.workers {
-		if _, ok := active[id]; !ok {
+		acc, ok := active[id]
+		cfg := workerConfig{acc.IMAPHost, acc.IMAPPort, acc.Username, acc.PasswordEnc, acc.SyncMode, acc.Provider}
+		if !ok || m.configs[id] != cfg {
 			cancel()
 			delete(m.workers, id)
 			delete(m.trigger, id)
+			delete(m.configs, id)
 		}
 	}
 	for id, acc := range active {
@@ -131,6 +145,7 @@ func (m *Manager) Reconcile(queryCtx context.Context) error {
 			ch := make(chan struct{}, 1)
 			m.workers[id] = cancel
 			m.trigger[id] = ch
+			m.configs[id] = workerConfig{acc.IMAPHost, acc.IMAPPort, acc.Username, acc.PasswordEnc, acc.SyncMode, acc.Provider}
 			m.wg.Go(func() { m.run(wctx, acc, ch) })
 		}
 	}

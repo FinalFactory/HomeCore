@@ -36,6 +36,10 @@ func (s *Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	moduleui.Mount(mux, ui.Assets)
 	mux.HandleFunc("GET /widget", s.widget)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /providers", s.handleListProviders)
+	mux.HandleFunc("POST /providers", s.handleCreateProvider)
+	mux.HandleFunc("PUT /providers/{id}", s.handleUpdateProvider)
+	mux.HandleFunc("DELETE /providers/{id}", s.handleDeleteProvider)
 	mux.HandleFunc("GET /accounts", s.handleListAccounts)
 	mux.HandleFunc("POST /accounts", s.handleCreateAccount)
 	mux.HandleFunc("DELETE /accounts/{id}", s.handleDeleteAccount)
@@ -75,6 +79,7 @@ type accountDTO struct {
 	EmailAddress string     `json:"email_address"`
 	Color        string     `json:"color"`
 	Provider     string     `json:"provider"`
+	ProviderID   *string    `json:"provider_id,omitempty"`
 	IMAPHost     string     `json:"imap_host"`
 	IMAPPort     int        `json:"imap_port"`
 	SMTPHost     string     `json:"smtp_host"`
@@ -89,7 +94,7 @@ type accountDTO struct {
 
 func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.Query(r.Context(), `
-		SELECT a.id, a.label, a.email_address, a.color, a.provider,
+		SELECT a.id, a.label, a.email_address, a.color, a.provider, a.provider_id,
 		       a.imap_host, a.imap_port, a.smtp_host, a.smtp_port,
 		       a.username, a.sync_mode, a.enabled, a.last_sync_at, a.last_error,
 		       COALESCE((SELECT COUNT(*) FROM mail_messages m WHERE m.account_id = a.id AND m.is_read = FALSE AND m.is_deleted = FALSE AND m.is_archived = FALSE), 0)
@@ -103,7 +108,7 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	out := make([]accountDTO, 0)
 	for rows.Next() {
 		a := accountDTO{SupportsBcc: true}
-		if err := rows.Scan(&a.ID, &a.Label, &a.EmailAddress, &a.Color, &a.Provider,
+		if err := rows.Scan(&a.ID, &a.Label, &a.EmailAddress, &a.Color, &a.Provider, &a.ProviderID,
 			&a.IMAPHost, &a.IMAPPort, &a.SMTPHost, &a.SMTPPort,
 			&a.Username, &a.SyncMode, &a.Enabled, &a.LastSyncAt, &a.LastError, &a.UnreadCount); err == nil {
 			out = append(out, a)
@@ -122,6 +127,7 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		EmailAddress string `json:"email_address"`
 		Color        string `json:"color"`
 		Provider     string `json:"provider"`
+		ProviderID   string `json:"provider_id"`
 		IMAPHost     string `json:"imap_host"`
 		IMAPPort     int    `json:"imap_port"`
 		SMTPHost     string `json:"smtp_host"`
@@ -135,20 +141,58 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.EmailAddress = strings.TrimSpace(req.EmailAddress)
+	req.ProviderID = strings.TrimSpace(req.ProviderID)
+	req.Username = strings.TrimSpace(req.Username)
+	req.Label = strings.TrimSpace(req.Label)
+	req.IMAPHost = strings.TrimSpace(req.IMAPHost)
+	req.SMTPHost = strings.TrimSpace(req.SMTPHost)
 	if req.EmailAddress == "" || req.Password == "" {
 		writeErr(w, http.StatusBadRequest, "email_address and password are required")
 		return
 	}
-	if req.Provider == "gmail" {
-		if req.IMAPHost == "" {
-			req.IMAPHost = "imap.gmail.com"
+	sender, err := mail.ParseAddress(req.EmailAddress)
+	if err != nil || sender.Address != req.EmailAddress || strings.ContainsAny(req.Label, "\r\n") {
+		writeErr(w, http.StatusBadRequest, "invalid account address or label")
+		return
+	}
+
+	var providerID *string
+	usernameMode := "email"
+	if req.ProviderID == "" && req.Provider == "gmail" {
+		req.ProviderID = "gmail"
+	}
+	if req.ProviderID != "" {
+		var p providerDTO
+		err := s.db.QueryRow(r.Context(), `
+			SELECT id, name, imap_host, imap_port, smtp_host, smtp_port, default_sync_mode, username_mode
+			FROM mail_providers WHERE id = $1
+		`, req.ProviderID).Scan(&p.ID, &p.Name, &p.IMAPHost, &p.IMAPPort, &p.SMTPHost, &p.SMTPPort, &p.DefaultSyncMode, &p.UsernameMode)
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeErr(w, http.StatusBadRequest, "selected mail provider not found")
+			return
 		}
-		if req.SMTPHost == "" {
-			req.SMTPHost = "smtp.gmail.com"
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "mail unavailable")
+			return
+		}
+		providerID = &p.ID
+		usernameMode = p.UsernameMode
+		if p.ID == "gmail" {
+			req.Provider = "gmail"
+		} else {
+			req.Provider = p.Name
+		}
+		req.IMAPHost = p.IMAPHost
+		req.IMAPPort = p.IMAPPort
+		req.SMTPHost = p.SMTPHost
+		req.SMTPPort = p.SMTPPort
+		if req.SyncMode == "" {
+			req.SyncMode = p.DefaultSyncMode
 		}
 	}
-	if req.IMAPHost == "" || req.SMTPHost == "" {
-		writeErr(w, http.StatusBadRequest, "imap_host and smtp_host are required")
+
+	if !validMailHost(req.IMAPHost) || !validMailHost(req.SMTPHost) {
+		writeErr(w, http.StatusBadRequest, "select a mail provider or supply valid imap_host and smtp_host")
 		return
 	}
 	if req.IMAPPort == 0 {
@@ -157,13 +201,24 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	if req.SMTPPort == 0 {
 		req.SMTPPort = 465
 	}
-	sender, err := mail.ParseAddress(req.EmailAddress)
-	if err != nil || sender.Address != req.EmailAddress || strings.ContainsAny(req.Label, "\r\n") || req.IMAPPort != 993 || (req.SMTPPort != 465 && req.SMTPPort != 587) {
-		writeErr(w, 400, "invalid account address, label or port")
+	if req.IMAPPort != 993 || (req.SMTPPort != 465 && req.SMTPPort != 587) {
+		writeErr(w, http.StatusBadRequest, "invalid IMAP or SMTP port")
 		return
 	}
 	if req.Username == "" {
-		req.Username = req.EmailAddress
+		switch usernameMode {
+		case "local_part":
+			if local, _, ok := strings.Cut(req.EmailAddress, "@"); ok && local != "" {
+				req.Username = local
+			} else {
+				req.Username = req.EmailAddress
+			}
+		case "manual":
+			writeErr(w, http.StatusBadRequest, "username is required for this provider")
+			return
+		default:
+			req.Username = req.EmailAddress
+		}
 	}
 	if req.Label == "" {
 		req.Label = req.EmailAddress
@@ -174,6 +229,13 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	if req.SyncMode == "" {
 		req.SyncMode = "two_way"
 	}
+	if !validSyncMode(req.SyncMode) {
+		writeErr(w, http.StatusBadRequest, "invalid sync_mode")
+		return
+	}
+	if req.Provider == "" {
+		req.Provider = "custom"
+	}
 
 	enc, err := s.box.Encrypt(req.Password)
 	if err != nil {
@@ -183,19 +245,21 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	id := uuid.NewString()
 	_, err = s.db.Exec(r.Context(), `
 		INSERT INTO mail_accounts (
-			id, label, email_address, color, provider,
+			id, label, email_address, color, provider, provider_id,
 			imap_host, imap_port, smtp_host, smtp_port,
 			username, password_enc, sync_mode, enabled
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,TRUE)
-	`, id, req.Label, req.EmailAddress, req.Color, req.Provider,
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE)
+	`, id, req.Label, req.EmailAddress, req.Color, req.Provider, providerID,
 		req.IMAPHost, req.IMAPPort, req.SMTPHost, req.SMTPPort,
 		req.Username, enc, req.SyncMode)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
-	_ = s.workers.Reconcile(r.Context())
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "email_address": req.EmailAddress})
+	if s.workers != nil {
+		_ = s.workers.Reconcile(r.Context())
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "email_address": req.EmailAddress, "provider": req.Provider, "provider_id": providerID})
 }
 
 func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
@@ -205,7 +269,9 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
-	_ = s.workers.Reconcile(r.Context())
+	if s.workers != nil {
+		_ = s.workers.Reconcile(r.Context())
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
 }
 

@@ -51,16 +51,16 @@ func TestChallengeStoreSingleUse(t *testing.T) {
 }
 
 func TestWebAuthnConfigForRequest(t *testing.T) {
-	req := httptest.NewRequest("POST", "https://core.pfotenballen.de/api/auth/passkey/setup/begin", nil)
-	req.Host = "core.pfotenballen.de"
-	wa, err := NewWebAuthnForRequest(req, true, []string{"https://core.pfotenballen.de", "https://evil.example"})
+	req := httptest.NewRequest("POST", "https://core.example.com/api/auth/passkey/setup/begin", nil)
+	req.Host = "core.example.com"
+	wa, err := NewWebAuthnForRequest(req, true, []string{"https://core.example.com", "https://evil.example"})
 	if err != nil {
 		t.Fatalf("NewWebAuthnForRequest: %v", err)
 	}
-	if wa.Config.RPID != "core.pfotenballen.de" {
+	if wa.Config.RPID != "core.example.com" {
 		t.Fatalf("RPID = %q", wa.Config.RPID)
 	}
-	if len(wa.Config.RPOrigins) != 1 || wa.Config.RPOrigins[0] != "https://core.pfotenballen.de" {
+	if len(wa.Config.RPOrigins) != 1 || wa.Config.RPOrigins[0] != "https://core.example.com" {
 		t.Fatalf("unexpected origins: %v", wa.Config.RPOrigins)
 	}
 }
