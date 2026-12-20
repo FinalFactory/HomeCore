@@ -15,7 +15,7 @@ after(async () => {
   await browser?.close();
 });
 
-async function fixture(t, view = "") {
+async function fixture(t, view = "", extra = []) {
   const page = await browser.newPage({
     viewport: { width: 1250, height: 840 },
   });
@@ -90,6 +90,7 @@ async function fixture(t, view = "") {
     },
     possible_prompt_injection: true,
   }));
+  messages.push(...extra.map((m) => ({ ...messages[1], ...m })));
   await page.route("**/*", (route) => {
     const req = route.request(),
       url = new URL(req.url()),
@@ -156,7 +157,7 @@ test("reader isolates HTML, highlights literal matches and updates flags, labels
   );
   assert.equal(
     await page.locator('#filters [data-id="b"] small').textContent(),
-    "",
+    "0",
   );
   assert.deepEqual(posts[0], ["PATCH", "/messages/one", { is_read: true }]);
   assert.equal(
@@ -174,20 +175,50 @@ test("reader isolates HTML, highlights literal matches and updates flags, labels
     state: "detached",
   });
   await page.keyboard.press("s");
-  await page.getByText("★ Unstar").waitFor();
+  await page.waitForSelector(
+    "#reader [data-flag=is_starred][aria-pressed=true]",
+  );
+  await page.waitForSelector(
+    ".message[data-id=one] [data-star][aria-pressed=true]",
+  );
   await page.keyboard.press("j");
-  await page.waitForSelector("[data-id=two][aria-pressed=true]");
+  await page.waitForSelector(".message.current[data-id=two]");
   await page.keyboard.press("k");
-  await page.waitForSelector("[data-id=one][aria-pressed=true]");
+  await page.waitForSelector(".message.current[data-id=one]");
   await page.click("[data-flag=is_deleted]");
   await page.waitForSelector(".message[data-id=one]", { state: "detached" });
-  await page.selectOption("#folder", "trash");
+  await page.click("#folders [data-view=trash]");
   await page.click(".message[data-id=one]");
-  await page.getByText("Restore from Trash").waitFor();
+  await page.getByRole("button", { name: "Restore from Trash" }).waitFor();
   page.once("dialog", (d) => d.accept());
   await page.click("#purge");
   await page.waitForSelector("#purge", { state: "detached" });
   assert.equal(posts.at(-1)[0], "DELETE");
+});
+
+test("markup in previews and plain bodies is shown as text", async (t) => {
+  const { page } = await fixture(t, "", [
+    {
+      id: "three",
+      from_name: "",
+      from_addr: "",
+      snippet:
+        'Test --<br><strong>Acme Workshop</strong> - Support<br><small style="col…',
+      body_plain:
+        'Test --<br><strong>Acme Workshop</strong> - Support<br><small style="color:#888">Tom&#39;s desk &amp; <ada@example.org></small>',
+    },
+  ]);
+  const row = page.locator(".message[data-id=three]");
+  assert.equal(
+    await row.locator(".snippet").textContent(),
+    "Test -- Acme Workshop - Support",
+  );
+  assert.equal(await row.locator(".sender").textContent(), "(Unknown sender)");
+  await row.click();
+  assert.equal(
+    await page.textContent("#plain"),
+    "Test --\nAcme Workshop - Support\nTom's desk & <ada@example.org>",
+  );
 });
 
 test("reply all, forward and file chips on a narrow screen", async (t) => {
@@ -201,14 +232,14 @@ test("reply all, forward and file chips on a narrow screen", async (t) => {
     await page.inputValue("#send [name=cc]"),
     "user@example.org,other@example.org",
   );
-  assert.match(await page.inputValue("#send textarea"), /> Holzleiste/);
+  assert.match(await page.inputValue("#send [name=quote]"), /> Holzleiste/);
   await page.keyboard.press("Escape");
   await page.keyboard.press("f");
   assert.equal(
     await page.inputValue("#send [name=subject]"),
     "Fwd: Holzleiste",
   );
-  assert.match(await page.inputValue("#send textarea"), /From: Holz/);
+  assert.match(await page.inputValue("#send [name=quote]"), /From: Holz/);
   await page.fill("#send [name=to]", "to@example.org");
   const file = {
     name: "a.txt",

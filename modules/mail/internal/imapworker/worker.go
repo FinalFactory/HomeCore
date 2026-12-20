@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -419,11 +421,7 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 		}
 	}
 
-	plain := strings.TrimSpace(sdk.CleanUTF8(bodyPlain.String()))
-	if plain == "" && bodyHTML.Len() > 0 {
-		plain = strings.TrimSpace(bluemonday.StrictPolicy().Sanitize(bodyHTML.String()))
-	}
-	snippet := sdk.TruncateRunes(plain, 180)
+	plain, snippet := messageText(bodyPlain.String(), bodyHTML.String())
 	// Evaluate Tier-1 deterministic rules.
 	outcome := rules.Evaluate(activeRules, rules.MessageInput{
 		AccountEmail:  acc.EmailAddress,
@@ -614,4 +612,57 @@ func extractAddrs(hdr mail.Header, key string) []string {
 		}
 	}
 	return out
+}
+
+// Only real HTML element names count as markup, so "<name@example.org>",
+// "<https://…>" and "a < b" in plain text are left alone.
+const htmlTags = `a|abbr|address|article|aside|b|bdi|bdo|big|blockquote|body|br|button|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|fieldset|figcaption|figure|font|footer|form|h[1-6]|head|header|hr|html|i|iframe|img|input|ins|kbd|label|legend|li|link|main|mark|meta|nav|noscript|object|ol|optgroup|option|p|picture|pre|q|s|samp|script|section|select|small|source|span|strike|strong|style|sub|summary|sup|svg|table|tbody|td|textarea|tfoot|th|thead|title|tr|tt|u|ul|var|video|wbr`
+
+var (
+	reTag = regexp.MustCompile(`(?i)</?(?:` + htmlTags + `)(?:\s[^<>]*)?/?>`)
+	// Elements whose content is never shown, and comments.
+	reHidden = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<head\b[^>]*>.*?</head\s*>|<title\b[^>]*>.*?</title\s*>|<!--.*?-->`)
+	// A line ends at <br> and where blocks close; a line break written right behind it is the same one.
+	reLineEnd    = regexp.MustCompile(`(?i)(?:<br\s*/?>|(?:</(?:p|div|tr|li|h[1-6]|blockquote|table|tbody|ul|ol|pre)\s*>[ \t]*)+)[ \t]*\r?\n?`)
+	reCellEnd    = regexp.MustCompile(`(?i)</t[dh]\s*>`)
+	reEntity     = regexp.MustCompile(`(?i)&(?:#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,30});`)
+	reSpaces     = regexp.MustCompile(`[ \t\x{00a0}]+`)
+	reLineEdges  = regexp.MustCompile(` ?\n ?`)
+	reBlankLines = regexp.MustCompile(`\n{3,}`)
+)
+
+// unescape decodes character references. They must end in ";", so a query
+// string such as "?a=1&copy=2" keeps its parameters.
+func unescape(s string) string {
+	return reEntity.ReplaceAllStringFunc(s, html.UnescapeString)
+}
+
+// markupText turns HTML into the text a reader would see, one line per block.
+func markupText(s string) string {
+	s = reHidden.ReplaceAllString(s, " ")
+	s = reLineEnd.ReplaceAllString(s, "\n")
+	s = reCellEnd.ReplaceAllString(s, " ")
+	s = unescape(reTag.ReplaceAllString(s, ""))
+	s = reSpaces.ReplaceAllString(strings.ReplaceAll(s, "\r\n", "\n"), " ")
+	s = reBlankLines.ReplaceAllString(reLineEdges.ReplaceAllString(s, "\n"), "\n\n")
+	return strings.TrimSpace(s)
+}
+
+// messageText returns the readable text of a message and its one-line preview.
+// htmlPart is the already sanitized HTML part, used when there is no plain part.
+//
+// Some senders put HTML into the text/plain part. That markup is removed, so
+// neither the preview nor the plain view shows raw tags.
+func messageText(plain, htmlPart string) (text, snippet string) {
+	text = strings.TrimSpace(sdk.CleanUTF8(plain))
+	switch {
+	case text == "" && htmlPart != "":
+		// Line breaks in HTML source are layout, not content.
+		source := strings.Join(strings.Fields(htmlPart), " ")
+		text = markupText(bluemonday.StrictPolicy().Sanitize(reCellEnd.ReplaceAllString(reLineEnd.ReplaceAllString(source, "\n"), " ")))
+	case reTag.MatchString(text):
+		text = markupText(text)
+	}
+	preview := strings.Join(strings.Fields(unescape(text)), " ")
+	return text, sdk.TruncateRunes(preview, 180)
 }
