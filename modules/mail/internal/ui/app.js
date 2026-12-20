@@ -229,7 +229,17 @@ folder.onchange = run(() => {
 async function refresh() {
   accounts = (await api("accounts")).accounts;
   renderAccounts();
-  if (!settings) await loadMessages();
+  if (!settings) {
+    await loadMessages();
+    const deepItem = new URLSearchParams(location.search).get("item");
+    if (deepItem && !selected) {
+      const m = await api(path(deepItem));
+      selected = m;
+      renderDetail(m);
+      $("#inbox").classList.add("reading");
+      rows();
+    }
+  }
 }
 $("#refresh").onclick = run(refresh);
 if (settings) {

@@ -27,7 +27,7 @@ services:
       - homecore-net
 
   core:
-    image: ${HOMECORE_REGISTRY:?}/homecore-core:${HOMECORE_TAG:-v0.1.0-rc.4}
+    image: ${HOMECORE_REGISTRY:?}/homecore-core:${HOMECORE_TAG:-v0.1.0-rc.5}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -53,7 +53,7 @@ services:
       - homecore-net
 
   mail:
-    image: ${HOMECORE_REGISTRY:?}/homecore-mail:${HOMECORE_TAG:-v0.1.0-rc.4}
+    image: ${HOMECORE_REGISTRY:?}/homecore-mail:${HOMECORE_TAG:-v0.1.0-rc.5}
     restart: unless-stopped
     labels:
       homecore.managed: "true"
@@ -81,7 +81,7 @@ services:
       - homecore-net
 
   calendar:
-    image: ${HOMECORE_REGISTRY:?}/homecore-calendar:${HOMECORE_TAG:-v0.1.0-rc.4}
+    image: ${HOMECORE_REGISTRY:?}/homecore-calendar:${HOMECORE_TAG:-v0.1.0-rc.5}
     restart: unless-stopped
     labels:
       homecore.managed: "true"
@@ -105,7 +105,7 @@ services:
       - homecore-net
 
   llm-sorter:
-    image: ${HOMECORE_REGISTRY:?}/homecore-llm-sorter:${HOMECORE_TAG:-v0.1.0-rc.4}
+    image: ${HOMECORE_REGISTRY:?}/homecore-llm-sorter:${HOMECORE_TAG:-v0.1.0-rc.5}
     restart: unless-stopped
     labels:
       homecore.managed: "true"
@@ -140,7 +140,7 @@ services:
 
   tailscale:
     profiles: [tailscale]
-    image: ${HOMECORE_REGISTRY:?}/homecore-tailscale:${HOMECORE_TAG:-v0.1.0-rc.4}
+    image: ${HOMECORE_REGISTRY:?}/homecore-tailscale:${HOMECORE_TAG:-v0.1.0-rc.5}
     restart: unless-stopped
     labels:
       homecore.managed: "true"
