@@ -30,11 +30,9 @@ cp deploy/.env.example deploy/.env
 # Fill POSTGRES_PASSWORD, HOMECORE_MASTER_KEY, HOMECORE_INTERNAL_SECRET in deploy/.env
 
 docker compose -f deploy/docker-compose.core.yml --env-file deploy/.env up -d
-# Or include the bundled NVIDIA Ollama container (also shared on :11434):
-# docker compose -f deploy/docker-compose.core.yml --env-file deploy/.env --profile ollama up -d
 ```
 
-Then open `http://<HOST_IP>:8080`, create your admin account, and install modules directly from **Modules & Store**.
+Then open `http://<HOST_IP>:8080`, create your admin account, and install modules directly from **Modules & Store** (for the Local LLM Sorter, just enter your existing Ollama container's URL right inside the install dialog).
 
 ---
 
