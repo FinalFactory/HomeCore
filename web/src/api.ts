@@ -27,10 +27,17 @@ export interface CalendarEvent {
   description?: string;
 }
 export interface Enrichment {
+  provider?: string;
+  model?: string;
   category?: string;
   summary?: string;
   possible_prompt_injection?: boolean;
-  extracted?: { tracking_number?: string; carrier?: string; invoice_amount?: number };
+  extracted?: {
+    appointment?: Omit<CalendarEvent, 'id'>;
+    tracking_number?: string;
+    carrier?: string;
+    invoice_amount?: number;
+  };
 }
 
 export interface User {
@@ -87,7 +94,6 @@ export interface MailAccount {
   color: string;
   provider: string;
   supports_bcc?: boolean;
-  sender_auth?: { spf: boolean; dkim: boolean; dmarc: boolean };
   imap_host: string;
   imap_port: number;
   smtp_host: string;
@@ -120,6 +126,7 @@ export interface MailMessage {
   body_plain?: string;
   body_html?: string;
   cc_addrs?: string[];
+  auth_results?: Partial<Record<'spf' | 'dkim' | 'dmarc', string | boolean>>;
   enrichment?: Enrichment;
   message_id_hdr?: string;
 }
@@ -129,6 +136,7 @@ export interface ApprovalItem {
   module_id: string;
   title: string;
   description: string;
+  payload?: Record<string, unknown>;
   action_type: string;
   status: string;
   created_at: string;
@@ -140,6 +148,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
   });
+  if (res.status === 401) window.dispatchEvent(new Event('session-expired'));
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || `HTTP ${res.status}`);
@@ -162,10 +171,13 @@ export const api = {
   search: (q: string, signal: AbortSignal) =>
     req<{ results: SearchResult[] }>('/api/search?q=' + encodeURIComponent(q), { signal }),
   network: () => req<{ state: string; url?: string }>('/m/core.tailscale/status'),
-  events: () => req<{ events: CalendarEvent[] }>('/m/core.calendar/events'),
+  events: (from: Date, to: Date, signal?: AbortSignal) =>
+    req<{ events: CalendarEvent[] }>(
+      '/m/core.calendar/events?' + new URLSearchParams({ from: from.toISOString(), to: to.toISOString() }),
+      { signal },
+    ),
   addEvent: (body: Omit<CalendarEvent, 'id'>) =>
     req('/m/core.calendar/events', { method: 'POST', body: JSON.stringify(body) }),
-  sorter: () => req<{ provider: string }>('/m/core.llm-sorter/status'),
   classify: (m: MailMessage) =>
     req<Enrichment>('/m/core.llm-sorter/classify', {
       method: 'POST',

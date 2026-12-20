@@ -53,16 +53,41 @@ const hues = ['blue', 'purple', 'peach', 'green', 'rose', 'cyan', 'gold'];
 export const hue = (i: number) => 'var(--hue-' + hues[i % hues.length] + ')';
 const radii = { inherit: 'var(--radius-sm)', sharp: '0', subtle: '4px', rounded: '8px', pill: '999px' };
 
-// Use the higher contrast ink for filled controls, including arbitrary brand accents.
-function ink(hex: string) {
+function luminance(hex: string) {
   const [r, g, b] = [1, 3, 5].map((i) => {
     const v = parseInt(hex.slice(i, i + 2), 16) / 255;
     return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
   });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function ink(hex: string) {
+  return luminance(hex) > 0.179 ? '#000000' : '#ffffff';
+}
+
+// Some light skins have a strong border below 3:1 against raised controls.
+export function controlBorder(strong: string, fallback: string, surfaces: string[]) {
+  const border = luminance(strong) + 0.05;
+  return surfaces.every((surface) => {
+    const background = luminance(surface) + 0.05;
+    return Math.max(border, background) / Math.min(border, background) >= 3;
+  })
+    ? strong
+    : fallback;
 }
 
 export function applySkin(skin: SkinManifest, requested: Scheme, root = document.documentElement) {
+  // Validate and stage the full skin before changing the live page.
+  const staged = document.createElement('div');
+  stageSkin(skin, requested, staged);
+  Object.assign(root.dataset, staged.dataset);
+  root.classList.toggle('light', staged.classList.contains('light'));
+  for (const key of Array.from(staged.style)) {
+    root.style.setProperty(key, staged.style.getPropertyValue(key));
+  }
+}
+
+function stageSkin(skin: SkinManifest, requested: Scheme, root: HTMLElement) {
   const scheme = skin.schemes[requested] ? requested : 'dark';
   const { surfaces, borders, text, roles } = skin.schemes[scheme]!;
   const { layout: l, shape: s } = skin;
@@ -89,7 +114,7 @@ export function applySkin(skin: SkinManifest, requested: Scheme, root = document
   for (const key of ['base', 'bar', 'panel', 'raised', 'hover', 'selected'] as const)
     color('surface-' + key, surfaces[key]);
   color('border', borders.default);
-  color('border-strong', borders.strong);
+  color('border-strong', controlBorder(borders.strong, text.muted, Object.values(surfaces)));
   color('text', text.default);
   color('text-strong', text.strong);
   color('text-muted', text.muted);
@@ -123,7 +148,7 @@ export function applySkin(skin: SkinManifest, requested: Scheme, root = document
     set(prefix + 'fg', style === 'solid' ? ink(tone) : tone);
     set(
       prefix + 'border',
-      style === 'outline' ? (intent === 'secondary' ? borders.strong : tone) : 'transparent',
+      style === 'outline' ? (intent === 'secondary' ? 'var(--border-strong)' : tone) : 'transparent',
     );
     set(prefix + 'weight', { medium: '500', semibold: '600', bold: '700' }[rule?.weight ?? 'semibold']);
     set(prefix + 'radius', radii[rule?.radius_override ?? 'inherit']);

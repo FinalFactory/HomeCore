@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { api, type CalendarEvent, type ApprovalItem } from '../api';
 import { hue } from '../skin';
@@ -74,25 +74,44 @@ function AddEvent({ date, close, created }: { date: Date; close: () => void; cre
 
 export function Calendar({
   initial,
+  eventId,
   items,
   rev,
   refresh,
 }: {
   initial?: string;
+  eventId?: string;
   items: ApprovalItem[];
   rev: number;
   refresh: () => void;
 }) {
-  const [cursor, setDate] = useState(initial ? new Date(initial) : new Date());
+  const [cursor, setDate] = useState(
+    initial && Number.isFinite(Date.parse(initial)) ? new Date(initial) : new Date(),
+  );
   const [view, setView] = useState<(typeof views)[number]>('Month');
   const [adding, add] = useState(false);
   const [detail, show] = useState<CalendarEvent>();
-  const { data, error } = useResource('events', api.events, rev);
+  const [pending, setPending] = useState(eventId);
   const month = (delta: number) => new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1);
   const week = view === 'Week';
   const first = week ? monday(cursor) : monday(month(0));
   const days = Array.from({ length: week ? 7 : 42 }, (_, i) => shift(first, i));
+  const from = view === 'Agenda' ? month(0) : first;
+  const to = view === 'Agenda' ? month(1) : shift(first, days.length);
+  const { data, error } = useResource(
+    from.toISOString() + to.toISOString(),
+    (signal) => api.events(from, to, signal),
+    rev,
+  );
   const events = data?.events ?? [];
+  useEffect(() => {
+    if (!pending) return;
+    const match = data?.events.find((e) => e.id === pending);
+    if (match) {
+      show(match);
+      setPending(undefined);
+    }
+  }, [data, pending]);
   const onDay = (day: Date) => events.filter((e) => overlaps(e, shift(day, 0), shift(day, 1)));
   const agenda = events.filter((e) => overlaps(e, month(0), month(1)));
   const move = (delta: number) => setDate(week ? shift(cursor, delta * 7) : month(delta));
@@ -131,6 +150,7 @@ export function Calendar({
           Add event
         </button>
       </div>
+      {pending && data && <p role="status">Linked event not found in this date range.</p>}
       <div className="cal grow scroll">
         <div className="card scroll">
           {error ? (

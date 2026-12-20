@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { Bold, Code, Italic, List, Quote, Send, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Bold, Code, Italic, List, Quote, Send, Trash2, X } from 'lucide-react';
 import { api, type MailAccount, type MailMessage } from '../api';
+import { replyRecipients } from '../client';
 import { Sheet, useAction } from './shared';
 
 type Recipients = { chips: string[]; input: string };
@@ -61,6 +62,7 @@ interface Props {
   accounts: MailAccount[];
   account: string;
   reply?: MailMessage;
+  replyAll: boolean;
   close: () => void;
   sent: () => void;
 }
@@ -71,13 +73,12 @@ const formats = [
   { Icon: List, title: 'List', left: '- ', right: '' },
   { Icon: Quote, title: 'Quote', left: '> ', right: '' },
 ];
-export function Composer({ accounts, account, reply, close, sent }: Props) {
+export function Composer({ accounts, account, reply, replyAll, close, sent }: Props) {
   const [id, setId] = useState(reply?.account_id || account || accounts[0]?.id);
   const from = accounts.find((a) => a.id === id);
-  const auth = from?.sender_auth;
-  const valid = auth?.spf === true && auth.dkim === true && auth.dmarc === true;
-  const [to, setTo] = useState<Recipients>(reply ? { chips: [reply.from_addr], input: '' } : empty);
-  const [cc, setCc] = useState<Recipients>(empty);
+  const initial = reply && replyRecipients(reply, replyAll);
+  const [to, setTo] = useState<Recipients>(() => ({ chips: initial?.to ?? [], input: '' }));
+  const [cc, setCc] = useState<Recipients>(() => ({ chips: initial?.cc ?? [], input: '' }));
   const [bcc, setBcc] = useState<Recipients>(empty);
   const [subject, setSubject] = useState(reply ? 'Re: ' + reply.subject.replace(/^re:\s*/i, '') : '');
   const [body, setBody] = useState('');
@@ -95,7 +96,8 @@ export function Composer({ accounts, account, reply, close, sent }: Props) {
         .join('\n')
     : '';
   const discard = () => {
-    if (!busy && (!body || confirm('Discard this draft?'))) close();
+    const dirty = body || subject || [to, cc, bcc].some((r) => r.chips.length || r.input);
+    if (!busy && (!dirty || confirm('Discard this draft?'))) close();
   };
   const send = () =>
     run(async () => {
@@ -108,7 +110,7 @@ export function Composer({ accounts, account, reply, close, sent }: Props) {
           .some((a) => !/^[^\s@<>]+@[^\s@<>]+$/.test(a))
       )
         throw new Error('Check the recipient addresses.');
-      if (recipients.bcc.length && from.supports_bcc !== true)
+      if (recipients.bcc.length && from.supports_bcc === false)
         throw new Error('This mail module cannot deliver Bcc. Remove Bcc recipients before sending.');
       if (!body.trim()) throw new Error('Enter a message.');
       await api.mail.send({
@@ -121,7 +123,7 @@ export function Composer({ accounts, account, reply, close, sent }: Props) {
       sent();
     });
   return (
-    <Sheet title={reply ? 'Reply' : 'New message'} close={discard} writer>
+    <Sheet title={replyAll ? 'Reply all' : reply ? 'Reply' : 'New message'} close={discard} writer>
       <div
         className="stack grow compose"
         onKeyDown={(e) => {
@@ -147,9 +149,6 @@ export function Composer({ accounts, account, reply, close, sent }: Props) {
             </div>
             {from && (
               <div className="row verified">
-                <span className={'chip ' + (valid ? '' : 'route')}>
-                  <ShieldCheck /> SPF · DKIM · DMARC {valid ? 'valid' : auth ? 'check failed' : 'unverified'}
-                </span>
                 <span className="chip route">
                   SMTP · {from.smtp_host}:{from.smtp_port}
                 </span>
@@ -158,9 +157,12 @@ export function Composer({ accounts, account, reply, close, sent }: Props) {
           </div>
           <RecipientField label="To" value={to} update={setTo} />
           <RecipientField label="Cc" value={cc} update={setCc} />
-          <RecipientField label="Bcc" value={bcc} update={setBcc} />
-          {!!addresses(bcc).length && !from?.supports_bcc && !error && (
-            <small className="review">This module does not support Bcc delivery.</small>
+          {from?.supports_bcc !== false ? (
+            <RecipientField label="Bcc" value={bcc} update={setBcc} />
+          ) : (
+            addresses(bcc).length > 0 && (
+              <button onClick={() => setBcc(empty)}>Remove unsupported Bcc recipients</button>
+            )
           )}
           <input
             className="subject"
