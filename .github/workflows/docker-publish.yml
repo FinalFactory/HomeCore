@@ -53,8 +53,11 @@ jobs:
           image="ghcr.io/${owner}/homecore-${{ matrix.name }}"
 
           tags=("--tag" "${image}:${tag}")
-          # Also move :latest only for stable release tags (e.g. v1.0.0, not v0.1.0-rc.1)
-          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          # Tag :rc for prereleases, and move :latest for stable releases + v0.x pre-1.0 releases
+          if [[ "$tag" == *-* ]]; then
+            tags+=("--tag" "${image}:rc")
+          fi
+          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$tag" =~ ^v0\. ]]; then
             tags+=("--tag" "${image}:latest")
           fi
 
