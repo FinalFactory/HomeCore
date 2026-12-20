@@ -79,6 +79,12 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("GET /api/modules", s.handleListModules)
 	authed.HandleFunc("POST /api/modules/register", admin(s.handleRegisterModule))
 	authed.HandleFunc("POST /api/modules/{id}/approve", admin(s.handleApproveModule))
+	authed.HandleFunc("POST /api/modules/{id}/install", admin(s.handleInstallModule))
+	authed.HandleFunc("POST /api/modules/{id}/start", admin(s.handleStartModule))
+	authed.HandleFunc("POST /api/modules/{id}/stop", admin(s.handleStopModule))
+	authed.HandleFunc("POST /api/modules/{id}/restart", admin(s.handleRestartModule))
+	authed.HandleFunc("POST /api/modules/{id}/update", admin(s.handleUpdateModule))
+	authed.HandleFunc("DELETE /api/modules/{id}/container", admin(s.handleUninstallModule))
 	authed.HandleFunc("GET /api/approvals", s.handleListApprovals)
 	authed.HandleFunc("POST /api/approvals/{id}/resolve", admin(s.handleResolveApproval))
 	authed.HandleFunc("GET /api/search", s.handleGlobalSearch)
@@ -213,15 +219,18 @@ func (s *Server) handleUIManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.writeActive(w, r, map[string]any{
-		"app_name": "HomeCore",
-		"nav":      nav,
-		"modules":  mods,
+		"app_name":         "HomeCore",
+		"docker_available": s.modMgr.DockerAvailable(),
+		"docker_error":     s.modMgr.DockerError(),
+		"nav":              nav,
+		"modules":          mods,
 	})
 }
 
 func (s *Server) handleListModules(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"docker_available": s.modMgr.DockerAvailable(),
+		"docker_error":     s.modMgr.DockerError(),
 		"modules":          s.modMgr.List(r.Context()),
 	})
 }
@@ -275,6 +284,93 @@ func (s *Server) handleApproveModule(w http.ResponseWriter, r *http.Request) {
 		default:
 			internalError(w, err)
 		}
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func writeModuleLifecycleErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, modules.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, modules.ErrChanged):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, modules.ErrDockerUnavailable):
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
+	case errors.Is(err, modules.ErrInvalid), errors.Is(err, modules.ErrNotContainer), errors.Is(err, modules.ErrNotInstalled):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	default:
+		internalError(w, err)
+	}
+}
+
+func (s *Server) handleInstallModule(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req modules.InstallOptions
+	if r.ContentLength != 0 {
+		if err := sdk.DecodeJSON(w, r, apiLimit, &req); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+	}
+	rec, err := s.modMgr.InstallModule(r.Context(), id, req)
+	if err != nil {
+		writeModuleLifecycleErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleStartModule(w http.ResponseWriter, r *http.Request) {
+	rec, err := s.modMgr.StartModule(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeModuleLifecycleErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleStopModule(w http.ResponseWriter, r *http.Request) {
+	rec, err := s.modMgr.StopModule(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeModuleLifecycleErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleRestartModule(w http.ResponseWriter, r *http.Request) {
+	rec, err := s.modMgr.RestartModule(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeModuleLifecycleErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleUpdateModule(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Image string `json:"image"`
+	}
+	if r.ContentLength != 0 {
+		if err := sdk.DecodeJSON(w, r, apiLimit, &req); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+	}
+	rec, err := s.modMgr.UpdateModule(r.Context(), r.PathValue("id"), req.Image)
+	if err != nil {
+		writeModuleLifecycleErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleUninstallModule(w http.ResponseWriter, r *http.Request) {
+	purge := r.URL.Query().Get("purge_data") == "true"
+	rec, err := s.modMgr.UninstallModule(r.Context(), r.PathValue("id"), purge)
+	if err != nil {
+		writeModuleLifecycleErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)

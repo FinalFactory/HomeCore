@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>HomeCore</Name>
+  <Repository>ghcr.io/finalfactory/homecore-core:v0.1.0-rc.2</Repository>
+  <Registry>https://github.com/FinalFactory/HomeCore/pkgs/container/homecore-core</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/FinalFactory/HomeCore/issues</Support>
+  <Project>https://github.com/FinalFactory/HomeCore</Project>
+  <Overview>HomeCore Core — fast, slim, modular personal digital home. Deploy this single Core container (pointing at PostgreSQL 17) and install, update, start, and stop isolated sibling modules (Mail, Calendar, Local LLM Sorter, Tailscale, or custom modules) directly from the HomeCore Web UI Store with zero port conflicts.</Overview>
+  <Category>Productivity: Cloud: Network:Management</Category>
+  <WebUI>http://[IP]:[PORT:8080]</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/FinalFactory/HomeCore/master/deploy/unraid/my-homecore.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/FinalFactory/HomeCore/master/deploy/unraid/homecore-icon.svg</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <Description>Single-container HomeCore Core orchestrator. Mounts /var/run/docker.sock so Core can pull, create, start, stop, and update homecore.managed=true sibling module containers directly from the dashboard.</Description>
+  <Config Name="Web UI Port" Target="8080" Default="8080" Mode="tcp" Description="HomeCore Web UI and API port (all modules are proxied through this port with zero extra host ports)." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="PostgreSQL URL" Target="DATABASE_URL" Default="postgres://homecore:CHANGE_ME@192.168.1.10:5432/homecore?sslmode=disable" Mode="" Description="PostgreSQL 17 connection string (hard requirement). Use your Unraid IP or Docker network hostname if on the same custom network." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Master Key (64-char hex)" Target="HOMECORE_MASTER_KEY" Default="" Mode="" Description="Generate once with: openssl rand -hex 32. Used for HKDF vault encryption and Ed25519 module tokens." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Internal Service Secret" Target="HOMECORE_INTERNAL_SECRET" Default="" Mode="" Description="Generate once with: openssl rand -hex 32. Authorizes short-lived internal service tokens between approved modules." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Docker Socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="rw" Description="Allows Core to install and manage homecore.managed=true sibling module containers from the UI Store. Core automatically matches the socket GID and drops to non-root UID 10001." Type="Path" Display="always" Required="false" Mask="false">/var/run/docker.sock</Config>
+  <Config Name="NATS Data Path" Target="/data/nats" Default="/mnt/user/appdata/homecore/nats" Mode="rw" Description="Persistent storage for Core's embedded NATS JetStream event bus." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/homecore/nats</Config>
+  <Config Name="Default Ollama URL" Target="OLLAMA_URL" Default="http://host.docker.internal:11434" Mode="" Description="Default Ollama endpoint passed when installing the Local LLM Sorter module from the UI." Type="Variable" Display="always" Required="false" Mask="false">http://host.docker.internal:11434</Config>
+  <Config Name="Default Ollama Model" Target="OLLAMA_MODEL" Default="qwen2.5:7b" Mode="" Description="Default Ollama model passed when installing the Local LLM Sorter module." Type="Variable" Display="advanced" Required="false" Mask="false">qwen2.5:7b</Config>
+  <Config Name="Module Host Data Directory (optional)" Target="HOMECORE_DATA_HOST_DIR" Default="" Mode="" Description="Leave blank to use managed Docker named volumes (zero permission issues). Or set e.g. /mnt/user/appdata/homecore to store module data under appdata/homecore/modules/." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Module Registry Override (optional)" Target="HOMECORE_MODULE_REGISTRY" Default="" Mode="" Description="Leave blank to pull official modules from ghcr.io/finalfactory. Set e.g. git.example.com/owner for a private registry." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Module Tag Override (optional)" Target="HOMECORE_MODULE_TAG" Default="" Mode="" Description="Leave blank to use each module manifest's default tag." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Allowed Origins (optional)" Target="HOMECORE_ALLOWED_ORIGINS" Default="" Mode="" Description="Comma-separated HTTPS origins if served behind a reverse proxy (e.g. https://home.example.com)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Trusted Proxies (optional)" Target="HOMECORE_TRUSTED_PROXIES" Default="" Mode="" Description="Comma-separated reverse proxy CIDRs trusted for X-Forwarded-Proto (e.g. 172.16.0.0/12)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

@@ -1,0 +1,103 @@
+# Universal Core-Only Bootstrap Stack (Unraid / Proxmox LXC / Bare-Metal Linux)
+#
+# Starts ONLY PostgreSQL 17 + HomeCore Core.
+# Core mounts /var/run/docker.sock (dropping to non-root UID 10001 automatically)
+# so you can install, start, stop, update, and remove all modules (Mail, Calendar,
+# Local LLM Sorter, Tailscale, or custom modules) directly from the Web UI Store
+# with zero host port conflicts.
+#
+# Usage:
+#   docker compose -f deploy/docker-compose.core.yml --env-file deploy/.env up -d
+#
+# Optional bundled NVIDIA Ollama container (also exposed on :11434 for other services):
+#   docker compose -f deploy/docker-compose.core.yml --env-file deploy/.env --profile ollama up -d
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: homecore
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: homecore
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U homecore"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - homecore-net
+
+  core:
+    image: ${HOMECORE_REGISTRY:-ghcr.io/finalfactory}/homecore-core:${HOMECORE_TAG:-v0.1.0-rc.2}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${HOMECORE_PORT:-8080}:8080"
+    labels:
+      net.unraid.docker.webui: "http://[IP]:[PORT:8080]"
+      net.unraid.docker.managed: "composeman"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    environment:
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
+      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY:?}
+      HOMECORE_INTERNAL_SECRET: ${HOMECORE_INTERNAL_SECRET:?}
+      HOMECORE_ALLOWED_ORIGINS: ${HOMECORE_ALLOWED_ORIGINS:-}
+      HOMECORE_TRUSTED_PROXIES: ${HOMECORE_TRUSTED_PROXIES:-}
+      HOMECORE_DOCKER_SOCK: ${HOMECORE_DOCKER_SOCK:-/var/run/docker.sock}
+      HOMECORE_DOCKER_NETWORK: ${HOMECORE_DOCKER_NETWORK:-}
+      HOMECORE_DATA_HOST_DIR: ${HOMECORE_DATA_HOST_DIR:-}
+      HOMECORE_MODULE_REGISTRY: ${HOMECORE_MODULE_REGISTRY:-}
+      HOMECORE_MODULE_TAG: ${HOMECORE_MODULE_TAG:-}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      TAILSCALE_AUTH_KEY: ${TAILSCALE_AUTH_KEY:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - nats_data:/data/nats
+    networks:
+      homecore-net:
+        aliases:
+          - core
+
+  ollama:
+    profiles: [ollama]
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    environment:
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_KEEP_ALIVE: "5m"
+    volumes:
+      - ollama_data:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - homecore-net
+
+volumes:
+  pg_data:
+  nats_data:
+  ollama_data:
+
+networks:
+  homecore-net:
+    driver: bridge

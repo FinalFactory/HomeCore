@@ -17,18 +17,19 @@ RUN go mod download && CGO_ENABLED=0 GOOS=linux go build -mod=readonly -trimpath
 
 # Stage 3: Minimal runtime image (~25 MB)
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata su-exec
 WORKDIR /app
 COPY --from=go-builder /out/homecore /app/homecore
 COPY --from=web-builder /src/web/dist /app/web/dist
+COPY core/entrypoint.sh /app/entrypoint.sh
 COPY skins/ /app/skins/
 COPY modules/mail/module.yaml /app/modules/mail/module.yaml
 COPY modules/calendar/module.yaml /app/modules/calendar/module.yaml
 COPY modules/llm-sorter/module.yaml /app/modules/llm-sorter/module.yaml
 COPY modules/tailscale/module.yaml /app/modules/tailscale/module.yaml
-RUN addgroup -g 10001 homecore && adduser -D -H -u 10001 -G homecore homecore \
+RUN sed -i 's/\r$//' /app/entrypoint.sh && chmod 0755 /app/entrypoint.sh \
+    && addgroup -g 10001 homecore && adduser -D -H -u 10001 -G homecore homecore \
     && mkdir -p /data/nats && chown -R 10001:10001 /data
-USER 10001
 
 ENV HOMECORE_ADDR=:8080 \
     HOMECORE_SKINS_DIR=/app/skins \
@@ -37,4 +38,4 @@ ENV HOMECORE_ADDR=:8080 \
     HOMECORE_NATS_DIR=/data/nats
 
 EXPOSE 8080 4222
-ENTRYPOINT ["/app/homecore"]
+ENTRYPOINT ["/app/entrypoint.sh"]

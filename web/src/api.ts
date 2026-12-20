@@ -6,6 +6,8 @@ export interface ActiveSkin {
 }
 export interface Manifest extends ActiveSkin {
   app_name: string;
+  docker_available?: boolean;
+  docker_error?: string;
   nav: NavEntry[];
   modules: ModuleRecord[];
 }
@@ -53,16 +55,31 @@ export interface AuthStatus {
   user?: User;
 }
 
+export interface ModuleContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+}
+
 export interface ModuleRecord {
   id: string;
   name: string;
   version: string;
   description: string;
+  manifest_sha256?: string;
   status: string;
   endpoint: string;
   healthy: boolean;
+  container?: ModuleContainer;
   manifest: {
-    runtime: { resources?: { memory_limit_mb?: number } };
+    runtime: {
+      type?: string;
+      image?: string;
+      port?: number;
+      resources?: { memory_limit_mb?: number };
+    };
     permissions: {
       api?: string[];
       events?: { subscribe?: string[]; publish?: string[] };
@@ -183,9 +200,42 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ subject: m.subject, body: m.body_plain || m.snippet }),
     }),
-  listModules: () => req<{ docker_available: boolean; modules: ModuleRecord[] }>('/api/modules'),
-  approveModule: (id: string) =>
-    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
+  listModules: () =>
+    req<{ docker_available: boolean; docker_error?: string; modules: ModuleRecord[] }>('/api/modules'),
+  registerModule: (manifest_yaml: string, endpoint?: string) =>
+    req<ModuleRecord>('/api/modules/register', {
+      method: 'POST',
+      body: JSON.stringify({ manifest_yaml, endpoint: endpoint || '' }),
+    }),
+  approveModule: (id: string, manifest_sha256?: string) =>
+    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(manifest_sha256 ? { manifest_sha256 } : {}),
+    }),
+  installModule: (
+    id: string,
+    body?: { manifest_sha256?: string; image?: string; env?: Record<string, string>; pull_always?: boolean },
+  ) =>
+    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/install`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  startModule: (id: string) =>
+    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/start`, { method: 'POST' }),
+  stopModule: (id: string) =>
+    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+  restartModule: (id: string) =>
+    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/restart`, { method: 'POST' }),
+  updateModule: (id: string, image?: string) =>
+    req<ModuleRecord>(`/api/modules/${encodeURIComponent(id)}/update`, {
+      method: 'POST',
+      body: JSON.stringify(image ? { image } : {}),
+    }),
+  uninstallModule: (id: string, purgeData = false) =>
+    req<ModuleRecord>(
+      `/api/modules/${encodeURIComponent(id)}/container${purgeData ? '?purge_data=true' : ''}`,
+      { method: 'DELETE' },
+    ),
 
   listApprovals: () => req<{ approvals: ApprovalItem[] }>('/api/approvals'),
   resolveApproval: (id: string, decision: 'approved' | 'rejected') =>

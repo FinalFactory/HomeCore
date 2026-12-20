@@ -5,7 +5,7 @@ description: Unified multi-account IMAP IDLE + direct SMTP mail module with Post
 
 runtime:
   type: container
-  image: homecore/mod-mail:0.1.0
+  image: ghcr.io/finalfactory/homecore-mail:v0.1.0-rc.2
   endpoint: http://mail:8081
   port: 8081
   health_path: /healthz

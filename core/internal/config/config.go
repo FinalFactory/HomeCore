@@ -16,25 +16,35 @@ import (
 )
 
 type Config struct {
-	ListenAddr      string
-	DatabaseURL     string
-	VaultKey        []byte
-	TokenPublicKey  ed25519.PublicKey
-	TokenPrivateKey ed25519.PrivateKey
-	InternalSecret  string
-	AllowedOrigins  []string
-	TrustedProxies  []netip.Prefix
-	NATSHost        string
-	NATSPort        int
-	NATSDataDir     string
-	WebDir          string
-	ModulesDir      string
-	DockerSock      string
-	MailURL         string
-	CalendarURL     string
-	LLMURL          string
-	TailscaleURL    string
-	SkinsDir        string
+	ListenAddr         string
+	DatabaseURL        string
+	MasterKeyHex       string
+	VaultKey           []byte
+	TokenPublicKey     ed25519.PublicKey
+	TokenPrivateKey    ed25519.PrivateKey
+	InternalSecret     string
+	AllowedOrigins     []string
+	TrustedProxies     []netip.Prefix
+	NATSHost           string
+	NATSPort           int
+	NATSDataDir        string
+	WebDir             string
+	ModulesDir         string
+	DockerSock         string
+	DockerNetwork      string
+	DataHostDir        string
+	ModuleRegistry     string
+	ModuleTag          string
+	CoreInternalURL    string
+	NATSInternalURL    string
+	DefaultOllamaURL   string
+	DefaultOllamaModel string
+	TailscaleAuthKey   string
+	MailURL            string
+	CalendarURL        string
+	LLMURL             string
+	TailscaleURL       string
+	SkinsDir           string
 }
 
 func Load() Config {
@@ -45,19 +55,29 @@ func Load() Config {
 		NATSPort:     envIntOr("HOMECORE_NATS_PORT", 4222),
 		NATSDataDir:  envOr("HOMECORE_NATS_DIR", "./data/nats"),
 		WebDir:       envOr("HOMECORE_WEB_DIR", "../web/dist"),
-		ModulesDir:   envOr("HOMECORE_MODULES_DIR", "../modules"),
-		DockerSock:   envOr("HOMECORE_DOCKER_SOCK", "/var/run/docker.sock"),
-		CalendarURL:  os.Getenv("HOMECORE_CALENDAR_URL"),
-		LLMURL:       os.Getenv("HOMECORE_LLM_URL"),
-		TailscaleURL: os.Getenv("HOMECORE_TAILSCALE_URL"),
-		SkinsDir:     envOr("HOMECORE_SKINS_DIR", "../skins"),
-		MailURL:      os.Getenv("HOMECORE_MAIL_URL"),
+		ModulesDir:         envOr("HOMECORE_MODULES_DIR", "../modules"),
+		DockerSock:         envOr("HOMECORE_DOCKER_SOCK", "/var/run/docker.sock"),
+		DockerNetwork:      strings.TrimSpace(os.Getenv("HOMECORE_DOCKER_NETWORK")),
+		DataHostDir:        strings.TrimSpace(os.Getenv("HOMECORE_DATA_HOST_DIR")),
+		ModuleRegistry:     strings.TrimRight(strings.TrimSpace(os.Getenv("HOMECORE_MODULE_REGISTRY")), "/"),
+		ModuleTag:          strings.TrimSpace(os.Getenv("HOMECORE_MODULE_TAG")),
+		CoreInternalURL:    envOr("HOMECORE_CORE_INTERNAL_URL", "http://core:8080"),
+		NATSInternalURL:    envOr("HOMECORE_NATS_INTERNAL_URL", "nats://core:4222"),
+		DefaultOllamaURL:   envOr("OLLAMA_URL", "http://host.docker.internal:11434"),
+		DefaultOllamaModel: envOr("OLLAMA_MODEL", "qwen2.5:7b"),
+		TailscaleAuthKey:   strings.TrimSpace(os.Getenv("TAILSCALE_AUTH_KEY")),
+		CalendarURL:        os.Getenv("HOMECORE_CALENDAR_URL"),
+		LLMURL:             os.Getenv("HOMECORE_LLM_URL"),
+		TailscaleURL:       os.Getenv("HOMECORE_TAILSCALE_URL"),
+		SkinsDir:           envOr("HOMECORE_SKINS_DIR", "../skins"),
+		MailURL:            os.Getenv("HOMECORE_MAIL_URL"),
 	}
 
 	master, err := sdk.LoadMasterKey()
 	if err != nil {
 		log.Fatal(err)
 	}
+	cfg.MasterKeyHex = hex.EncodeToString(master)
 	cfg.VaultKey = sdk.DeriveSubkey(master, "core-vault")
 	cfg.TokenPublicKey, cfg.TokenPrivateKey = sdk.DeriveTokenKeyPair(master)
 	cfg.InternalSecret = envOr("HOMECORE_INTERNAL_SECRET", hex.EncodeToString(sdk.DeriveSubkey(master, "internal-service-auth")))

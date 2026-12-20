@@ -35,13 +35,30 @@ type ModuleRecord struct {
 	Status              string              `json:"status"` // active | pending_approval | disabled
 	Endpoint            string              `json:"endpoint"`
 	Healthy             bool                `json:"healthy"`
+	Container           *ContainerSummary   `json:"container,omitempty"`
 	UpdatedAt           time.Time           `json:"updated_at"`
+}
+
+type RuntimeOptions struct {
+	DatabaseURL        string
+	MasterKeyHex       string
+	InternalSecret     string
+	DockerNetwork      string
+	DataHostDir        string
+	ModuleRegistry     string
+	ModuleTag          string
+	CoreInternalURL    string
+	NATSInternalURL    string
+	DefaultOllamaURL   string
+	DefaultOllamaModel string
+	TailscaleAuthKey   string
 }
 
 type Manager struct {
 	db       *pgxpool.Pool
 	privKey  ed25519.PrivateKey
 	docker   *DockerClient
+	opts     RuntimeOptions
 	mu       sync.RWMutex
 	cache    map[string]*ModuleRecord
 	http     *http.Client
@@ -69,6 +86,16 @@ func NewManager(db *pgxpool.Pool, privKey ed25519.PrivateKey, dockerSock string)
 
 func (m *Manager) DockerAvailable() bool {
 	return m.docker.Available()
+}
+
+func (m *Manager) DockerError() string {
+	return m.docker.Error()
+}
+
+func (m *Manager) SetRuntimeOptions(opts RuntimeOptions) {
+	m.mu.Lock()
+	m.opts = opts
+	m.mu.Unlock()
 }
 
 // DiscoverLocalManifests scans modules/*/module.yaml on startup and registers/updates them.
@@ -273,6 +300,7 @@ func (m *Manager) ReloadCache(ctx context.Context) error {
 	for id, rec := range next {
 		if prev := m.cache[id]; prev != nil && prev.ManifestSHA256 == rec.ManifestSHA256 && prev.Status == rec.Status {
 			rec.Healthy = prev.Healthy
+			rec.Container = prev.Container
 		}
 	}
 	m.cache = next
@@ -307,6 +335,17 @@ func (m *Manager) PollHealth(ctx context.Context) {
 }
 
 func (m *Manager) pollOnce(ctx context.Context) {
+	managed := map[string]*ContainerSummary{}
+	if m.docker.Available() {
+		if list, err := m.docker.ListManaged(ctx); err == nil {
+			for i := range list {
+				if id := list[i].Labels[labelModuleID]; id != "" {
+					managed[id] = list[i].Summary()
+				}
+			}
+		}
+	}
+
 	var wg sync.WaitGroup
 	for _, rec := range m.List(ctx) {
 		wg.Go(func() {
@@ -315,6 +354,9 @@ func (m *Manager) pollOnce(ctx context.Context) {
 			defer m.mu.Unlock()
 			if current := m.cache[rec.ID]; current != nil && current.UpdatedAt.Equal(rec.UpdatedAt) {
 				current.Healthy = healthy
+				if m.docker.Available() {
+					current.Container = managed[rec.ID]
+				}
 			}
 		})
 	}

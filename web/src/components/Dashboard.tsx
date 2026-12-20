@@ -3,15 +3,22 @@ import {
   Box,
   CalendarDays,
   Check,
+  Download,
   Home,
   Inbox,
   KeyRound,
   Mail,
   Network,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCw,
   ShieldCheck,
   Sparkles,
+  Square,
   Sun,
   Moon,
+  Trash2,
 } from 'lucide-react';
 import {
   api,
@@ -110,10 +117,28 @@ function egress(m: ModuleRecord) {
   );
 }
 const memory = (m: ModuleRecord) => m.manifest.runtime.resources?.memory_limit_mb;
-function Inspector({ m, close, refresh }: { m: ModuleRecord; close: () => void; refresh: () => void }) {
+function Inspector({
+  m,
+  dockerAvailable,
+  close,
+  refresh,
+}: {
+  m: ModuleRecord;
+  dockerAvailable?: boolean;
+  close: () => void;
+  refresh: () => void;
+}) {
   const p = m.manifest.permissions;
   const { busy, run, error } = useAction();
+  const [imageOverride, setImageOverride] = useState(m.container?.image ?? m.manifest.runtime.image ?? '');
+  const [ollamaUrl, setOllamaUrl] = useState('http://host.docker.internal:11434');
+  const [ollamaModel, setOllamaModel] = useState('qwen2.5:7b');
+  const [tailscaleKey, setTailscaleKey] = useState('');
+  const [syncDays, setSyncDays] = useState('30');
+  const isContainer = m.manifest.runtime.type === 'container';
   const rows = [
+    ['Runtime', isContainer ? m.manifest.runtime.image || 'Container' : m.endpoint || 'External'],
+    ['Container', m.container ? `${m.container.name} · ${m.container.status}` : isContainer ? 'Not installed' : 'External'],
     ['API', p.api?.join(', ')],
     ['Subscribe', p.events?.subscribe?.join(', ')],
     ['Publish', p.events?.publish?.join(', ')],
@@ -121,6 +146,20 @@ function Inspector({ m, close, refresh }: { m: ModuleRecord; close: () => void; 
     ['Egress', egress(m)],
     ['RAM limit', memory(m) ? memory(m) + ' MB' : 'Unspecified'],
   ];
+
+  function collectEnv(): Record<string, string> {
+    const env: Record<string, string> = {};
+    if (m.id === 'core.llm-sorter') {
+      if (ollamaUrl.trim()) env.OLLAMA_URL = ollamaUrl.trim();
+      if (ollamaModel.trim()) env.OLLAMA_MODEL = ollamaModel.trim();
+    } else if (m.id === 'core.tailscale' && tailscaleKey.trim()) {
+      env.TAILSCALE_AUTH_KEY = tailscaleKey.trim();
+    } else if (m.id === 'core.mail' && syncDays.trim()) {
+      env.MAIL_INITIAL_SYNC_DAYS = syncDays.trim();
+    }
+    return env;
+  }
+
   return (
     <Sheet title={m.name + ' · v' + m.version} close={close}>
       <code>{m.id}</code>
@@ -134,29 +173,208 @@ function Inspector({ m, close, refresh }: { m: ModuleRecord; close: () => void; 
           </div>
         ))}
       </div>
+      {dockerAvailable && isContainer && !m.container && (
+        <div className="stack">
+          <h3>Container configuration</h3>
+          <label>
+            Container image
+            <input value={imageOverride} onChange={(e) => setImageOverride(e.target.value)} />
+          </label>
+          {m.id === 'core.llm-sorter' && (
+            <>
+              <label>
+                Ollama URL
+                <input value={ollamaUrl} onChange={(e) => setOllamaUrl(e.target.value)} />
+              </label>
+              <label>
+                Ollama model
+                <input value={ollamaModel} onChange={(e) => setOllamaModel(e.target.value)} />
+              </label>
+            </>
+          )}
+          {m.id === 'core.tailscale' && (
+            <label>
+              Tailscale Auth Key (optional)
+              <input
+                type="password"
+                placeholder="tskey-auth-..."
+                value={tailscaleKey}
+                onChange={(e) => setTailscaleKey(e.target.value)}
+              />
+            </label>
+          )}
+          {m.id === 'core.mail' && (
+            <label>
+              Initial sync window (days)
+              <input value={syncDays} onChange={(e) => setSyncDays(e.target.value)} />
+            </label>
+          )}
+        </div>
+      )}
       <details>
         <summary>Inspect module.yaml</summary>
         <pre>{JSON.stringify(m.manifest, null, 2)}</pre>
       </details>
       {error}
-      {m.status === 'pending_approval' ? (
-        <button
-          className="act-positive"
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              await api.approveModule(m.id);
-              refresh();
-              close();
-            })
-          }
-        >
-          <ShieldCheck />
-          Approve permissions
-        </button>
-      ) : (
-        <p>{m.status === 'active' ? 'Permissions approved' : 'Module disabled'}</p>
+      <div className="row wrap">
+        {m.status === 'pending_approval' && (!dockerAvailable || !isContainer) && (
+          <button
+            className="act-positive"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await api.approveModule(m.id, m.manifest_sha256);
+                refresh();
+                close();
+              })
+            }
+          >
+            <ShieldCheck />
+            Approve permissions
+          </button>
+        )}
+        {dockerAvailable && isContainer && !m.container && (
+          <button
+            className="act-primary"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await api.installModule(m.id, {
+                  manifest_sha256: m.manifest_sha256,
+                  image: imageOverride.trim() || undefined,
+                  env: collectEnv(),
+                });
+                refresh();
+                close();
+              })
+            }
+          >
+            <Download />
+            {busy ? 'Pulling & starting…' : 'Install & Start'}
+          </button>
+        )}
+        {dockerAvailable && isContainer && m.container && (
+          <>
+            {m.container.state === 'running' ? (
+              <>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      await api.restartModule(m.id);
+                      refresh();
+                      close();
+                    })
+                  }
+                >
+                  <RotateCw />
+                  Restart
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      await api.stopModule(m.id);
+                      refresh();
+                      close();
+                    })
+                  }
+                >
+                  <Square />
+                  Stop
+                </button>
+              </>
+            ) : (
+              <button
+                className="act-positive"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await api.startModule(m.id);
+                    refresh();
+                    close();
+                  })
+                }
+              >
+                <Play />
+                Start
+              </button>
+            )}
+            <button
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await api.updateModule(m.id);
+                  refresh();
+                  close();
+                })
+              }
+            >
+              <RefreshCw />
+              {busy ? 'Updating…' : 'Update'}
+            </button>
+            <button
+              className="act-danger"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await api.uninstallModule(m.id, false);
+                  refresh();
+                  close();
+                })
+              }
+            >
+              <Trash2 />
+              Remove container
+            </button>
+          </>
+        )}
+      </div>
+      {!dockerAvailable && isContainer && (
+        <small>
+          Mount <code>/var/run/docker.sock</code> into Core to install, update, and manage sibling module containers
+          from this dashboard.
+        </small>
       )}
+    </Sheet>
+  );
+}
+
+function AddModuleSheet({ close, refresh }: { close: () => void; refresh: () => void }) {
+  const { busy, run, error } = useAction();
+  const [yamlText, setYamlText] = useState('');
+  const [endpoint, setEndpoint] = useState('');
+  return (
+    <Sheet title="Register custom module" close={close}>
+      <p>Paste a HomeCore <code>module.yaml</code> manifest (container image or external HTTP service).</p>
+      <label>
+        module.yaml
+        <textarea
+          rows={10}
+          placeholder="id: community.zeroaggro&#10;name: ZeroAggro&#10;version: 0.1.0&#10;runtime:&#10;  type: container&#10;  image: ghcr.io/finalfactory/zeroaggro:latest&#10;  port: 8090"
+          value={yamlText}
+          onChange={(e) => setYamlText(e.target.value)}
+        />
+      </label>
+      <label>
+        Endpoint override (optional, for external modules)
+        <input placeholder="http://zeroaggro:8090" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
+      </label>
+      {error}
+      <button
+        className="act-primary"
+        disabled={busy || !yamlText.trim()}
+        onClick={() =>
+          run(async () => {
+            await api.registerModule(yamlText, endpoint.trim() || undefined);
+            refresh();
+            close();
+          })
+        }
+      >
+        <Plus />
+        Register module
+      </button>
     </Sheet>
   );
 }
@@ -164,6 +382,8 @@ function Inspector({ m, close, refresh }: { m: ModuleRecord; close: () => void; 
 interface Props {
   user: User;
   modules: ModuleRecord[];
+  dockerAvailable?: boolean;
+  dockerError?: string;
   items: ApprovalItem[];
   accounts?: MailAccount[];
   picker: ReactNode;
@@ -172,7 +392,19 @@ interface Props {
   calendarRev: number;
   refresh: () => void;
 }
-export function Dashboard({ user, modules, items, accounts, picker, go, rev, calendarRev, refresh }: Props) {
+export function Dashboard({
+  user,
+  modules,
+  dockerAvailable,
+  dockerError,
+  items,
+  accounts,
+  picker,
+  go,
+  rev,
+  calendarRev,
+  refresh,
+}: Props) {
   const network = useResource('network', api.network, rev);
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -261,21 +493,42 @@ export function Dashboard({ user, modules, items, accounts, picker, go, rev, cal
           </div>
         </section>
       </div>
-      <Modules modules={modules} refresh={refresh} />
+      <Modules
+        modules={modules}
+        dockerAvailable={dockerAvailable}
+        dockerError={dockerError}
+        refresh={refresh}
+      />
       {picker}
     </div>
   );
 }
 
-export function Modules({ modules, refresh }: Pick<Props, 'modules' | 'refresh'>) {
+export function Modules({
+  modules,
+  dockerAvailable,
+  dockerError,
+  refresh,
+}: Pick<Props, 'modules' | 'dockerAvailable' | 'dockerError' | 'refresh'>) {
   const [inspect, setInspect] = useState<ModuleRecord>();
+  const [adding, setAdding] = useState(false);
   const healthy = modules.filter((m) => m.healthy).length;
   return (
     <>
       <section id="modules">
         <div className="row heading wrap">
-          <h2>Modules & permissions</h2>
+          <h2>Modules & Store</h2>
           <span className="chip">{healthy} healthy</span>
+          <span
+            className={'chip ' + (dockerAvailable ? '' : 'amber')}
+            title={dockerAvailable ? 'Core manages sibling containers via Docker Engine' : dockerError || 'Docker socket not mounted'}
+          >
+            {dockerAvailable ? 'Docker orchestrator ready' : 'External / Compose mode'}
+          </span>
+          <button className="end" onClick={() => setAdding(true)}>
+            <Plus />
+            Add module
+          </button>
         </div>
         <div className="modules">
           {modules.map((m, i) => {
@@ -288,6 +541,15 @@ export function Modules({ modules, refresh }: Pick<Props, 'modules' | 'refresh'>
                   'core.tailscale': Network,
                 } as Record<string, typeof Box>
               )[m.id] ?? Box;
+            const stateLabel = m.healthy
+              ? 'Online'
+              : m.container
+                ? m.container.state === 'running'
+                  ? 'Starting…'
+                  : 'Stopped'
+                : dockerAvailable && m.manifest.runtime.type === 'container'
+                  ? 'Installable'
+                  : 'Offline';
             return (
               <button className="module stack card" key={m.id} onClick={() => setInspect(m)}>
                 <span className="row">
@@ -296,7 +558,7 @@ export function Modules({ modules, refresh }: Pick<Props, 'modules' | 'refresh'>
                   </span>
                   <b className="clip">{m.name}</b>
                   <span
-                    title={m.healthy ? 'Healthy' : 'Offline'}
+                    title={stateLabel}
                     className={'dot ' + (m.healthy ? '' : 'amber')}
                   />
                   <small className="mono">{memory(m) ? memory(m) + ' MB' : '—'}</small>
@@ -307,7 +569,7 @@ export function Modules({ modules, refresh }: Pick<Props, 'modules' | 'refresh'>
                     {m.status === 'pending_approval'
                       ? 'Review permissions'
                       : (m.manifest.permissions.api?.length ?? 0) + ' API scopes'}{' '}
-                    · {m.healthy ? 'Online' : 'Offline'}
+                    · {stateLabel}
                   </span>
                   <span className="row">
                     <Network />
@@ -320,7 +582,15 @@ export function Modules({ modules, refresh }: Pick<Props, 'modules' | 'refresh'>
         </div>
         {!modules.length && <p>No modules registered.</p>}
       </section>
-      {inspect && <Inspector m={inspect} close={() => setInspect(undefined)} refresh={refresh} />}
+      {inspect && (
+        <Inspector
+          m={inspect}
+          dockerAvailable={dockerAvailable}
+          close={() => setInspect(undefined)}
+          refresh={refresh}
+        />
+      )}
+      {adding && <AddModuleSheet close={() => setAdding(false)} refresh={refresh} />}
     </>
   );
 }

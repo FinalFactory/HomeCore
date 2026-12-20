@@ -41,6 +41,20 @@ func main() {
 	log.Printf("Embedded NATS JetStream listening at %s", eventBus.Server.ClientURL())
 
 	modMgr := modules.NewManager(pool, cfg.TokenPrivateKey, cfg.DockerSock)
+	modMgr.SetRuntimeOptions(modules.RuntimeOptions{
+		DatabaseURL:        cfg.DatabaseURL,
+		MasterKeyHex:       cfg.MasterKeyHex,
+		InternalSecret:     cfg.InternalSecret,
+		DockerNetwork:      cfg.DockerNetwork,
+		DataHostDir:        cfg.DataHostDir,
+		ModuleRegistry:     cfg.ModuleRegistry,
+		ModuleTag:          cfg.ModuleTag,
+		CoreInternalURL:    cfg.CoreInternalURL,
+		NATSInternalURL:    cfg.NATSInternalURL,
+		DefaultOllamaURL:   cfg.DefaultOllamaURL,
+		DefaultOllamaModel: cfg.DefaultOllamaModel,
+		TailscaleAuthKey:   cfg.TailscaleAuthKey,
+	})
 	if err := modMgr.DiscoverLocalManifests(ctx, cfg.ModulesDir, map[string]string{
 		"core.mail": cfg.MailURL, "core.calendar": cfg.CalendarURL,
 		"core.llm-sorter": cfg.LLMURL, "core.tailscale": cfg.TailscaleURL,

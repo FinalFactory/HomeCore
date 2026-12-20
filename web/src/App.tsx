@@ -347,13 +347,20 @@ function Workspace({ user }: { user: User }) {
         )}
         {page === 'Modules' && (
           <div className="scroll">
-            <Modules modules={manifest.data?.modules ?? []} refresh={refresh} />
+            <Modules
+              modules={manifest.data?.modules ?? []}
+              dockerAvailable={manifest.data?.docker_available}
+              dockerError={manifest.data?.docker_error}
+              refresh={refresh}
+            />
           </div>
         )}
         {page === 'Core' && (
           <Dashboard
             user={user}
             modules={manifest.data?.modules ?? []}
+            dockerAvailable={manifest.data?.docker_available}
+            dockerError={manifest.data?.docker_error}
             items={items}
             accounts={accounts.data?.accounts}
             picker={picker}

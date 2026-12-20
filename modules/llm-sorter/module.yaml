@@ -3,7 +3,7 @@ name: Mail Sorter
 version: 0.1.0
 runtime:
   type: container
-  image: homecore/mod-llm-sorter:0.1.0
+  image: ghcr.io/finalfactory/homecore-llm-sorter:v0.1.0-rc.2
   endpoint: http://llm-sorter:8083
   port: 8083
   health_path: /healthz

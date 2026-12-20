@@ -1,0 +1,456 @@
+package modules
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+var (
+	ErrDockerUnavailable = errors.New("docker engine unavailable")
+	ErrNotContainer      = errors.New("module runtime is not a managed container")
+	ErrNotInstalled      = errors.New("module container is not installed")
+	safeEnvKeyPattern    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
+)
+
+type InstallOptions struct {
+	ManifestSHA256 *string           `json:"manifest_sha256,omitempty"`
+	Image          string            `json:"image,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
+	PullAlways     bool              `json:"pull_always,omitempty"`
+}
+
+var reservedEnvKeys = map[string]bool{
+	"CORE_URL":                 true,
+	"NATS_URL":                 true,
+	"DATABASE_URL":             true,
+	"HOMECORE_MASTER_KEY":      true,
+	"HOMECORE_INTERNAL_SECRET": true,
+	"HOMECORE_MODULE_ID":       true,
+	"MAIL_URL":                 true,
+}
+
+func allowedUserEnvKeys(moduleID string) map[string]bool {
+	switch moduleID {
+	case "core.mail":
+		return map[string]bool{"MAIL_INITIAL_SYNC_DAYS": true}
+	case "core.llm-sorter":
+		return map[string]bool{
+			"OLLAMA_URL":      true,
+			"OLLAMA_MODEL":    true,
+			"OPENAI_BASE_URL": true,
+			"LLM_API_KEY":     true,
+		}
+	case "core.tailscale":
+		return map[string]bool{"TAILSCALE_AUTH_KEY": true}
+	case "core.calendar":
+		return map[string]bool{}
+	default:
+		return nil // non-core modules allow safe non-reserved uppercase env keys
+	}
+}
+
+func moduleAlias(moduleID string) string {
+	if strings.HasPrefix(moduleID, "core.") {
+		return strings.TrimPrefix(moduleID, "core.")
+	}
+	return strings.ReplaceAll(moduleID, ".", "-")
+}
+
+func moduleContainerName(moduleID string) string {
+	return "homecore-mod-" + moduleAlias(moduleID)
+}
+
+func (m *Manager) runtimeOptions() RuntimeOptions {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.opts
+}
+
+func (m *Manager) resolveModuleImage(rec *ModuleRecord, override string) (string, error) {
+	img := strings.TrimSpace(override)
+	if img == "" {
+		img = strings.TrimSpace(rec.Manifest.Runtime.Image)
+	}
+	if img == "" {
+		return "", fmt.Errorf("%w: manifest defines no container image", ErrInvalid)
+	}
+	if strings.ContainsAny(img, " \t\r\n") {
+		return "", fmt.Errorf("%w: invalid container image", ErrInvalid)
+	}
+
+	opts := m.runtimeOptions()
+	if override == "" && strings.HasPrefix(rec.ID, "core.") {
+		if opts.ModuleRegistry != "" {
+			repo, tag, err := splitImageRef(img)
+			if err != nil {
+				return "", fmt.Errorf("%w: %v", ErrInvalid, err)
+			}
+			imgName := path.Base(repo)
+			if opts.ModuleTag != "" {
+				tag = opts.ModuleTag
+			}
+			img = opts.ModuleRegistry + "/" + imgName + ":" + tag
+		} else if opts.ModuleTag != "" {
+			repo, _, err := splitImageRef(img)
+			if err != nil {
+				return "", fmt.Errorf("%w: %v", ErrInvalid, err)
+			}
+			img = repo + ":" + opts.ModuleTag
+		}
+	}
+	return img, nil
+}
+
+func (m *Manager) buildModuleEnv(rec *ModuleRecord, userEnv map[string]string) ([]string, error) {
+	opts := m.runtimeOptions()
+	envMap := map[string]string{
+		"HOMECORE_MODULE_ID": rec.ID,
+		"CORE_URL":           firstNonEmpty(opts.CoreInternalURL, "http://core:8080"),
+	}
+
+	if len(rec.Manifest.Permissions.Events.Subscribe) > 0 || len(rec.Manifest.Permissions.Events.Publish) > 0 {
+		envMap["NATS_URL"] = firstNonEmpty(opts.NATSInternalURL, "nats://core:4222")
+	}
+	if rec.Manifest.Dependencies.Database && opts.DatabaseURL != "" {
+		envMap["DATABASE_URL"] = opts.DatabaseURL
+	}
+
+	switch rec.ID {
+	case "core.mail":
+		if opts.MasterKeyHex != "" {
+			envMap["HOMECORE_MASTER_KEY"] = opts.MasterKeyHex
+		}
+		envMap["MAIL_INITIAL_SYNC_DAYS"] = "30"
+	case "core.llm-sorter":
+		if opts.InternalSecret != "" {
+			envMap["HOMECORE_INTERNAL_SECRET"] = opts.InternalSecret
+		}
+		envMap["MAIL_URL"] = "http://mail:8081"
+		envMap["OLLAMA_URL"] = firstNonEmpty(opts.DefaultOllamaURL, "http://host.docker.internal:11434")
+		envMap["OLLAMA_MODEL"] = firstNonEmpty(opts.DefaultOllamaModel, "qwen2.5:7b")
+		envMap["OPENAI_BASE_URL"] = "https://api.openai.com"
+	case "core.tailscale":
+		envMap["TS_STATE_DIR"] = "/data/tailscale"
+		if opts.TailscaleAuthKey != "" {
+			envMap["TAILSCALE_AUTH_KEY"] = opts.TailscaleAuthKey
+		}
+	}
+
+	allowed := allowedUserEnvKeys(rec.ID)
+	for k, v := range userEnv {
+		k = strings.TrimSpace(k)
+		if !safeEnvKeyPattern.MatchString(k) || reservedEnvKeys[k] {
+			return nil, fmt.Errorf("%w: env var %q is not allowed", ErrInvalid, k)
+		}
+		if strings.ContainsAny(v, "\r\n\x00") {
+			return nil, fmt.Errorf("%w: env var %q contains invalid characters", ErrInvalid, k)
+		}
+		if allowed != nil && !allowed[k] {
+			return nil, fmt.Errorf("%w: env var %q is not configurable for %s", ErrInvalid, k, rec.ID)
+		}
+		if v == "" {
+			delete(envMap, k)
+			continue
+		}
+		envMap[k] = v
+	}
+
+	keys := make([]string, 0, len(envMap))
+	for k := range envMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+envMap[k])
+	}
+	return out, nil
+}
+
+func (m *Manager) buildModuleBinds(rec *ModuleRecord) []string {
+	opts := m.runtimeOptions()
+	var mountTarget string
+	switch rec.ID {
+	case "core.mail":
+		mountTarget = "/data/mail-blobs"
+	case "core.tailscale":
+		mountTarget = "/data/tailscale"
+	default:
+		if !rec.Manifest.Dependencies.BlobStore {
+			return nil
+		}
+		mountTarget = "/data"
+	}
+
+	alias := moduleAlias(rec.ID)
+	if opts.DataHostDir != "" {
+		hostBase := strings.TrimRight(opts.DataHostDir, "/\\")
+		return []string{hostBase + "/modules/" + alias + ":" + mountTarget}
+	}
+	return []string{"homecore-mod-" + alias + ":" + mountTarget}
+}
+
+func (m *Manager) setModuleStatus(ctx context.Context, id, status, endpoint string) error {
+	if m.db == nil {
+		m.mu.Lock()
+		if rec := m.cache[id]; rec != nil {
+			rec.Status = status
+			if endpoint != "" {
+				rec.Endpoint = endpoint
+			}
+		}
+		m.mu.Unlock()
+		return nil
+	}
+	var err error
+	if endpoint != "" {
+		_, err = m.db.Exec(ctx, `UPDATE modules SET status = $1, endpoint = $2, updated_at = NOW() WHERE id = $3`, status, endpoint, id)
+	} else {
+		_, err = m.db.Exec(ctx, `UPDATE modules SET status = $1, updated_at = NOW() WHERE id = $2`, status, id)
+	}
+	return err
+}
+
+func (m *Manager) syncContainerState(ctx context.Context, id string) *ModuleRecord {
+	var summary *ContainerSummary
+	if m.docker.Available() {
+		if c, err := m.docker.FindModuleContainer(ctx, id); err == nil && c != nil {
+			summary = c.Summary()
+		}
+	}
+	rec := m.Get(id)
+	if rec == nil {
+		return nil
+	}
+	healthy := m.checkHealth(ctx, rec)
+	m.mu.Lock()
+	if cur := m.cache[id]; cur != nil {
+		cur.Container = summary
+		cur.Healthy = healthy
+		cp := *cur
+		m.mu.Unlock()
+		return &cp
+	}
+	m.mu.Unlock()
+	return rec
+}
+
+func (m *Manager) InstallModule(ctx context.Context, id string, req InstallOptions) (*ModuleRecord, error) {
+	if !m.docker.Available() {
+		return nil, fmt.Errorf("%w: %s", ErrDockerUnavailable, m.docker.Error())
+	}
+	rec := m.Get(id)
+	if rec == nil {
+		return nil, ErrNotFound
+	}
+	if rec.Manifest.Runtime.Type != "container" {
+		return nil, ErrNotContainer
+	}
+
+	if rec.Status == "pending_approval" {
+		if m.db != nil {
+			var err error
+			rec, err = m.ApproveModule(ctx, id, req.ManifestSHA256)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			if req.ManifestSHA256 != nil && *req.ManifestSHA256 != rec.ManifestSHA256 {
+				return nil, ErrChanged
+			}
+			_ = m.setModuleStatus(ctx, id, "active", "")
+			rec = m.Get(id)
+		}
+	}
+
+	image, err := m.resolveModuleImage(rec, req.Image)
+	if err != nil {
+		return nil, err
+	}
+	env, err := m.buildModuleEnv(rec, req.Env)
+	if err != nil {
+		return nil, err
+	}
+	opts := m.runtimeOptions()
+	primaryNet, extraNets, err := m.docker.EnsureCoreNetwork(ctx, opts.DockerNetwork)
+	if err != nil {
+		return nil, fmt.Errorf("ensure docker network: %w", err)
+	}
+
+	alias := moduleAlias(rec.ID)
+	spec := ContainerSpec{
+		ModuleID:      rec.ID,
+		Version:       rec.Version,
+		Name:          moduleContainerName(rec.ID),
+		Alias:         alias,
+		Image:         image,
+		Env:           env,
+		Binds:         m.buildModuleBinds(rec),
+		MemoryLimitMB: rec.Manifest.Runtime.Resources.MemoryLimitMB,
+		PullAlways:    req.PullAlways,
+		Network:       primaryNet,
+		ExtraNetworks: extraNets,
+	}
+
+	if _, err := m.docker.CreateAndStartModule(ctx, spec); err != nil {
+		return nil, err
+	}
+
+	endpoint := fmt.Sprintf("http://%s:%d", alias, rec.Manifest.Runtime.Port)
+	if err := m.setModuleStatus(ctx, rec.ID, "active", endpoint); err != nil {
+		return nil, err
+	}
+	if m.db != nil {
+		if _, err := m.refresh(ctx, rec.ID); err != nil {
+			return nil, err
+		}
+	}
+	return m.syncContainerState(ctx, rec.ID), nil
+}
+
+func (m *Manager) StartModule(ctx context.Context, id string) (*ModuleRecord, error) {
+	if !m.docker.Available() {
+		return nil, fmt.Errorf("%w: %s", ErrDockerUnavailable, m.docker.Error())
+	}
+	rec := m.Get(id)
+	if rec == nil {
+		return nil, ErrNotFound
+	}
+	if rec.Manifest.Runtime.Type != "container" {
+		return nil, ErrNotContainer
+	}
+	existing, err := m.docker.FindModuleContainer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return m.InstallModule(ctx, id, InstallOptions{})
+	}
+	if err := m.docker.StartContainer(ctx, existing.ID, id); err != nil {
+		return nil, err
+	}
+	if err := m.setModuleStatus(ctx, id, "active", ""); err != nil {
+		return nil, err
+	}
+	if m.db != nil {
+		if _, err := m.refresh(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return m.syncContainerState(ctx, id), nil
+}
+
+func (m *Manager) StopModule(ctx context.Context, id string) (*ModuleRecord, error) {
+	if !m.docker.Available() {
+		return nil, fmt.Errorf("%w: %s", ErrDockerUnavailable, m.docker.Error())
+	}
+	rec := m.Get(id)
+	if rec == nil {
+		return nil, ErrNotFound
+	}
+	existing, err := m.docker.FindModuleContainer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, ErrNotInstalled
+	}
+	if err := m.docker.StopContainer(ctx, existing.ID, id); err != nil {
+		return nil, err
+	}
+	if err := m.setModuleStatus(ctx, id, "disabled", ""); err != nil {
+		return nil, err
+	}
+	if m.db != nil {
+		if _, err := m.refresh(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return m.syncContainerState(ctx, id), nil
+}
+
+func (m *Manager) RestartModule(ctx context.Context, id string) (*ModuleRecord, error) {
+	if !m.docker.Available() {
+		return nil, fmt.Errorf("%w: %s", ErrDockerUnavailable, m.docker.Error())
+	}
+	rec := m.Get(id)
+	if rec == nil {
+		return nil, ErrNotFound
+	}
+	existing, err := m.docker.FindModuleContainer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, ErrNotInstalled
+	}
+	if err := m.docker.RestartContainer(ctx, existing.ID); err != nil {
+		return nil, err
+	}
+	return m.syncContainerState(ctx, id), nil
+}
+
+func (m *Manager) UpdateModule(ctx context.Context, id, imageOverride string) (*ModuleRecord, error) {
+	if !m.docker.Available() {
+		return nil, fmt.Errorf("%w: %s", ErrDockerUnavailable, m.docker.Error())
+	}
+	preserved := map[string]string{}
+	if existing, err := m.docker.FindModuleContainer(ctx, id); err == nil && existing != nil {
+		if info, _, err := m.docker.inspectContainer(ctx, existing.ID); err == nil && info != nil {
+			allowed := allowedUserEnvKeys(id)
+			for _, kv := range info.Config.Env {
+				k, v, ok := strings.Cut(kv, "=")
+				if !ok || reservedEnvKeys[k] || !safeEnvKeyPattern.MatchString(k) {
+					continue
+				}
+				if allowed == nil || allowed[k] {
+					preserved[k] = v
+				}
+			}
+		}
+	}
+	return m.InstallModule(ctx, id, InstallOptions{
+		Image:      imageOverride,
+		Env:        preserved,
+		PullAlways: true,
+	})
+}
+
+func (m *Manager) UninstallModule(ctx context.Context, id string, purgeData bool) (*ModuleRecord, error) {
+	if !m.docker.Available() {
+		return nil, fmt.Errorf("%w: %s", ErrDockerUnavailable, m.docker.Error())
+	}
+	rec := m.Get(id)
+	if rec == nil {
+		return nil, ErrNotFound
+	}
+	if existing, err := m.docker.FindModuleContainer(ctx, id); err == nil && existing != nil {
+		_ = m.docker.StopContainer(ctx, existing.ID, id)
+		if err := m.docker.RemoveContainer(ctx, existing.ID, id, purgeData); err != nil {
+			return nil, err
+		}
+	}
+	if err := m.setModuleStatus(ctx, id, "disabled", ""); err != nil {
+		return nil, err
+	}
+	if m.db != nil {
+		if _, err := m.refresh(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return m.syncContainerState(ctx, id), nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}

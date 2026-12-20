@@ -3,7 +3,7 @@ name: Tailscale
 version: 0.1.0
 runtime:
   type: container
-  image: homecore/mod-tailscale:0.1.0
+  image: ghcr.io/finalfactory/homecore-tailscale:v0.1.0-rc.2
   endpoint: http://tailscale:8084
   port: 8084
   health_path: /healthz
