@@ -26,30 +26,32 @@ import (
 )
 
 type Server struct {
-	cfg     config.Config
-	logins  loginLimiter
-	db      *pgxpool.Pool
-	vault   *vault.Vault
-	bus     *bus.Bus
-	authSvc *auth.Service
-	skinMgr *skins.Manager
-	modMgr  *modules.Manager
-	wsHub   *ws.Hub
-	httpCli *http.Client
+	cfg        config.Config
+	logins     loginLimiter
+	challenges *auth.ChallengeStore
+	db         *pgxpool.Pool
+	vault      *vault.Vault
+	bus        *bus.Bus
+	authSvc    *auth.Service
+	skinMgr    *skins.Manager
+	modMgr     *modules.Manager
+	wsHub      *ws.Hub
+	httpCli    *http.Client
 }
 
 func New(cfg config.Config, pool *pgxpool.Pool, v *vault.Vault, b *bus.Bus, modMgr *modules.Manager) *Server {
 	authSvc := auth.NewService(pool)
 	return &Server{
-		cfg:     cfg,
-		db:      pool,
-		vault:   v,
-		bus:     b,
-		authSvc: authSvc,
-		skinMgr: skins.New(pool),
-		modMgr:  modMgr,
-		wsHub:   ws.NewHub(authSvc, b.Conn, cfg.AllowOrigin),
-		httpCli: &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		cfg:        cfg,
+		challenges: auth.NewChallengeStore(),
+		db:         pool,
+		vault:      v,
+		bus:        b,
+		authSvc:    authSvc,
+		skinMgr:    skins.New(pool),
+		modMgr:     modMgr,
+		wsHub:      ws.NewHub(authSvc, b.Conn, cfg.AllowOrigin),
+		httpCli:    &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
 
@@ -62,6 +64,12 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/setup", s.handleAuthSetup)
 	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("POST /api/auth/passkey/setup/begin", s.handlePasskeySetupBegin)
+	mux.HandleFunc("POST /api/auth/passkey/setup/finish", s.handlePasskeySetupFinish)
+	mux.HandleFunc("POST /api/auth/passkey/login/begin", s.handlePasskeyLoginBegin)
+	mux.HandleFunc("POST /api/auth/passkey/login/finish", s.handlePasskeyLoginFinish)
+	mux.HandleFunc("POST /api/auth/recovery/begin", s.handleRecoveryBegin)
+	mux.HandleFunc("POST /api/auth/recovery/finish", s.handleRecoveryFinish)
 
 	mux.HandleFunc("GET /api/auth/module-pubkey", s.handlePublicKey)
 	mux.HandleFunc("POST /api/internal/service-token", s.handleServiceToken)
@@ -72,6 +80,14 @@ func (s *Server) Routes() http.Handler {
 	// Authenticated Core API
 	authed := http.NewServeMux()
 	authed.HandleFunc("GET /api/auth/me", s.handleMe)
+	authed.HandleFunc("GET /api/auth/passkeys", s.handleListPasskeys)
+	authed.HandleFunc("POST /api/auth/passkeys/register/begin", s.handleAddPasskeyBegin)
+	authed.HandleFunc("POST /api/auth/passkeys/register/finish", s.handleAddPasskeyFinish)
+	authed.HandleFunc("DELETE /api/auth/passkeys/{id}", s.handleDeletePasskey)
+	authed.HandleFunc("PUT /api/auth/password", s.handleSetPassword)
+	authed.HandleFunc("GET /api/users", admin(s.handleListUsers))
+	authed.HandleFunc("POST /api/users", admin(s.handleCreateUser))
+	authed.HandleFunc("DELETE /api/users/{id}", admin(s.handleDeleteUser))
 	authed.HandleFunc("GET /api/ui/manifest", s.handleUIManifest)
 	authed.HandleFunc("GET /api/skins", s.handleSkins)
 	authed.HandleFunc("POST /api/skins", admin(s.handleInstallSkin))
@@ -113,9 +129,11 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, _ := s.authSvc.ResolveToken(r.Context(), auth.ExtractToken(r))
+	hasPasskeys, _ := s.authSvc.HasAnyPasskeys(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"needs_setup":   needsSetup,
 		"authenticated": u != nil,
+		"has_passkeys":  hasPasskeys,
 		"user":          u,
 	})
 }

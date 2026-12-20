@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
-import { CalendarDays, Home, House, Mail, Search, Sun, Moon, LogOut, Palette, Menu } from 'lucide-react';
+import { CalendarDays, Fingerprint, Home, House, KeyRound, Mail, Search, Sun, Moon, LogOut, Palette, Menu } from 'lucide-react';
 import { api, type AuthStatus, type User, type ActiveSkin, type SearchResult } from './api';
 import { applySkin, type Scheme, type SkinManifest } from './skin';
 import { liveUpdates, pageFor, paths, searchTarget, type Page } from './client';
+import { createPasskey, getPasskey, passkeysSupported } from './webauthn';
 import { Hit, Queue, Sheet, useAction, useResource } from './components/shared';
+import { AccountSheet } from './components/AccountSheet';
 import { Dashboard, Modules, Picker } from './components/Dashboard';
 import { InboxView } from './components/Mail';
 import { Calendar } from './components/Calendar';
@@ -36,57 +38,235 @@ function Session() {
   );
 }
 
-function Login({ status }: { status: AuthStatus }) {
+function RecoveryCard({ token }: { token: string }) {
   const { busy, run, error } = useAction();
-  const setup = status.needs_setup;
+  const [label, setLabel] = useState('Recovered Passkey');
+  const [clearExisting, setClearExisting] = useState(true);
   return (
     <div className="login">
-      <section className="card sheet">
+      <section className="card sheet stack">
+        <h1 className="brand row">
+          <House />
+          HomeCore · Passkey Recovery
+        </h1>
+        <p>Register a new Passkey to regain access to your account. This one-time recovery link expires after use.</p>
+        <label>
+          New passkey label
+          <input value={label} onChange={(e) => setLabel(e.target.value)} />
+        </label>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={clearExisting}
+            onChange={(e) => setClearExisting(e.target.checked)}
+          />
+          Remove previously enrolled passkeys on this account
+        </label>
+        {error}
+        <button
+          className="act-primary"
+          disabled={busy || !passkeysSupported()}
+          onClick={() =>
+            run(async () => {
+              const start = await api.recoveryBegin(token);
+              const credential = await createPasskey(start.options);
+              await api.recoveryFinish({
+                token,
+                challenge_id: start.challenge_id,
+                name: label.trim() || 'Recovered Passkey',
+                clear_existing: clearExisting,
+                credential,
+              });
+              history.replaceState(null, '', '/');
+              location.reload();
+            })
+          }
+        >
+          <Fingerprint />
+          {busy ? 'Waiting for passkey…' : 'Register new Passkey'}
+        </button>
+        {!passkeysSupported() && (
+          <small>Open this recovery link over HTTPS (e.g. your reverse-proxy domain) to register a passkey.</small>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Login({ status }: { status: AuthStatus }) {
+  const recoveryToken = new URLSearchParams(location.search).get('recovery')?.trim() ?? '';
+  if (recoveryToken) return <RecoveryCard token={recoveryToken} />;
+
+  const { busy, run, error } = useAction();
+  const setup = status.needs_setup;
+  const canPasskey = passkeysSupported();
+  const [setupMode, setSetupMode] = useState<'passkey' | 'password'>(canPasskey ? 'passkey' : 'password');
+  const [displayName, setDisplayName] = useState('');
+  const [passkeyLabel, setPasskeyLabel] = useState('');
+
+  return (
+    <div className="login">
+      <section className="card sheet stack">
         <h1 className="brand row">
           <House />
           HomeCore
         </h1>
         <p>{setup ? 'Create the first administrator account.' : 'Sign in to your home server.'}</p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = new FormData(e.currentTarget);
-            const credentials = {
-              username: String(form.get('username')),
-              password: String(form.get('password')),
-            };
-            run(async () => {
-              if (setup) await api.setup({ ...credentials, display_name: String(form.get('display_name')) });
-              else await api.login(credentials);
-              location.reload();
-            });
-          }}
-        >
-          <label>
-            Username
-            <input name="username" required autoComplete="username" />
-          </label>
-          {setup && (
-            <label>
-              Display name
-              <input name="display_name" />
-            </label>
-          )}
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              required
-              minLength={8}
-              autoComplete={setup ? 'new-password' : 'current-password'}
-            />
-          </label>
-          {error}
-          <button className="act-primary" disabled={busy}>
-            {setup ? 'Create account' : 'Sign in'}
-          </button>
-        </form>
+
+        {setup ? (
+          <>
+            <div className="row wrap">
+              <button
+                type="button"
+                className={setupMode === 'passkey' ? 'active' : ''}
+                disabled={!canPasskey}
+                title={canPasskey ? 'Passwordless Passkey setup' : 'Passkeys require HTTPS or localhost'}
+                onClick={() => setSetupMode('passkey')}
+              >
+                <Fingerprint />
+                Passkey
+              </button>
+              <button
+                type="button"
+                className={setupMode === 'password' ? 'active' : ''}
+                onClick={() => setSetupMode('password')}
+              >
+                <KeyRound />
+                Username & Password
+              </button>
+            </div>
+
+            {setupMode === 'passkey' ? (
+              <form
+                className="stack"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  run(async () => {
+                    const start = await api.passkeySetupBegin(displayName);
+                    const credential = await createPasskey(start.options);
+                    await api.passkeySetupFinish({
+                      challenge_id: start.challenge_id,
+                      name: passkeyLabel.trim() || 'Primary Passkey',
+                      credential,
+                    });
+                    location.reload();
+                  });
+                }}
+              >
+                <label>
+                  Display name
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    placeholder="e.g. Florian"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Passkey label (optional)
+                  <input
+                    placeholder="e.g. Bitwarden, Windows Hello, Phone"
+                    value={passkeyLabel}
+                    onChange={(e) => setPasskeyLabel(e.target.value)}
+                  />
+                </label>
+                {error}
+                <button className="act-primary" disabled={busy}>
+                  <Fingerprint />
+                  {busy ? 'Waiting for passkey…' : 'Create account with Passkey'}
+                </button>
+                <small>You can add family accounts (username + password or passkey) anytime after setup.</small>
+              </form>
+            ) : (
+              <form
+                className="stack"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const form = new FormData(e.currentTarget);
+                  run(async () => {
+                    await api.setup({
+                      username: String(form.get('username')),
+                      display_name: String(form.get('display_name')),
+                      password: String(form.get('password')),
+                    });
+                    location.reload();
+                  });
+                }}
+              >
+                <label>
+                  Username
+                  <input name="username" required autoComplete="username" />
+                </label>
+                <label>
+                  Display name
+                  <input name="display_name" />
+                </label>
+                <label>
+                  Password
+                  <input name="password" type="password" required minLength={8} autoComplete="new-password" />
+                </label>
+                {error}
+                <button className="act-primary" disabled={busy}>
+                  Create account
+                </button>
+              </form>
+            )}
+          </>
+        ) : (
+          <>
+            {canPasskey && (
+              <button
+                type="button"
+                className={status.has_passkeys ? 'act-primary' : ''}
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const start = await api.passkeyLoginBegin();
+                    const credential = await getPasskey(start.options);
+                    await api.passkeyLoginFinish({
+                      challenge_id: start.challenge_id,
+                      device_name: 'web-passkey',
+                      credential,
+                    });
+                    location.reload();
+                  })
+                }
+              >
+                <Fingerprint />
+                {busy ? 'Waiting for passkey…' : 'Sign in with Passkey'}
+              </button>
+            )}
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = new FormData(e.currentTarget);
+                run(async () => {
+                  await api.login({
+                    username: String(form.get('username')),
+                    password: String(form.get('password')),
+                  });
+                  location.reload();
+                });
+              }}
+            >
+              <label>
+                Username
+                <input name="username" required autoComplete="username" />
+              </label>
+              <label>
+                Password
+                <input name="password" type="password" required minLength={8} autoComplete="current-password" />
+              </label>
+              {error}
+              <button className={canPasskey && status.has_passkeys ? '' : 'act-primary'} disabled={busy}>
+                Sign in with Password
+              </button>
+            </form>
+          </>
+        )}
       </section>
     </div>
   );
@@ -147,7 +327,7 @@ function readTarget() {
 function Workspace({ user }: { user: User }) {
   const [page, setPage] = useState(() => pageFor(window.location.pathname));
   const [target, setTarget] = useState<{ id: string; date?: string } | undefined>(readTarget);
-  const [popup, setPopup] = useState<'search' | 'skins' | 'menu'>();
+  const [popup, setPopup] = useState<'search' | 'skins' | 'menu' | 'account'>();
   const [rev, bump] = useState({ mail: 0, approvals: 0, manifest: 0, calendar: 0, network: 0 });
   const refresh = () =>
     bump((r) => ({
@@ -307,9 +487,14 @@ function Workspace({ user }: { user: User }) {
             {scheme === 'light' ? <Moon /> : <Sun />}
           </button>
           <span className={'dot ' + (live ? '' : 'amber')} title={live ? 'Live updates' : 'Reconnecting'} />
-          <span className="avatar" title={user.display_name}>
+          <button
+            className="avatar"
+            title={`${user.display_name} · Account & Security`}
+            aria-label="Account and security"
+            onClick={() => setPopup('account')}
+          >
             {user.display_name.slice(0, 1).toUpperCase()}
-          </span>
+          </button>
           <button
             title="Sign out"
             aria-label="Sign out"
@@ -411,6 +596,7 @@ function Workspace({ user }: { user: User }) {
           {nav}
         </Sheet>
       )}
+      {popup === 'account' && <AccountSheet user={user} close={close} />}
     </div>
   );
 }

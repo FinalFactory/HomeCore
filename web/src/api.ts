@@ -52,7 +52,25 @@ export interface User {
 export interface AuthStatus {
   needs_setup: boolean;
   authenticated: boolean;
+  has_passkeys?: boolean;
   user?: User;
+}
+
+export interface PasskeyInfo {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at?: string;
+}
+
+export interface UserSummary {
+  id: string;
+  username: string;
+  display_name: string;
+  role: string;
+  has_password: boolean;
+  passkey_count: number;
+  created_at: string;
 }
 
 export interface ModuleContainer {
@@ -180,6 +198,60 @@ export const api = {
   login: (body: { username: string; password: string; device_name?: string }) =>
     req<{ user: User; token: string }>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   logout: () => req('/api/auth/logout', { method: 'POST' }),
+
+  passkeySetupBegin: (display_name: string) =>
+    req<{ challenge_id: string; options: { publicKey: any } }>('/api/auth/passkey/setup/begin', {
+      method: 'POST',
+      body: JSON.stringify({ display_name }),
+    }),
+  passkeySetupFinish: (body: { challenge_id: string; name: string; credential: Record<string, unknown> }) =>
+    req<{ user: User; token: string }>('/api/auth/passkey/setup/finish', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  passkeyLoginBegin: () =>
+    req<{ challenge_id: string; options: { publicKey: any } }>('/api/auth/passkey/login/begin', {
+      method: 'POST',
+    }),
+  passkeyLoginFinish: (body: { challenge_id: string; device_name?: string; credential: Record<string, unknown> }) =>
+    req<{ user: User; token: string }>('/api/auth/passkey/login/finish', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  recoveryBegin: (token: string) =>
+    req<{ challenge_id: string; user: User; options: { publicKey: any } }>('/api/auth/recovery/begin', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+  recoveryFinish: (body: {
+    token: string;
+    challenge_id: string;
+    name: string;
+    clear_existing: boolean;
+    credential: Record<string, unknown>;
+  }) =>
+    req<{ user: User; token: string }>('/api/auth/recovery/finish', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listPasskeys: () => req<{ passkeys: PasskeyInfo[]; has_password: boolean }>('/api/auth/passkeys'),
+  addPasskeyBegin: () =>
+    req<{ challenge_id: string; options: { publicKey: any } }>('/api/auth/passkeys/register/begin', {
+      method: 'POST',
+    }),
+  addPasskeyFinish: (body: { challenge_id: string; name: string; credential: Record<string, unknown> }) =>
+    req<PasskeyInfo>('/api/auth/passkeys/register/finish', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deletePasskey: (id: string) =>
+    req('/api/auth/passkeys/' + encodeURIComponent(id), { method: 'DELETE' }),
+  setPassword: (body: { current_password?: string; new_password: string }) =>
+    req('/api/auth/password', { method: 'PUT', body: JSON.stringify(body) }),
+  listUsers: () => req<{ users: UserSummary[] }>('/api/users'),
+  createUser: (body: { username: string; display_name: string; password: string; role: string }) =>
+    req<{ user: User }>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
+  deleteUser: (id: string) => req('/api/users/' + encodeURIComponent(id), { method: 'DELETE' }),
 
   uiManifest: () => req<Manifest>('/api/ui/manifest'),
   skins: () => req<ActiveSkin & { skins: SkinManifest[] }>('/api/skins'),

@@ -48,4 +48,24 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d
 
 ## Private Registry Support (e.g. Forgejo)
 
-Set `HOMECORE_MODULE_REGISTRY=git.example.com/<owner>` (and optionally `HOMECORE_MODULE_TAG=v0.1.0-rc.3`) on Core so UI Store installs pull from your private registry instead of `ghcr.io/finalfactory`.
+Set `HOMECORE_MODULE_REGISTRY=git.example.com/<owner>` (and optionally `HOMECORE_MODULE_TAG=v0.1.0-rc.4`) on Core so UI Store installs pull from your private registry instead of `ghcr.io/finalfactory`.
+
+---
+
+## Emergency Account & Passkey Recovery (CLI)
+
+If you ever lose your Passkey or forget an admin password, run the recovery CLI directly inside the Core container:
+
+```bash
+# List users and see usernames / passkey counts
+docker exec -it homecore-core-1 /app/homecore auth list-users
+
+# Generate a one-time 15-minute Passkey recovery link (no password needed)
+docker exec -it homecore-core-1 /app/homecore auth reset-passkey --username florian
+
+# Or set a temporary emergency password (prints generated password if --password omitted)
+docker exec -it homecore-core-1 /app/homecore auth reset-password --username florian
+
+# Remove all passkeys for a user and revoke active sessions
+docker exec -it homecore-core-1 /app/homecore auth clear-passkeys --username florian
+```
