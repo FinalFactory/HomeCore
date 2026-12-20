@@ -1,10 +1,12 @@
 package modules
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -19,7 +21,20 @@ type fakeDocker struct {
 	pulled     []string
 	containers map[string]*fakeContainer
 	nextID     int
+	// imageEnv maps an image reference to the environment the image defines.
+	imageEnv map[string][]string
+	// logQueries records the query string of every log request.
+	logQueries []string
 }
+
+// fakeLogLine is one line a container wrote to stdout (1) or stderr (2).
+type fakeLogLine struct {
+	Stream byte
+	Text   string
+}
+
+// fakeImageID is the content id the fake engine reports for an image reference.
+func fakeImageID(ref string) string { return "sha256:" + ref }
 
 type fakeContainer struct {
 	ID         string
@@ -33,6 +48,8 @@ type fakeContainer struct {
 	Memory     int64
 	State      string
 	Networks   map[string][]string
+	Tty        bool
+	Logs       []fakeLogLine
 }
 
 func newFakeDocker() *fakeDocker {
@@ -108,7 +125,15 @@ func (f *fakeDocker) handler() http.Handler {
 			return
 
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/images/") && strings.HasSuffix(p, "/json"):
-			w.WriteHeader(http.StatusNotFound)
+			ref := strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(p, "/images/"), "/json"), "sha256:")
+			if !slices.Contains(f.pulled, ref) {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Id":     fakeImageID(ref),
+				"Config": map[string]any{"Env": f.imageEnv[ref]},
+			})
 			return
 
 		case r.Method == http.MethodPost && p == "/images/create":
@@ -181,14 +206,41 @@ func (f *fakeDocker) handler() http.Handler {
 				nets[n] = map[string]any{"Aliases": al}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"Id":   c.ID,
-				"Name": c.Name,
+				"Id":    c.ID,
+				"Name":  c.Name,
+				"Image": fakeImageID(c.Image),
 				"Config": map[string]any{
+					"Image":  c.Image,
 					"Labels": c.Labels,
 					"Env":    c.Env,
+					"Tty":    c.Tty,
 				},
+				"State":           map[string]any{"Running": c.State == "running"},
 				"NetworkSettings": map[string]any{"Networks": nets},
 			})
+			return
+
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/logs"):
+			c := f.findByIDOrName(strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/logs"))
+			if c == nil {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			f.logQueries = append(f.logQueries, r.URL.RawQuery)
+			lines := c.Logs
+			if n, err := strconv.Atoi(r.URL.Query().Get("tail")); err == nil && n < len(lines) {
+				lines = lines[len(lines)-n:]
+			}
+			for _, line := range lines {
+				if !c.Tty {
+					// The engine prefixes each chunk with [stream, 0, 0, 0, size].
+					header := make([]byte, 8)
+					header[0] = line.Stream
+					binary.BigEndian.PutUint32(header[4:], uint32(len(line.Text)))
+					_, _ = w.Write(header)
+				}
+				_, _ = w.Write([]byte(line.Text))
+			}
 			return
 
 		case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/"):
@@ -258,7 +310,7 @@ func TestSiblingModuleLifecycleAndSecurity(t *testing.T) {
 		ModuleRegistry:     "git.finalfactory.de/finalfactory",
 		ModuleTag:          "v0.1.0-rc.2",
 		DefaultOllamaURL:   "http://192.168.1.10:11434",
-		DefaultOllamaModel: "qwen2.5:7b",
+		DefaultOllamaModel: "qwen3.5:4b",
 	})
 
 	// Seed mail, llm-sorter, and a third-party module into cache

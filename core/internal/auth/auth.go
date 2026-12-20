@@ -158,13 +158,13 @@ func createSession(ctx context.Context, store userStore, userID, deviceName stri
 	if err != nil {
 		return "", err
 	}
-	if deviceName == "" {
+	if deviceName = cleanDeviceName(deviceName); deviceName == "" {
 		deviceName = "web"
 	}
 	expires := time.Now().UTC().Add(30 * 24 * time.Hour)
 	_, err = store.Exec(ctx,
-		`INSERT INTO sessions (token_hash, user_id, device_name, expires_at) VALUES ($1, $2, $3, $4)`,
-		hashToken(rawTok), userID, deviceName, expires,
+		`INSERT INTO sessions (id, token_hash, user_id, device_name, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+		uuid.NewString(), hashToken(rawTok), userID, deviceName, expires,
 	)
 	if err != nil {
 		return "", err
@@ -257,6 +257,9 @@ func (s *Service) CleanupSessions(ctx context.Context) {
 	for {
 		if _, err := s.db.Exec(ctx, "DELETE FROM sessions WHERE expires_at <= NOW()"); err != nil && ctx.Err() == nil {
 			log.Printf("clean expired sessions: %v", err)
+		}
+		if _, err := s.db.Exec(ctx, "DELETE FROM pairing_codes WHERE expires_at <= NOW()"); err != nil && ctx.Err() == nil {
+			log.Printf("clean expired pairing codes: %v", err)
 		}
 		select {
 		case <-ctx.Done():

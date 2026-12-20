@@ -22,7 +22,13 @@ type InstallOptions struct {
 	Image          string            `json:"image,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 	PullAlways     bool              `json:"pull_always,omitempty"`
+	// keepStopped recreates the container without starting it or touching the
+	// catalog entry. Only Core sets it, for a module that is switched off.
+	keepStopped bool
 }
+
+// maxUserEnvValue bounds one administrator-supplied variable.
+const maxUserEnvValue = 4096
 
 var reservedEnvKeys = map[string]bool{
 	"CORE_URL":                 true,
@@ -52,6 +58,21 @@ func allowedUserEnvKeys(moduleID string) map[string]bool {
 	default:
 		return nil // non-core modules allow safe non-reserved uppercase env keys
 	}
+}
+
+// checkUserEnvVar reports whether an administrator may set key to value on a
+// module. It is the single gate for install, update and reconfiguration.
+func checkUserEnvVar(moduleID, key, value string) error {
+	if !safeEnvKeyPattern.MatchString(key) || reservedEnvKeys[key] {
+		return fmt.Errorf("%w: env var %q is not allowed", ErrInvalid, key)
+	}
+	if strings.ContainsAny(value, "\r\n\x00") || len(value) > maxUserEnvValue {
+		return fmt.Errorf("%w: env var %q contains invalid characters or is too long", ErrInvalid, key)
+	}
+	if allowed := allowedUserEnvKeys(moduleID); allowed != nil && !allowed[key] {
+		return fmt.Errorf("%w: env var %q is not configurable for %s", ErrInvalid, key, moduleID)
+	}
+	return nil
 }
 
 func moduleAlias(moduleID string) string {
@@ -106,7 +127,9 @@ func (m *Manager) resolveModuleImage(rec *ModuleRecord, override string) (string
 	return img, nil
 }
 
-func (m *Manager) buildModuleEnv(rec *ModuleRecord, userEnv map[string]string) ([]string, error) {
+// buildModuleEnv returns the container environment for a module and the sorted
+// keys the administrator overrode, which are recorded on the container.
+func (m *Manager) buildModuleEnv(rec *ModuleRecord, userEnv map[string]string) ([]string, []string, error) {
 	opts := m.runtimeOptions()
 	envMap := map[string]string{
 		"HOMECORE_MODULE_ID": rec.ID,
@@ -132,7 +155,7 @@ func (m *Manager) buildModuleEnv(rec *ModuleRecord, userEnv map[string]string) (
 		}
 		envMap["MAIL_URL"] = "http://mail:8081"
 		envMap["OLLAMA_URL"] = firstNonEmpty(opts.DefaultOllamaURL, "http://host.docker.internal:11434")
-		envMap["OLLAMA_MODEL"] = firstNonEmpty(opts.DefaultOllamaModel, "qwen2.5:7b")
+		envMap["OLLAMA_MODEL"] = firstNonEmpty(opts.DefaultOllamaModel, "qwen3.5:4b")
 		envMap["OPENAI_BASE_URL"] = "https://api.openai.com"
 	case "core.tailscale":
 		envMap["TS_STATE_DIR"] = "/data/tailscale"
@@ -141,24 +164,20 @@ func (m *Manager) buildModuleEnv(rec *ModuleRecord, userEnv map[string]string) (
 		}
 	}
 
-	allowed := allowedUserEnvKeys(rec.ID)
+	userKeys := make([]string, 0, len(userEnv))
 	for k, v := range userEnv {
 		k = strings.TrimSpace(k)
-		if !safeEnvKeyPattern.MatchString(k) || reservedEnvKeys[k] {
-			return nil, fmt.Errorf("%w: env var %q is not allowed", ErrInvalid, k)
-		}
-		if strings.ContainsAny(v, "\r\n\x00") {
-			return nil, fmt.Errorf("%w: env var %q contains invalid characters", ErrInvalid, k)
-		}
-		if allowed != nil && !allowed[k] {
-			return nil, fmt.Errorf("%w: env var %q is not configurable for %s", ErrInvalid, k, rec.ID)
+		if err := checkUserEnvVar(rec.ID, k, v); err != nil {
+			return nil, nil, err
 		}
 		if v == "" {
 			delete(envMap, k)
 			continue
 		}
 		envMap[k] = v
+		userKeys = append(userKeys, k)
 	}
+	sort.Strings(userKeys)
 
 	keys := make([]string, 0, len(envMap))
 	for k := range envMap {
@@ -169,7 +188,7 @@ func (m *Manager) buildModuleEnv(rec *ModuleRecord, userEnv map[string]string) (
 	for _, k := range keys {
 		out = append(out, k+"="+envMap[k])
 	}
-	return out, nil
+	return out, userKeys, nil
 }
 
 func (m *Manager) buildModuleBinds(rec *ModuleRecord) []string {
@@ -259,7 +278,7 @@ func (m *Manager) InstallModule(ctx context.Context, id string, req InstallOptio
 	if err != nil {
 		return nil, err
 	}
-	env, err := m.buildModuleEnv(rec, req.Env)
+	env, userEnvKeys, err := m.buildModuleEnv(rec, req.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -277,6 +296,8 @@ func (m *Manager) InstallModule(ctx context.Context, id string, req InstallOptio
 		Alias:         alias,
 		Image:         image,
 		Env:           env,
+		UserEnvKeys:   userEnvKeys,
+		NoStart:       req.keepStopped,
 		Binds:         m.buildModuleBinds(rec),
 		MemoryLimitMB: rec.Manifest.Runtime.Resources.MemoryLimitMB,
 		PullAlways:    req.PullAlways,
@@ -286,6 +307,9 @@ func (m *Manager) InstallModule(ctx context.Context, id string, req InstallOptio
 
 	if _, err := m.docker.CreateAndStartModule(ctx, spec); err != nil {
 		return nil, err
+	}
+	if req.keepStopped {
+		return m.syncContainerState(ctx, rec.ID), nil
 	}
 
 	endpoint := fmt.Sprintf("http://%s:%d", alias, rec.Manifest.Runtime.Port)
@@ -400,16 +424,7 @@ func (m *Manager) UpdateModule(ctx context.Context, id, imageOverride string) (*
 	preserved := map[string]string{}
 	if existing, err := m.docker.FindModuleContainer(ctx, id); err == nil && existing != nil {
 		if info, _, err := m.docker.inspectContainer(ctx, existing.ID); err == nil && info != nil {
-			allowed := allowedUserEnvKeys(id)
-			for _, kv := range info.Config.Env {
-				k, v, ok := strings.Cut(kv, "=")
-				if !ok || reservedEnvKeys[k] || !safeEnvKeyPattern.MatchString(k) {
-					continue
-				}
-				if allowed == nil || allowed[k] {
-					preserved[k] = v
-				}
-			}
+			preserved = m.moduleUserEnv(ctx, id, info)
 		}
 	}
 	return m.InstallModule(ctx, id, InstallOptions{

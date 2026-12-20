@@ -33,7 +33,7 @@ const core: Record<CoreSection, { label: string; icon: ReactNode; about: string 
   account: {
     label: 'Account & Security',
     icon: <UserRound />,
-    about: 'Your profile, passkeys and password.',
+    about: 'Your profile, passkeys and password, and the devices signed in as you.',
   },
   appearance: {
     label: 'Appearance & Skins',
@@ -48,12 +48,12 @@ const core: Record<CoreSection, { label: string; icon: ReactNode; about: string 
   modules: {
     label: 'Modules & Store',
     icon: <Boxes />,
-    about: 'Install, update and control what runs on your HomeCore.',
+    about: 'Install, update, configure and inspect what runs on your HomeCore.',
   },
   system: {
     label: 'System & Engine',
     icon: <ServerCog />,
-    about: 'Core health, the Docker orchestrator and account recovery.',
+    about: 'Core’s version and health, the Docker engine and account recovery.',
   },
 };
 
@@ -124,6 +124,7 @@ export function SettingsPage(props: Props) {
             })}
           </div>
         ))}
+        {manifest.version && <small className="buildInfo">HomeCore v{manifest.version}</small>}
       </aside>
 
       <label className="settingsPicker">

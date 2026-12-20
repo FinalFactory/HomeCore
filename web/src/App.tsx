@@ -391,13 +391,18 @@ function Workspace({ user }: { user: User }) {
   const [route, setRoute] = useState<Route>(() => routeFor(currentLocation()));
   const [popup, setPopup] = useState<'search' | 'menu'>();
   const [rev, bump] = useState({ approvals: 0, manifest: 0, widgets: 0 });
-  const refresh = () =>
+  const [skinRevision, retrySkins] = useState(0);
+  const skinsFailed = useRef(false);
+  const refresh = () => {
     bump((r) => ({ approvals: r.approvals + 1, manifest: r.manifest + 1, widgets: r.widgets + 1 }));
+    // The skin list loads once. If that load failed, every refresh tries it again.
+    if (skinsFailed.current) retrySkins((n) => n + 1);
+  };
   const [live, setLive] = useState(false);
   const [skinError, setSkinError] = useState(false);
   const manifest = useResource('manifest', api.uiManifest, rev.manifest);
-  const [skinRevision, retrySkins] = useState(0);
   const skins = useResource('skins', api.skins, skinRevision);
+  skinsFailed.current = !!skins.error;
   const approvals = useResource('approvals', api.listApprovals, rev.approvals);
   const widgets = useResource('widgets', api.dashboardWidgets, rev.widgets);
   const [active, setActive] = useState<ActiveSkin>();
@@ -696,6 +701,7 @@ function Workspace({ user }: { user: User }) {
       {popup === 'menu' && (
         <Sheet title="Navigation" close={close}>
           <div className="menuList">{navItems}</div>
+          {manifest.data.version && <small className="buildInfo">HomeCore v{manifest.data.version}</small>}
         </Sheet>
       )}
     </div>

@@ -4,7 +4,13 @@ export interface ActiveSkin {
   active_skin: SkinManifest;
   active_scheme: Scheme;
 }
-export interface Manifest extends ActiveSkin {
+/** What identifies the running Core build. Absent on a Core older than 0.2. */
+export interface CoreBuild {
+  version?: string;
+  uptime_seconds?: number;
+  go_version?: string;
+}
+export interface Manifest extends ActiveSkin, CoreBuild {
   app_name: string;
   docker_available?: boolean;
   docker_error?: string;
@@ -43,6 +49,23 @@ export interface PasskeyInfo {
   name: string;
   created_at: string;
   last_used_at?: string;
+}
+
+/** A single-use code that signs one more device in as the user who created it. */
+export interface PairingCode {
+  code: string;
+  expires_at: string;
+  /** `homecore-pair://<host>?code=<code>`, for a companion app to open or scan. */
+  pair_uri: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  device_name: string;
+  created_at: string;
+  expires_at: string;
+  /** The session this request was made with. */
+  current: boolean;
 }
 
 export interface UserSummary {
@@ -86,6 +109,20 @@ export interface ModuleUpdateResult {
   updated: boolean;
   module?: ModuleRecord;
   error?: string;
+}
+
+/** The editable environment of a module container. Secret values never leave Core. */
+export interface ModuleConfig {
+  module_id: string;
+  /** The image reference the container was created from. */
+  image: string;
+  env: Record<string, string>;
+  secrets: Record<string, { configured: boolean }>;
+  /** The configurable variables. Empty when `free_form`, which accepts any safe name. */
+  keys: string[];
+  /** Variables an administrator set; the rest show Core's defaults. */
+  overridden: string[];
+  free_form: boolean;
 }
 
 export interface EgressRule {
@@ -232,12 +269,16 @@ export const api = {
   /** An empty new_password removes the password (passkey-only); Core refuses when no passkey is enrolled. */
   setPassword: (body: { current_password?: string; new_password: string }) =>
     req('/api/auth/password', { method: 'PUT', body: JSON.stringify(body) }),
+  pairCreate: () => req<PairingCode>('/api/auth/pair/create', post()),
+  listSessions: () => req<{ sessions: SessionInfo[] }>('/api/auth/sessions'),
+  revokeSession: (id: string) =>
+    req<{ ok: boolean; current: boolean }>('/api/auth/sessions/' + encodeURIComponent(id), { method: 'DELETE' }),
   listUsers: () => req<{ users: UserSummary[] }>('/api/users'),
   createUser: (body: { username: string; display_name: string; password: string; role: string }) =>
     req<{ user: User }>('/api/users', post(body)),
   deleteUser: (id: string) => req('/api/users/' + encodeURIComponent(id), { method: 'DELETE' }),
 
-  health: () => req<{ status: string; service: string; docker_available?: boolean }>('/api/healthz'),
+  health: () => req<CoreBuild & { status: string; service: string; docker_available?: boolean }>('/api/healthz'),
   uiManifest: () => req<Manifest>('/api/ui/manifest'),
   dashboardWidgets: () => req<{ widgets: ModuleWidget[] }>('/api/dashboard/widgets'),
   skins: () => req<ActiveSkin & { skins: SkinManifest[] }>('/api/skins'),
@@ -267,6 +308,12 @@ export const api = {
       '/api/modules/update-all',
       post({ ...(module_ids?.length ? { module_ids } : {}), force }),
     ),
+  moduleConfig: (id: string) => req<ModuleConfig>(moduleUrl(id, 'config')),
+  /** A string sets a variable, `null` removes it. Core recreates the container on the image it already runs. */
+  updateModuleConfig: (id: string, env: Record<string, string | null>) =>
+    req<ModuleRecord>(moduleUrl(id, 'config'), { method: 'PUT', body: JSON.stringify({ env }) }),
+  moduleLogs: (id: string, tail = 120) =>
+    req<{ module_id: string; logs: string }>(moduleUrl(id, 'logs') + '?tail=' + encodeURIComponent(tail)),
   uninstallModule: (id: string, purgeData = false) =>
     req<ModuleRecord>(moduleUrl(id, 'container') + (purgeData ? '?purge_data=true' : ''), { method: 'DELETE' }),
 

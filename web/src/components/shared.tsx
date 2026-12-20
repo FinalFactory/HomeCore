@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { api, type ApprovalItem } from '../api';
 import { payloadFields, relativeTime, type Tone } from '../client';
+import { encodeQr, qrPath } from '../qr';
 
 export const tone = (color: string) => ({ '--c': color }) as CSSProperties;
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Request failed');
@@ -200,12 +201,15 @@ export function Segmented<T extends string>({
 export function ConfirmRemove({
   label,
   confirm = 'Remove',
+  text,
   disabled,
   disabledReason,
   onConfirm,
 }: {
   label: string;
   confirm?: string;
+  /** Shows a worded button instead of the bin icon. */
+  text?: string;
   disabled?: boolean;
   disabledReason?: string;
   onConfirm: () => void;
@@ -233,34 +237,96 @@ export function ConfirmRemove({
   return (
     <button
       type="button"
-      className="iconBtn danger"
+      className={text ? 'act-danger-mild sm' : 'iconBtn danger'}
       disabled={disabled}
       aria-label={label}
       title={disabled ? disabledReason : label}
       onClick={() => arm(true)}
     >
-      <Trash2 />
+      {text ?? <Trash2 />}
     </button>
   );
 }
 
-export function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+/**
+ * Copies text to the clipboard. The async clipboard API only exists on HTTPS
+ * and localhost; a HomeCore reached over plain HTTP on the LAN falls back to
+ * copying from a throwaway field.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Permission denied or the document lost focus: try the fallback.
+  }
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.setAttribute('readonly', '');
+  field.setAttribute('aria-hidden', 'true');
+  field.className = 'offscreen';
+  // An open dialog makes everything outside it inert, so the field goes inside.
+  const host = document.querySelector('dialog[open]') ?? document.body;
+  const focused = document.activeElement as HTMLElement | null;
+  host.appendChild(field);
+  field.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch {
+    copied = false;
+  }
+  field.remove();
+  focused?.focus();
+  return copied;
+}
+
+export function CopyButton({
+  text,
+  label = 'Copy command',
+  children,
+}: {
+  text: string;
+  label?: string;
+  /** With a caption the button is worded; without one it is a bare icon. */
+  children?: ReactNode;
+}) {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
+    if (state === 'idle') return;
+    const timer = setTimeout(() => setState('idle'), 1600);
     return () => clearTimeout(timer);
-  }, [copied]);
+  }, [state]);
+  const status = state === 'copied' ? 'Copied' : state === 'failed' ? 'Couldn’t copy. Select the text instead.' : label;
   return (
     <button
       type="button"
-      className="iconBtn"
-      aria-label={copied ? 'Copied' : 'Copy command'}
-      title={copied ? 'Copied' : 'Copy'}
-      onClick={() => navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined)}
+      className={children ? 'act-secondary sm' : 'iconBtn'}
+      aria-label={status}
+      title={status}
+      onClick={() => copyText(text).then((ok) => setState(ok ? 'copied' : 'failed'))}
     >
-      {copied ? <Check /> : <Copy />}
+      {state === 'copied' ? <Check /> : state === 'failed' ? <CircleAlert /> : <Copy />}
+      {children && (state === 'copied' ? 'Copied' : children)}
     </button>
+  );
+}
+
+/**
+ * A QR code drawn as inline SVG. It is always dark on white with its quiet
+ * zone, whatever the skin: cameras read that reliably, inverted codes they do not.
+ */
+export function QrImage({ text, label }: { text: string; label: string }) {
+  const qr = encodeQr(text);
+  if (!qr) return null;
+  const { d, box } = qrPath(qr);
+  return (
+    <svg className="qr" viewBox={`0 0 ${box} ${box}`} role="img" aria-label={label} shapeRendering="crispEdges">
+      <rect width={box} height={box} fill="#fff" />
+      <path d={d} fill="#000" />
+    </svg>
   );
 }
 

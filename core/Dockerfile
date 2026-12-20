@@ -13,7 +13,11 @@ WORKDIR /src
 COPY sdk/go ./sdk/go
 COPY core ./core
 WORKDIR /src/core
-RUN go mod download && CGO_ENABLED=0 GOOS=linux go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/homecore ./cmd/homecore
+# Release builds pass --build-arg APP_VERSION=<tag>; without it the version in the source is used.
+ARG APP_VERSION=
+RUN go mod download && CGO_ENABLED=0 GOOS=linux go build -mod=readonly -trimpath \
+    -ldflags="-s -w ${APP_VERSION:+-X github.com/homecore/homecore/core/internal/version.AppVersion=${APP_VERSION}}" \
+    -o /out/homecore ./cmd/homecore
 
 # Stage 3: Minimal runtime image (~25 MB)
 FROM alpine:3.21
