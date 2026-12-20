@@ -11,7 +11,7 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -68,3 +68,40 @@ jobs:
             "${tags[@]}" \
             --push \
             .
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Prepare release notes
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          tag="${GITHUB_REF_NAME}"
+          if [[ "$tag" == *-* ]]; then
+            echo "IS_PRERELEASE=true" >> "$GITHUB_ENV"
+          else
+            echo "IS_PRERELEASE=false" >> "$GITHUB_ENV"
+          fi
+          cat <<EOF > release-notes.md
+          ## Container Images (\`ghcr.io/${owner}\`)
+
+          - \`ghcr.io/${owner}/homecore-core:${tag}\`
+          - \`ghcr.io/${owner}/homecore-mail:${tag}\`
+          - \`ghcr.io/${owner}/homecore-calendar:${tag}\`
+          - \`ghcr.io/${owner}/homecore-llm-sorter:${tag}\`
+          - \`ghcr.io/${owner}/homecore-tailscale:${tag}\`
+
+          Deploy with [deploy/docker-compose.prod.yml](https://github.com/${GITHUB_REPOSITORY}/blob/${tag}/deploy/docker-compose.prod.yml).
+          EOF
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          name: HomeCore ${{ github.ref_name }}
+          body_path: release-notes.md
+          generate_release_notes: true
+          prerelease: ${{ env.IS_PRERELEASE }}
