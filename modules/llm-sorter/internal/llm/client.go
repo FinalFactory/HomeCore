@@ -67,6 +67,8 @@ type Appointment struct {
 	Location string    `json:"location"`
 }
 
+var ErrSchema = errors.New("classification violates schema")
+
 type Result struct {
 	Category   string   `json:"category"`
 	Labels     []string `json:"labels"`
@@ -179,29 +181,32 @@ func (c Client) Classify(ctx context.Context, m Mail) (Result, error) {
 		Choices []struct{ Message message }
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil || json.Unmarshal(data, &out) != nil {
-		return result, errors.New("invalid provider response")
+	if err != nil {
+		return result, err
+	}
+	if json.Unmarshal(data, &out) != nil {
+		return result, ErrSchema
 	}
 	if c.Config.Provider == "openai" {
 		if len(out.Choices) == 0 {
-			return result, errors.New("empty choices")
+			return result, ErrSchema
 		}
 		out.Message = out.Choices[0].Message
 	}
 	data = []byte(out.Message.Content)
 	var value any
 	if json.Unmarshal(data, &value) != nil || validator.Validate(value) != nil {
-		return result, errors.New("classification violates schema")
+		return result, ErrSchema
 	}
 	// The safety signal takes precedence even if an embedded appointment has invalid dates.
 	if value.(map[string]any)["possible_prompt_injection"] == true {
 		return Result{Suspicious: true}, nil
 	}
 	if json.Unmarshal(data, &result) != nil {
-		return Result{}, errors.New("invalid typed classification")
+		return Result{}, ErrSchema
 	}
 	if a := result.Extracted.Appointment; a != nil && (strings.TrimSpace(a.Title) == "" || a.Start.IsZero() || !a.End.After(a.Start)) {
-		return Result{}, errors.New("invalid appointment")
+		return Result{}, ErrSchema
 	}
 	return result, nil
 }
@@ -213,12 +218,10 @@ type Event struct {
 
 func (r Result) Events(id string) []Event {
 	if r.Suspicious {
-		return []Event{{sdk.SubjectMailSuspicious, map[string]any{"message_id": id, "possible_prompt_injection": true, "review_required": true}}}
+		return []Event{{sdk.SubjectMailSuspicious, sdk.MailEnrichedEvent{MessageID: id, PossiblePromptInjection: true}}}
 	}
-	events := []Event{{sdk.SubjectMailEnriched, struct {
-		MessageID string `json:"message_id"`
-		Result
-	}{id, r}}}
+	extracted, _ := json.Marshal(r.Extracted)
+	events := []Event{{sdk.SubjectMailEnriched, sdk.MailEnrichedEvent{MessageID: id, Category: r.Category, Summary: r.Summary, Labels: r.Labels, Extracted: extracted}}}
 	if a := r.Extracted.Appointment; a != nil {
 		payload, _ := json.Marshal(a)
 		events = append(events, Event{sdk.SubjectApprovalCreated, sdk.ApprovalRequestEvent{

@@ -4,15 +4,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,32 +32,45 @@ import (
 )
 
 type Account struct {
-	ID           string
-	Label        string
-	EmailAddress string
-	IMAPHost     string
-	IMAPPort     int
-	Username     string
-	PasswordEnc  string
-	SyncMode     string
-	LastUID      int64
+	ID                                  string
+	Label                               string
+	EmailAddress                        string
+	IMAPHost                            string
+	IMAPPort                            int
+	Username                            string
+	PasswordEnc                         string
+	SyncMode                            string
+	LastUID, UIDValidity, BackfillUntil int64
+	InitialSince                        *time.Time
+	Provider                            string
 }
 
 type Manager struct {
-	db        *pgxpool.Pool
-	box       *crypto.Box
-	js        nats.JetStreamContext
-	blobDir   string
-	sanitizer *bluemonday.Policy
+	rootCtx     context.Context
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
+	stopped     bool
+	run         func(context.Context, Account, <-chan struct{})
+	wake        chan struct{}
+	reconcileMu sync.Mutex
+	db          *pgxpool.Pool
+	box         *crypto.Box
+	js          nats.JetStreamContext
+	blobDir     string
+	sanitizer   *bluemonday.Policy
 
 	mu      sync.Mutex
 	workers map[string]context.CancelFunc
 	trigger map[string]chan struct{}
 }
 
-func NewManager(db *pgxpool.Pool, box *crypto.Box, js nats.JetStreamContext, blobDir string) *Manager {
+func NewManager(rootCtx context.Context, db *pgxpool.Pool, box *crypto.Box, js nats.JetStreamContext, blobDir string) *Manager {
 	_ = os.MkdirAll(blobDir, 0o750)
-	return &Manager{
+	rootCtx, cancel := context.WithCancel(rootCtx)
+	m := &Manager{
+		rootCtx:   rootCtx,
+		cancel:    cancel,
+		wake:      make(chan struct{}, 1),
 		db:        db,
 		box:       box,
 		js:        js,
@@ -65,12 +79,20 @@ func NewManager(db *pgxpool.Pool, box *crypto.Box, js nats.JetStreamContext, blo
 		workers:   make(map[string]context.CancelFunc),
 		trigger:   make(map[string]chan struct{}),
 	}
+	m.run = m.runWorker
+	if js != nil {
+		m.wg.Go(func() { m.publishLoop(rootCtx) })
+		m.wg.Go(func() { m.consumeEnrichment(rootCtx) })
+	}
+	return m
 }
 
 // Reconcile ensures every enabled account has an active IMAP IDLE goroutine.
-func (m *Manager) Reconcile(ctx context.Context) error {
-	rows, err := m.db.Query(ctx, `
-		SELECT id, label, email_address, imap_host, imap_port, username, password_enc, sync_mode, last_uid
+func (m *Manager) Reconcile(queryCtx context.Context) error {
+	m.reconcileMu.Lock()
+	defer m.reconcileMu.Unlock()
+	rows, err := m.db.Query(queryCtx, `
+		SELECT id, label, email_address, imap_host, imap_port, username, password_enc, sync_mode, last_uid,provider
 		FROM mail_accounts WHERE enabled = TRUE
 	`)
 	if err != nil {
@@ -81,14 +103,21 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	active := make(map[string]Account)
 	for rows.Next() {
 		var a Account
-		if err := rows.Scan(&a.ID, &a.Label, &a.EmailAddress, &a.IMAPHost, &a.IMAPPort, &a.Username, &a.PasswordEnc, &a.SyncMode, &a.LastUID); err == nil {
-			active[a.ID] = a
+		if err := rows.Scan(&a.ID, &a.Label, &a.EmailAddress, &a.IMAPHost, &a.IMAPPort, &a.Username, &a.PasswordEnc, &a.SyncMode, &a.LastUID, &a.Provider); err != nil {
+			return err
 		}
+		active[a.ID] = a
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.stopped {
+		return context.Canceled
+	}
 	for id, cancel := range m.workers {
 		if _, ok := active[id]; !ok {
 			cancel()
@@ -98,11 +127,11 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	}
 	for id, acc := range active {
 		if _, running := m.workers[id]; !running {
-			wctx, cancel := context.WithCancel(ctx)
+			wctx, cancel := context.WithCancel(m.rootCtx)
 			ch := make(chan struct{}, 1)
 			m.workers[id] = cancel
 			m.trigger[id] = ch
-			go m.runWorker(wctx, acc, ch)
+			m.wg.Go(func() { m.run(wctx, acc, ch) })
 		}
 	}
 	return nil
@@ -122,12 +151,45 @@ func (m *Manager) TriggerSync(accountID string) {
 
 func (m *Manager) StopAll() {
 	m.mu.Lock()
+	m.stopped = true
+	m.cancel()
+	m.mu.Unlock()
+	m.wg.Wait()
+}
+
+func (m *Manager) QueueFlagUpdate(acc Account, uid int64, read, starred *bool) {
+	m.mu.Lock()
 	defer m.mu.Unlock()
-	for id, cancel := range m.workers {
-		cancel()
-		delete(m.workers, id)
-		delete(m.trigger, id)
+	if m.stopped {
+		return
 	}
+	m.wg.Go(func() {
+		if err := m.PushFlagUpdate(acc, uid, read, starred); err != nil {
+			log.Printf("push flags: %v", err)
+		}
+	})
+}
+
+func dial(ctx context.Context, acc Account, opts *imapclient.Options) (*imapclient.Client, func(), error) {
+	if acc.IMAPPort != 993 {
+		return nil, nil, errors.New("invalid IMAP port")
+	}
+	addr := net.JoinHostPort(acc.IMAPHost, "993")
+	conn, err := (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	secure := tls.Client(conn, &tls.Config{ServerName: acc.IMAPHost, MinVersion: tls.VersionTLS12})
+	handshake, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err = secure.HandshakeContext(handshake); err != nil {
+		stop()
+		conn.Close()
+		return nil, nil, err
+	}
+	client := imapclient.New(secure, opts)
+	return client, func() { stop(); client.Close() }, nil
 }
 
 func (m *Manager) runWorker(ctx context.Context, acc Account, syncNow <-chan struct{}) {
@@ -136,21 +198,23 @@ func (m *Manager) runWorker(ctx context.Context, acc Account, syncNow <-chan str
 		if ctx.Err() != nil {
 			return
 		}
+		started := time.Now()
 		err := m.runSession(ctx, &acc, syncNow)
+		if time.Since(started) > 60*time.Second {
+			backoff = 2 * time.Second
+		}
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
 			log.Printf("[mail:%s] imap session error: %v (retrying in %s)", acc.EmailAddress, err, backoff)
-			_, _ = m.db.Exec(ctx, `UPDATE mail_accounts SET last_error = $1 WHERE id = $2`, err.Error(), acc.ID)
+			_, _ = m.db.Exec(ctx, `UPDATE mail_accounts SET last_error = $1 WHERE id = $2`, "mailbox synchronization failed", acc.ID)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(backoff):
-			if backoff < 60*time.Second {
-				backoff *= 2
-			}
+			backoff = min(backoff*2, time.Minute)
 		case <-syncNow:
 			backoff = 2 * time.Second
 		}
@@ -177,27 +241,28 @@ func (m *Manager) runSession(ctx context.Context, acc *Account, syncNow <-chan s
 		},
 	}
 
-	addr := net.JoinHostPort(acc.IMAPHost, fmt.Sprintf("%d", acc.IMAPPort))
-	c, err := imapclient.DialTLS(addr, opts)
+	c, closeClient, err := dial(ctx, *acc, opts)
 	if err != nil {
-		return fmt.Errorf("dial tls %s: %w", addr, err)
+		return err
 	}
-	defer c.Close()
-
+	defer closeClient()
 	if err := c.Login(acc.Username, password).Wait(); err != nil {
 		return fmt.Errorf("login: %w", err)
 	}
-	if _, err := c.Select("INBOX", nil).Wait(); err != nil {
+	selected, err := c.Select("INBOX", nil).Wait()
+	if err != nil {
 		return fmt.Errorf("select INBOX: %w", err)
 	}
 
-	// Clear previous error & run initial incremental sync.
+	if err := m.selectMailbox(ctx, acc, selected); err != nil {
+		return err
+	}
 	_, _ = m.db.Exec(ctx, `UPDATE mail_accounts SET last_error = '' WHERE id = $1`, acc.ID)
 	if err := m.syncNewMessages(ctx, c, acc); err != nil {
 		return err
 	}
 
-	// Enter IMAP IDLE loop (renews every 20 minutes per RFC 2177).
+	// Enter IMAP IDLE loop (renews every 9 minutes per RFC 2177).
 	for {
 		idleCmd, err := c.Idle()
 		if err != nil {
@@ -214,7 +279,7 @@ func (m *Manager) runSession(ctx context.Context, acc *Account, syncNow <-chan s
 			continue
 		}
 
-		renew := time.NewTimer(20 * time.Minute)
+		renew := time.NewTimer(9 * time.Minute)
 		var exitErr error
 		select {
 		case <-ctx.Done():
@@ -229,6 +294,9 @@ func (m *Manager) runSession(ctx context.Context, acc *Account, syncNow <-chan s
 			exitErr = idleCmd.Close()
 		}
 		renew.Stop()
+		if exitErr == nil {
+			exitErr = idleCmd.Wait()
+		}
 		if exitErr != nil {
 			return fmt.Errorf("idle close: %w", exitErr)
 		}
@@ -238,69 +306,19 @@ func (m *Manager) runSession(ctx context.Context, acc *Account, syncNow <-chan s
 	}
 }
 
-func (m *Manager) syncNewMessages(ctx context.Context, c *imapclient.Client, acc *Account) error {
-	// Reload latest last_uid from DB.
-	_ = m.db.QueryRow(ctx, `SELECT last_uid FROM mail_accounts WHERE id = $1`, acc.ID).Scan(&acc.LastUID)
-
-	var uidSet imap.UIDSet
-	uidSet.AddRange(imap.UID(acc.LastUID+1), 0)
-
-	fetchOpts := &imap.FetchOptions{
-		UID:   true,
-		Flags: true,
-		BodySection: []*imap.FetchItemBodySection{
-			{Peek: true},
-		},
-	}
-
-	msgs, err := c.Fetch(uidSet, fetchOpts).Collect()
-	if err != nil {
-		return fmt.Errorf("fetch uids > %d: %w", acc.LastUID, err)
-	}
-
-	activeRules := m.loadRules(ctx)
-	maxUID := acc.LastUID
-
-	for _, msg := range msgs {
-		uid := int64(msg.UID)
-		if uid <= acc.LastUID {
-			continue
-		}
-		if uid > maxUID {
-			maxUID = uid
-		}
-		var raw []byte
-		for _, sec := range msg.BodySection {
-			raw = sec
-			break
-		}
-		if len(raw) == 0 {
-			continue
-		}
-		isRead := slices.Contains(msg.Flags, imap.FlagSeen)
-		isStarred := slices.Contains(msg.Flags, imap.FlagFlagged)
-
-		if err := m.ingestMessage(ctx, acc, uid, raw, isRead, isStarred, activeRules); err != nil {
-			log.Printf("[mail:%s] ingest uid %d failed: %v", acc.EmailAddress, uid, err)
-		}
-	}
-
-	_, _ = m.db.Exec(ctx,
-		`UPDATE mail_accounts SET last_uid = $1, last_sync_at = NOW(), last_error = '' WHERE id = $2`,
-		maxUID, acc.ID,
-	)
-	acc.LastUID = maxUID
-	return nil
-}
-
 func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, raw []byte, isRead, isStarred bool, activeRules []rules.Rule) error {
-	sha := m.writeBlob(raw)
+	sha, err := m.writeBlob(raw)
+	if err != nil {
+		return err
+	}
 
 	mr, err := mail.CreateReader(bytes.NewReader(raw))
 	if err != nil {
-		return fmt.Errorf("parse mime: %w", err)
+		return fmt.Errorf("%w: %v", errMalformed, err)
 	}
+	defer mr.Close()
 	hdr := mr.Header
+	auth := authenticationResults(hdr, *acc)
 	subject, _ := hdr.Subject()
 	date, err := hdr.Date()
 	if err != nil || date.IsZero() {
@@ -320,8 +338,13 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 	}
 	toAddrs := extractAddrs(hdr, "To")
 	if len(toAddrs) == 0 {
-		toAddrs = []string{acc.EmailAddress}
+		toAddrs = []string{sdk.CleanUTF8(acc.EmailAddress)}
 	}
+	fromName = sdk.CleanUTF8(fromName)
+	fromAddr = sdk.CleanUTF8(fromAddr)
+	subject = sdk.CleanUTF8(subject)
+	msgIDHdr = sdk.CleanUTF8(msgIDHdr)
+	inReplyTo = sdk.CleanUTF8(inReplyTo)
 	ccAddrs := extractAddrs(hdr, "Cc")
 
 	var bodyPlain, bodyHTML strings.Builder
@@ -339,42 +362,48 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 			break
 		}
 		if err != nil {
-			break
+			return fmt.Errorf("%w: %v", errMalformed, err)
 		}
 		switch h := p.Header.(type) {
 		case *mail.InlineHeader:
 			ct, _, _ := h.ContentType()
-			data, _ := io.ReadAll(io.LimitReader(p.Body, 5<<20))
+			data, err := io.ReadAll(io.LimitReader(p.Body, 5<<20))
+			if err != nil {
+				return fmt.Errorf("%w: %v", errMalformed, err)
+			}
 			if strings.HasPrefix(ct, "text/html") {
-				bodyHTML.WriteString(m.sanitizer.Sanitize(string(data)))
+				bodyHTML.WriteString(m.sanitizer.Sanitize(sdk.CleanUTF8(string(data))))
 			} else if strings.HasPrefix(ct, "text/plain") {
 				bodyPlain.Write(data)
 			}
 		case *mail.AttachmentHeader:
 			fn, _ := h.Filename()
 			ct, _, _ := h.ContentType()
-			data, _ := io.ReadAll(io.LimitReader(p.Body, 25<<20))
+			data, err := io.ReadAll(io.LimitReader(p.Body, 25<<20))
+			if err != nil {
+				return fmt.Errorf("%w: %v", errMalformed, err)
+			}
 			if fn == "" {
 				fn = "attachment.bin"
 			}
+			blob, err := m.writeBlob(data)
+			if err != nil {
+				return err
+			}
 			attachments = append(attachments, attachRec{
-				filename:    fn,
-				contentType: ct,
+				filename:    sdk.CleanUTF8(fn),
+				contentType: sdk.CleanUTF8(ct),
 				size:        int64(len(data)),
-				sha:         m.writeBlob(data),
+				sha:         blob,
 			})
 		}
 	}
 
-	plain := strings.TrimSpace(bodyPlain.String())
+	plain := strings.TrimSpace(sdk.CleanUTF8(bodyPlain.String()))
 	if plain == "" && bodyHTML.Len() > 0 {
 		plain = strings.TrimSpace(bluemonday.StrictPolicy().Sanitize(bodyHTML.String()))
 	}
-	snippet := plain
-	if len(snippet) > 180 {
-		snippet = snippet[:180] + "…"
-	}
-
+	snippet := sdk.TruncateRunes(plain, 180)
 	// Evaluate Tier-1 deterministic rules.
 	outcome := rules.Evaluate(activeRules, rules.MessageInput{
 		AccountEmail:  acc.EmailAddress,
@@ -404,23 +433,29 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 	}
 
 	id := uuid.NewString()
-	tag, err := m.db.Exec(ctx, `
+	backfill := uid <= acc.BackfillUntil
+	tx, err := m.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO mail_messages (
 			id, account_id, folder, imap_uid, message_id_hdr, in_reply_to, thread_key,
 			from_addr, from_name, to_addrs, to_addrs_text, cc_addrs,
 			subject, snippet, body_plain, body_html,
-			is_read, is_starred, is_archived, labels, has_attachments, raw_blob_sha, received_at
+			is_read, is_starred, is_archived, labels, has_attachments, raw_blob_sha, received_at,uidvalidity,backfill,auth_spf,auth_dkim,auth_dmarc
 		) VALUES (
 			$1, $2, 'INBOX', $3, $4, $5, $6,
 			$7, $8, $9, $10, $11,
 			$12, $13, $14, $15,
-			$16, $17, $18, $19, $20, $21, $22
-		) ON CONFLICT (account_id, folder, imap_uid) DO NOTHING
+			$16, $17, $18, $19, $20, $21, $22,$23,$24,$25,$26,$27
+		) ON CONFLICT (account_id, folder,uidvalidity, imap_uid) DO NOTHING
 	`,
 		id, acc.ID, uid, msgIDHdr, inReplyTo, threadKey,
 		fromAddr, fromName, toAddrs, strings.Join(toAddrs, " "), ccAddrs,
 		subject, snippet, plain, bodyHTML.String(),
-		isRead, isStarred, outcome.Archive, labels, len(attachments) > 0, sha, date,
+		isRead, isStarred, outcome.Archive, labels, len(attachments) > 0, sha, date, acc.UIDValidity, backfill, auth.SPF, auth.DKIM, auth.DMARC,
 	)
 	if err != nil {
 		return err
@@ -430,29 +465,23 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 	}
 
 	for _, att := range attachments {
-		_, _ = m.db.Exec(ctx, `
+		_, err = tx.Exec(ctx, `
 			INSERT INTO mail_attachments (id, message_id, filename, content_type, size_bytes, blob_sha)
 			VALUES ($1, $2, $3, $4, $5, $6)
 		`, uuid.NewString(), id, att.filename, att.contentType, att.size, att.sha)
+		if err != nil {
+			return err
+		}
 	}
 
-	// Publish mail.received & instant Android/Web push via NATS JetStream.
-	if m.js != nil {
-		if env, err := sdk.NewEnvelope(uuid.NewString(), sdk.SubjectMailReceived, "core.mail", sdk.MailReceivedEvent{
-			MessageID:   id,
-			AccountID:   acc.ID,
-			AccountAddr: acc.EmailAddress,
-			From:        fromAddr,
-			To:          toAddrs,
-			Subject:     subject,
-			Snippet:     snippet,
-			HasAttach:   len(attachments) > 0,
-			Labels:      labels,
-			ReceivedAt:  date,
-		}); err == nil {
-			_, _ = m.js.Publish(sdk.SubjectMailReceived, env)
-		}
-
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+	if m.js != nil && !backfill {
 		if !isRead && !outcome.SuppressPush && time.Since(date) < 10*time.Minute {
 			prio := "normal"
 			if outcome.NotifyHigh {
@@ -481,28 +510,33 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 }
 
 // PushFlagUpdate syncs read/star flags back to upstream IMAP when sync_mode allows two-way sync.
-func (m *Manager) PushFlagUpdate(ctx context.Context, acc Account, uid int64, isRead *bool, isStarred *bool) error {
+func (m *Manager) PushFlagUpdate(acc Account, uid int64, isRead *bool, isStarred *bool) error {
 	if acc.SyncMode != "two_way" && acc.SyncMode != "two_way_keep_archive" {
 		return nil
 	}
-	if uid <= 0 {
+	ctx, cancel := context.WithTimeout(m.rootCtx, 30*time.Second)
+	defer cancel()
+	if uid <= 0 || acc.UIDValidity == 0 {
 		return nil
 	}
 	password, err := m.box.Decrypt(acc.PasswordEnc)
 	if err != nil {
 		return err
 	}
-	addr := net.JoinHostPort(acc.IMAPHost, fmt.Sprintf("%d", acc.IMAPPort))
-	c, err := imapclient.DialTLS(addr, nil)
+	c, closeClient, err := dial(ctx, acc, nil)
 	if err != nil {
 		return err
 	}
-	defer c.Close()
+	defer closeClient()
 	if err := c.Login(acc.Username, password).Wait(); err != nil {
 		return err
 	}
-	if _, err := c.Select("INBOX", nil).Wait(); err != nil {
+	selected, err := c.Select("INBOX", nil).Wait()
+	if err != nil {
 		return err
+	}
+	if int64(selected.UIDValidity) != acc.UIDValidity {
+		return errors.New("mailbox UIDVALIDITY changed")
 	}
 	uidSet := imap.UIDSetNum(imap.UID(uid))
 	if isRead != nil {
@@ -548,27 +582,46 @@ func (m *Manager) loadRules(ctx context.Context) []rules.Rule {
 	return out
 }
 
-func (m *Manager) writeBlob(data []byte) string {
+func (m *Manager) writeBlob(data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	hexHash := hex.EncodeToString(sum[:])
 	dir := filepath.Join(m.blobDir, hexHash[:2])
-	_ = os.MkdirAll(dir, 0o750)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", err
+	}
 	p := filepath.Join(dir, hexHash)
 	if _, err := os.Stat(p); os.IsNotExist(err) {
-		_ = os.WriteFile(p, data, 0o640)
+		tmp, err := os.CreateTemp(dir, ".blob-*")
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(tmp.Name())
+		_, err = tmp.Write(data)
+		closeErr := tmp.Close()
+		if err != nil {
+			return "", err
+		}
+		if closeErr != nil {
+			return "", closeErr
+		}
+		if err = os.Rename(tmp.Name(), p); err != nil {
+			return "", err
+		}
+	} else if err != nil {
+		return "", err
 	}
-	return hexHash
+	return hexHash, nil
 }
 
 func extractAddrs(hdr mail.Header, key string) []string {
 	list, err := hdr.AddressList(key)
 	if err != nil {
-		return nil
+		return []string{}
 	}
 	out := make([]string, 0, len(list))
 	for _, a := range list {
 		if a.Address != "" {
-			out = append(out, a.Address)
+			out = append(out, sdk.CleanUTF8(a.Address))
 		}
 	}
 	return out

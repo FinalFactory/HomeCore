@@ -1,4 +1,4 @@
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
+-- Core installs pg_trgm before modules start.
 CREATE TABLE IF NOT EXISTS calendar_calendars (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL CHECK (btrim(name) <> ''),

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/homecore/homecore/modules/calendar/internal/api"
+	sdk "github.com/homecore/homecore/sdk/go"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 )
@@ -40,9 +41,21 @@ func main() {
 		log.Fatal(err)
 	}
 	go s.Subscribe(ctx, js)
-	srv := &http.Server{Addr: ":8082", Handler: s.Routes(), ReadHeaderTimeout: 10 * time.Second}
-	go func() { <-ctx.Done(); srv.Close() }()
-	if err = srv.ListenAndServe(); err != http.ErrServerClosed {
-		log.Fatal(err)
+	go s.RunReconciler(ctx)
+	coreURL := os.Getenv("CORE_URL")
+	if coreURL == "" {
+		coreURL = "http://core:8080"
+	}
+	srv := &http.Server{Addr: ":8082", Handler: s.Routes(sdk.NewCoreKeyProvider(coreURL, nil)), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	}()
+	<-ctx.Done()
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdown); err != nil {
+		log.Printf("HTTP shutdown: %v", err)
 	}
 }

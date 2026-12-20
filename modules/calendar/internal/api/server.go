@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -30,7 +29,7 @@ func (s Server) Migrate(ctx context.Context) error {
 	return err
 }
 
-func (s Server) Routes() http.Handler {
+func (s Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /calendars", s.calendars)
@@ -41,7 +40,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("PATCH /events/{id}", s.updateEvent)
 	mux.HandleFunc("DELETE /events/{id}", s.deleteEvent)
 	mux.HandleFunc("GET /search", s.search)
-	return mux
+	return sdk.RequireModuleEd25519(keys, "core.calendar", mux)
 }
 
 func write(w http.ResponseWriter, status int, data any) {
@@ -49,15 +48,15 @@ func write(w http.ResponseWriter, status int, data any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
 }
+
 func read(w http.ResponseWriter, r *http.Request, v any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	d.DisallowUnknownFields()
-	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
+	if sdk.DecodeJSON(w, r, 1<<20, v) != nil {
 		http.Error(w, "invalid JSON", 400)
 		return false
 	}
 	return true
 }
+
 func fail(w http.ResponseWriter, err error) {
 	var pgErr *pgconn.PgError
 	switch {
@@ -203,6 +202,7 @@ func insert(ctx context.Context, db querier, e *ics.Event) error {
 	return db.QueryRow(ctx, `INSERT INTO calendar_events(id,calendar_id,title,location,description,start_at,end_at)
  VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING updated_at`, e.ID, e.CalendarID, e.Title, e.Location, e.Description, e.Start, e.End).Scan(&e.Updated)
 }
+
 func (s Server) addEvent(w http.ResponseWriter, r *http.Request) {
 	var c changes
 	if !read(w, r, &c) {
@@ -273,7 +273,7 @@ func (s Server) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	out := sdk.SearchResponse{Query: q, Results: []sdk.SearchResult{}}
 	if q != "" {
-		pattern := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q) + "%"
+		pattern := sdk.LikePattern(q)
 		rows, err := s.DB.Query(r.Context(), `SELECT id,title,location,left(description,200),start_at,
  greatest(similarity(title,$1),similarity(location,$1),similarity(description,$1)) AS score
  FROM calendar_events WHERE title ILIKE $2 OR location ILIKE $2 OR description ILIKE $2

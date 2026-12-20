@@ -18,6 +18,7 @@ import (
 func request(t *testing.T, h http.Handler, method, path, body string, status int) string {
 	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	signRequest(r, false)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != status {
@@ -27,7 +28,7 @@ func request(t *testing.T, h http.Handler, method, path, body string, status int
 }
 
 func TestValidation(t *testing.T) {
-	h := Server{}.Routes()
+	h := Server{}.Routes(sdk.NewStaticKeyProvider(testPub))
 	request(t, h, "GET", "/healthz", "", 200)
 	request(t, h, "GET", "/events?from=oops", "", 400)
 	request(t, h, "GET", "/events?from=2026-02-02&to=2026-02-01", "", 400)
@@ -38,10 +39,12 @@ func TestValidation(t *testing.T) {
 	request(t, h, "PATCH", "/events/x", `{}`, 400)
 	request(t, h, "GET", "/search?q=%20", "", 200)
 }
+
 func resolution(id, decision, source string) []byte {
 	data, _ := sdk.NewEnvelope("event", sdk.SubjectApprovalResolved, source, map[string]string{"approval_id": id, "decision": decision})
 	return data
 }
+
 func TestApprovalSource(t *testing.T) {
 	if approvedID(resolution("test", "approved", "core")) != "test" || approvedID(resolution("test", "rejected", "core")) != "" || approvedID(resolution("test", "approved", "other")) != "" {
 		t.Error("wrong approval decision")
@@ -75,14 +78,15 @@ func TestPostgres(t *testing.T) {
 	}
 	exec("CREATE SCHEMA " + schema)
 	defer exec("DROP SCHEMA " + schema + " CASCADE")
-	exec("CREATE TABLE approvals(id text primary key,status text,action_type text,payload jsonb)")
+	exec("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+	exec("CREATE TABLE approvals(id text primary key,status text,action_type text,payload jsonb,module_id text)")
 	s := Server{DB: pool}
 	for range 2 {
 		if err = s.Migrate(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	h := s.Routes()
+	h := s.Routes(sdk.NewStaticKeyProvider(testPub))
 	request(t, h, "POST", "/calendars", `{"name":"Family"}`, 201)
 	if !strings.Contains(request(t, h, "GET", "/calendars", "", 200), "Family") {
 		t.Error("calendar missing")
@@ -108,7 +112,7 @@ func TestPostgres(t *testing.T) {
 	}
 	request(t, h, "DELETE", path, "", 204)
 	request(t, h, "DELETE", path, "", 404)
-	exec("INSERT INTO approvals VALUES('a','pending','calendar.create_event',$1)", sample)
+	exec("INSERT INTO approvals VALUES('a','pending','calendar.create_event',$1,'untrusted')", sample)
 	apply := func() {
 		if err := s.ApplyApproval(ctx, resolution("a", "approved", "core")); err != nil {
 			t.Fatal(err)
@@ -120,6 +124,15 @@ func TestPostgres(t *testing.T) {
 	}
 	exec("UPDATE approvals SET status='approved'")
 	apply()
+	if strings.Contains(request(t, h, "GET", "/events", "", 200), "Visit") {
+		t.Fatal("untrusted approval")
+	}
+	exec("UPDATE approvals SET module_id='core.mail'")
+	for range 2 {
+		if err := s.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	apply()
 	var list struct{ Events []ics.Event }
 	if json.Unmarshal([]byte(request(t, h, "GET", "/events", "", 200)), &list) != nil || len(list.Events) != 1 {
@@ -130,4 +143,19 @@ func TestPostgres(t *testing.T) {
 	if strings.Contains(request(t, h, "GET", "/events", "", 200), "Visit") {
 		t.Error("recreated deleted approval")
 	}
+}
+
+var testPub, testPriv = sdk.DeriveTokenKeyPair([]byte("test only"))
+
+func signRequest(r *http.Request, admin bool) {
+	role := "user"
+	if admin {
+		role = "admin"
+	}
+	token, err := sdk.IssueModuleTokenEd25519(testPriv, sdk.ModuleClaims{ModuleID: "core", Audience: "core.calendar", Role: role})
+	if err != nil {
+		panic(err)
+	}
+	r.Header.Set(sdk.HeaderModuleToken, token)
+	r.Header.Set(sdk.HeaderUserRole, "admin") // Spoofed headers must not elevate a user.
 }

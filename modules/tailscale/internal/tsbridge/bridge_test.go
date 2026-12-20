@@ -15,13 +15,12 @@ import (
 
 func call(b *Bridge, method, path, body string, admin bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	if admin {
-		r.Header.Set(sdk.HeaderUserRole, "admin")
-	}
+	signRequest(r, admin)
 	w := httptest.NewRecorder()
-	b.Routes().ServeHTTP(w, r)
+	b.Routes(sdk.NewStaticKeyProvider(testPub)).ServeHTTP(w, r)
 	return w
 }
+
 func TestStandby(t *testing.T) {
 	if _, err := New("file:///bad", ""); err == nil {
 		t.Error("invalid core URL")
@@ -83,6 +82,7 @@ func TestProxyAndDisconnect(t *testing.T) {
 		t.Fatal(b.Status())
 	}
 }
+
 func TestCancelStartup(t *testing.T) {
 	b, _ := New("https://core", "")
 	b.listen = func(ctx context.Context, key string) (net.Listener, string, io.Closer, error) {
@@ -96,4 +96,19 @@ func TestCancelStartup(t *testing.T) {
 	if b.Status().State != "standby" {
 		t.Fatal(b.Status())
 	}
+}
+
+var testPub, testPriv = sdk.DeriveTokenKeyPair([]byte("test only"))
+
+func signRequest(r *http.Request, admin bool) {
+	role := "user"
+	if admin {
+		role = "admin"
+	}
+	token, err := sdk.IssueModuleTokenEd25519(testPriv, sdk.ModuleClaims{ModuleID: "core", Audience: "core.tailscale", Role: role})
+	if err != nil {
+		panic(err)
+	}
+	r.Header.Set(sdk.HeaderModuleToken, token)
+	r.Header.Set(sdk.HeaderUserRole, "admin") // Spoofed headers must not elevate a user.
 }

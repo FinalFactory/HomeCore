@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"log"
 	"net/http"
 	"os"
@@ -15,6 +13,7 @@ import (
 	"github.com/homecore/homecore/modules/mail/internal/crypto"
 	"github.com/homecore/homecore/modules/mail/internal/db"
 	"github.com/homecore/homecore/modules/mail/internal/imapworker"
+	sdk "github.com/homecore/homecore/sdk/go"
 	"github.com/nats-io/nats.go"
 )
 
@@ -24,18 +23,11 @@ func main() {
 	natsURL := envOr("NATS_URL", "nats://localhost:4222")
 	blobDir := envOr("MAIL_BLOB_DIR", "./data/mail-blobs")
 
-	var key []byte
-	if raw := os.Getenv("HOMECORE_MASTER_KEY"); raw != "" {
-		var err error
-		key, err = hex.DecodeString(raw)
-		if err != nil || len(key) != 32 {
-			log.Fatal("HOMECORE_MASTER_KEY must be a 64-char hex string")
-		}
-	} else {
-		log.Println("WARN: HOMECORE_MASTER_KEY not set; using ephemeral dev key")
-		key = make([]byte, 32)
-		_, _ = rand.Read(key)
+	master, err := sdk.LoadMasterKey()
+	if err != nil {
+		log.Fatal(err)
 	}
+	key := sdk.DeriveSubkey(master, "mail-credentials")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -51,25 +43,33 @@ func main() {
 	}
 	defer pool.Close()
 
-	var js nats.JetStreamContext
-	if nc, err := nats.Connect(natsURL, nats.Name("homecore-mod-mail"), nats.RetryOnFailedConnect(true), nats.MaxReconnects(-1)); err == nil {
-		defer nc.Close()
-		js, _ = nc.JetStream()
-		log.Printf("Connected to NATS at %s", natsURL)
-	} else {
-		log.Printf("WARN: NATS not reachable at %s (%v); continuing without event publishing", natsURL, err)
+	legacy, err := crypto.NewBox(master)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err = db.MigrateCredentials(ctx, pool, legacy, box); err != nil {
+		log.Fatalf("credential migration: %v", err)
+	}
+	nc, err := nats.Connect(natsURL, nats.Name("homecore-mod-mail"), nats.RetryOnFailedConnect(true), nats.MaxReconnects(-1))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		log.Fatal(err)
 	}
 
-	workers := imapworker.NewManager(pool, box, js, blobDir)
+	workers := imapworker.NewManager(ctx, pool, box, js, blobDir)
 	if err := workers.Reconcile(ctx); err != nil {
 		log.Printf("WARN: initial worker reconcile: %v", err)
 	}
 	defer workers.StopAll()
 
-	srv := api.NewServer(pool, box, workers, js)
+	srv := api.NewServer(pool, box, workers)
 	httpSrv := &http.Server{
 		Addr:              listenAddr,
-		Handler:           srv.Routes(),
+		Handler:           srv.Routes(sdk.NewCoreKeyProvider(envOr("CORE_URL", "http://core:8080"), nil)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

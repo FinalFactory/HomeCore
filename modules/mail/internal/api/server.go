@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -13,22 +15,21 @@ import (
 	"github.com/homecore/homecore/modules/mail/internal/rules"
 	mailsmtp "github.com/homecore/homecore/modules/mail/internal/smtp"
 	sdk "github.com/homecore/homecore/sdk/go"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/nats-io/nats.go"
 )
 
 type Server struct {
 	db      *pgxpool.Pool
 	box     *crypto.Box
 	workers *imapworker.Manager
-	js      nats.JetStreamContext
 }
 
-func NewServer(db *pgxpool.Pool, box *crypto.Box, workers *imapworker.Manager, js nats.JetStreamContext) *Server {
-	return &Server{db: db, box: box, workers: workers, js: js}
+func NewServer(db *pgxpool.Pool, box *crypto.Box, workers *imapworker.Manager) *Server {
+	return &Server{db: db, box: box, workers: workers}
 }
 
-func (s *Server) Routes() http.Handler {
+func (s *Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /accounts", s.handleListAccounts)
@@ -46,7 +47,17 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /rules/{id}", s.handleDeleteRule)
 
 	mux.HandleFunc("GET /search", s.handleGlobalSearch)
-	return mux
+	return sdk.RequireModuleEd25519(keys, "core.mail", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A service token permits only the body lookup needed by the sorter.
+		if claims := sdk.ClaimsFromContext(r.Context()); claims != nil && claims.ModuleID != "core" {
+			_, pattern := mux.Handler(r)
+			if claims.ModuleID != "core.llm-sorter" || !claims.HasAPI("mail:read_body") || pattern != "GET /messages/{id}" {
+				writeErr(w, http.StatusForbidden, "insufficient permission")
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +65,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 type accountDTO struct {
+	SupportsBcc  bool       `json:"supports_bcc"`
 	ID           string     `json:"id"`
 	Label        string     `json:"label"`
 	EmailAddress string     `json:"email_address"`
@@ -80,18 +92,22 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		FROM mail_accounts a ORDER BY a.created_at ASC
 	`)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
 	defer rows.Close()
 	out := make([]accountDTO, 0)
 	for rows.Next() {
-		var a accountDTO
+		a := accountDTO{SupportsBcc: true}
 		if err := rows.Scan(&a.ID, &a.Label, &a.EmailAddress, &a.Color, &a.Provider,
 			&a.IMAPHost, &a.IMAPPort, &a.SMTPHost, &a.SMTPPort,
 			&a.Username, &a.SyncMode, &a.Enabled, &a.LastSyncAt, &a.LastError, &a.UnreadCount); err == nil {
 			out = append(out, a)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, 500, "mail unavailable")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"accounts": out})
 }
@@ -110,7 +126,7 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		Password     string `json:"password"`
 		SyncMode     string `json:"sync_mode"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := sdk.DecodeJSON(w, r, 1<<20, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -123,14 +139,8 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		if req.IMAPHost == "" {
 			req.IMAPHost = "imap.gmail.com"
 		}
-		if req.IMAPPort == 0 {
-			req.IMAPPort = 993
-		}
 		if req.SMTPHost == "" {
 			req.SMTPHost = "smtp.gmail.com"
-		}
-		if req.SMTPPort == 0 {
-			req.SMTPPort = 465
 		}
 	}
 	if req.IMAPHost == "" || req.SMTPHost == "" {
@@ -142,6 +152,11 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.SMTPPort == 0 {
 		req.SMTPPort = 465
+	}
+	sender, err := mail.ParseAddress(req.EmailAddress)
+	if err != nil || sender.Address != req.EmailAddress || strings.ContainsAny(req.Label, "\r\n") || req.IMAPPort != 993 || (req.SMTPPort != 465 && req.SMTPPort != 587) {
+		writeErr(w, 400, "invalid account address, label or port")
+		return
 	}
 	if req.Username == "" {
 		req.Username = req.EmailAddress
@@ -158,7 +173,7 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 
 	enc, err := s.box.Encrypt(req.Password)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
 	id := uuid.NewString()
@@ -172,7 +187,7 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		req.IMAPHost, req.IMAPPort, req.SMTPHost, req.SMTPPort,
 		req.Username, enc, req.SyncMode)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
 	_ = s.workers.Reconcile(r.Context())
@@ -183,7 +198,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	_, err := s.db.Exec(r.Context(), `DELETE FROM mail_accounts WHERE id = $1`, id)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
 	_ = s.workers.Reconcile(r.Context())
@@ -197,6 +212,7 @@ func (s *Server) handleTriggerSync(w http.ResponseWriter, r *http.Request) {
 }
 
 type messageSummary struct {
+	Suspicious     bool      `json:"possible_prompt_injection"`
 	ID             string    `json:"id"`
 	AccountID      string    `json:"account_id"`
 	AccountEmail   string    `json:"account_email"`
@@ -249,7 +265,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		// pg_trgm accelerated ILIKE substring search ("Holz" -> "Holzleiste")
 		p := "$" + strconv.Itoa(argIdx)
 		where = append(where, "(m.subject ILIKE "+p+" OR m.body_plain ILIKE "+p+" OR m.from_addr ILIKE "+p+" OR m.to_addrs_text ILIKE "+p+")")
-		args = append(args, "%"+q+"%")
+		args = append(args, sdk.LikePattern(q))
 		argIdx++
 	}
 	args = append(args, limit)
@@ -257,7 +273,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	sqlQuery := `
 		SELECT m.id, m.account_id, a.email_address, a.color, m.folder,
 		       m.from_addr, m.from_name, m.to_addrs, m.subject, m.snippet,
-		       m.is_read, m.is_starred, m.is_archived, m.labels, m.has_attachments, m.received_at
+		       m.is_read, m.is_starred, m.is_archived, m.labels, m.has_attachments, m.received_at,m.possible_prompt_injection
 		FROM mail_messages m
 		JOIN mail_accounts a ON a.id = m.account_id
 		WHERE ` + strings.Join(where, " AND ") + `
@@ -266,7 +282,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := s.db.Query(r.Context(), sqlQuery, args...)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
 	defer rows.Close()
@@ -276,9 +292,13 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		var m messageSummary
 		if err := rows.Scan(&m.ID, &m.AccountID, &m.AccountEmail, &m.AccountColor, &m.Folder,
 			&m.FromAddr, &m.FromName, &m.ToAddrs, &m.Subject, &m.Snippet,
-			&m.IsRead, &m.IsStarred, &m.IsArchived, &m.Labels, &m.HasAttachments, &m.ReceivedAt); err == nil {
+			&m.IsRead, &m.IsStarred, &m.IsArchived, &m.Labels, &m.HasAttachments, &m.ReceivedAt, &m.Suspicious); err == nil {
 			out = append(out, m)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, 500, "mail unavailable")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": out, "query": q})
 }
@@ -287,27 +307,41 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var detail struct {
 		messageSummary
-		MessageIDHdr string   `json:"message_id_hdr"`
-		CcAddrs      []string `json:"cc_addrs"`
-		BodyPlain    string   `json:"body_plain"`
-		BodyHTML     string   `json:"body_html"`
+		AuthResults  json.RawMessage `json:"auth_results"`
+		Enrichment   json.RawMessage `json:"enrichment,omitempty"`
+		BccAddrs     []string        `json:"bcc_addrs"`
+		MessageIDHdr string          `json:"message_id_hdr"`
+		CcAddrs      []string        `json:"cc_addrs"`
+		BodyPlain    string          `json:"body_plain"`
+		BodyHTML     string          `json:"body_html"`
 	}
 	err := s.db.QueryRow(r.Context(), `
 		SELECT m.id, m.account_id, a.email_address, a.color, m.folder,
 		       m.from_addr, m.from_name, m.to_addrs, m.subject, m.snippet,
-		       m.is_read, m.is_starred, m.is_archived, m.labels, m.has_attachments, m.received_at,
-		       m.message_id_hdr, m.cc_addrs, m.body_plain, m.body_html
+		       m.is_read, m.is_starred, m.is_archived, m.labels, m.has_attachments, m.received_at,m.possible_prompt_injection,
+		       m.message_id_hdr, m.cc_addrs, m.body_plain, m.body_html,m.bcc_addrs,
+ json_build_object('spf',m.auth_spf,'dkim',m.auth_dkim,'dmarc',m.auth_dmarc),
+ CASE WHEN m.enriched_at IS NOT NULL THEN json_build_object('category',m.llm_category,'summary',m.llm_summary,
+ 'possible_prompt_injection',m.possible_prompt_injection,'provider',m.llm_provider,'model',m.llm_model,'extracted',m.llm_extracted) END
 		FROM mail_messages m
 		JOIN mail_accounts a ON a.id = m.account_id
 		WHERE m.id = $1
 	`, id).Scan(
 		&detail.ID, &detail.AccountID, &detail.AccountEmail, &detail.AccountColor, &detail.Folder,
 		&detail.FromAddr, &detail.FromName, &detail.ToAddrs, &detail.Subject, &detail.Snippet,
-		&detail.IsRead, &detail.IsStarred, &detail.IsArchived, &detail.Labels, &detail.HasAttachments, &detail.ReceivedAt,
-		&detail.MessageIDHdr, &detail.CcAddrs, &detail.BodyPlain, &detail.BodyHTML,
+		&detail.IsRead, &detail.IsStarred, &detail.IsArchived, &detail.Labels, &detail.HasAttachments, &detail.ReceivedAt, &detail.Suspicious,
+		&detail.MessageIDHdr, &detail.CcAddrs, &detail.BodyPlain, &detail.BodyHTML, &detail.BccAddrs, &detail.AuthResults, &detail.Enrichment,
 	)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			writeErr(w, 500, "mail unavailable")
+			return
+		}
 		writeErr(w, http.StatusNotFound, "message not found")
+		return
+	}
+	if sdk.ClaimsFromContext(r.Context()).ModuleID == "core.llm-sorter" {
+		writeJSON(w, 200, map[string]string{"body_plain": detail.BodyPlain, "body_html": detail.BodyHTML})
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
@@ -322,7 +356,7 @@ func (s *Server) handlePatchMessage(w http.ResponseWriter, r *http.Request) {
 		IsDeleted  *bool    `json:"is_deleted"`
 		Labels     []string `json:"labels"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := sdk.DecodeJSON(w, r, 1<<20, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -330,36 +364,29 @@ func (s *Server) handlePatchMessage(w http.ResponseWriter, r *http.Request) {
 	var acc imapworker.Account
 	var uid int64
 	err := s.db.QueryRow(r.Context(), `
-		SELECT m.imap_uid, a.id, a.email_address, a.imap_host, a.imap_port, a.username, a.password_enc, a.sync_mode
+		SELECT CASE WHEN m.folder='INBOX' THEN m.imap_uid ELSE 0 END,m.uidvalidity, a.id, a.email_address, a.imap_host, a.imap_port, a.username, a.password_enc, a.sync_mode
 		FROM mail_messages m JOIN mail_accounts a ON a.id = m.account_id
 		WHERE m.id = $1
-	`, id).Scan(&uid, &acc.ID, &acc.EmailAddress, &acc.IMAPHost, &acc.IMAPPort, &acc.Username, &acc.PasswordEnc, &acc.SyncMode)
+	`, id).Scan(&uid, &acc.UIDValidity, &acc.ID, &acc.EmailAddress, &acc.IMAPHost, &acc.IMAPPort, &acc.Username, &acc.PasswordEnc, &acc.SyncMode)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			writeErr(w, 500, "mail unavailable")
+			return
+		}
 		writeErr(w, http.StatusNotFound, "message not found")
 		return
 	}
 
-	if req.IsRead != nil {
-		_, _ = s.db.Exec(r.Context(), `UPDATE mail_messages SET is_read = $1 WHERE id = $2`, *req.IsRead, id)
+	_, err = s.db.Exec(r.Context(), `UPDATE mail_messages SET
+is_read=COALESCE($2,is_read),is_starred=COALESCE($3,is_starred),
+is_archived=COALESCE($4,is_archived),is_deleted=COALESCE($5,is_deleted),
+labels=COALESCE($6,labels) WHERE id=$1`, id, req.IsRead, req.IsStarred, req.IsArchived, req.IsDeleted, req.Labels)
+	if err != nil {
+		writeErr(w, 500, "mail unavailable")
+		return
 	}
-	if req.IsStarred != nil {
-		_, _ = s.db.Exec(r.Context(), `UPDATE mail_messages SET is_starred = $1 WHERE id = $2`, *req.IsStarred, id)
-	}
-	if req.IsArchived != nil {
-		_, _ = s.db.Exec(r.Context(), `UPDATE mail_messages SET is_archived = $1 WHERE id = $2`, *req.IsArchived, id)
-	}
-	if req.IsDeleted != nil {
-		_, _ = s.db.Exec(r.Context(), `UPDATE mail_messages SET is_deleted = $1 WHERE id = $2`, *req.IsDeleted, id)
-	}
-	if req.Labels != nil {
-		_, _ = s.db.Exec(r.Context(), `UPDATE mail_messages SET labels = $1 WHERE id = $2`, req.Labels, id)
-	}
-
-	// Best-effort two-way upstream IMAP flag sync in background.
 	if req.IsRead != nil || req.IsStarred != nil {
-		go func() {
-			_ = s.workers.PushFlagUpdate(r.Context(), acc, uid, req.IsRead, req.IsStarred)
-		}()
+		s.workers.QueueFlagUpdate(acc, uid, req.IsRead, req.IsStarred)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"updated": id})
 }
@@ -369,11 +396,12 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		AccountID string   `json:"account_id"`
 		To        []string `json:"to"`
 		Cc        []string `json:"cc"`
+		Bcc       []string `json:"bcc"`
 		Subject   string   `json:"subject"`
 		BodyPlain string   `json:"body_plain"`
 		InReplyTo string   `json:"in_reply_to"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := sdk.DecodeJSON(w, r, 1<<20, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -385,6 +413,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		FROM mail_accounts WHERE id = $1
 	`, req.AccountID).Scan(&acc.Host, &acc.Port, &acc.Username, &enc, &acc.FromAddress, &acc.FromName)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			writeErr(w, 500, "mail unavailable")
+			return
+		}
 		writeErr(w, http.StatusNotFound, "account not found")
 		return
 	}
@@ -394,34 +426,41 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acc.Password = pw
+	req.BodyPlain = sdk.CleanUTF8(req.BodyPlain)
 
 	msgID, err := mailsmtp.Send(acc, mailsmtp.OutgoingMessage{
 		To:        req.To,
 		Cc:        req.Cc,
+		Bcc:       req.Bcc,
 		Subject:   req.Subject,
 		BodyPlain: req.BodyPlain,
 		InReplyTo: req.InReplyTo,
 	})
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		if errors.Is(err, mailsmtp.ErrInvalid) {
+			writeErr(w, 400, "invalid sender, recipients or headers")
+			return
+		}
+		writeErr(w, 502, "SMTP submission failed")
 		return
 	}
 
 	// Record in local SENT folder.
 	id := uuid.NewString()
-	snippet := req.BodyPlain
-	if len(snippet) > 180 {
-		snippet = snippet[:180] + "…"
-	}
-	_, _ = s.db.Exec(r.Context(), `
+	snippet := sdk.TruncateRunes(req.BodyPlain, 180)
+	_, err = s.db.Exec(r.Context(), `
 		INSERT INTO mail_messages (
 			id, account_id, folder, imap_uid, message_id_hdr, in_reply_to,
-			from_addr, from_name, to_addrs, to_addrs_text, cc_addrs,
+			from_addr, from_name, to_addrs, to_addrs_text, cc_addrs,bcc_addrs,
 			subject, snippet, body_plain, is_read, received_at
-		) VALUES ($1,$2,'SENT',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,NOW())
+		) VALUES ($1,$2,'SENT',$3,$4,$5,$6,$7,COALESCE($8::text[],'{}'),$9,COALESCE($10::text[],'{}'),COALESCE($11::text[],'{}'),$12,$13,$14,TRUE,NOW())
 	`, id, req.AccountID, time.Now().UnixNano(), msgID, req.InReplyTo,
-		acc.FromAddress, acc.FromName, req.To, strings.Join(req.To, " "), req.Cc,
+		acc.FromAddress, acc.FromName, req.To, strings.Join(req.To, " "), req.Cc, req.Bcc,
 		req.Subject, snippet, req.BodyPlain)
+	if err != nil {
+		writeErr(w, 500, "message sent but local copy unavailable")
+		return
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "message_id": msgID, "from": acc.FromAddress})
 }
@@ -432,7 +471,7 @@ func (s *Server) handleListRules(w http.ResponseWriter, r *http.Request) {
 		FROM mail_rules ORDER BY priority ASC, created_at ASC
 	`)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
 	defer rows.Close()
@@ -446,12 +485,16 @@ func (s *Server) handleListRules(w http.ResponseWriter, r *http.Request) {
 			out = append(out, r)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, 500, "mail unavailable")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"rules": out})
 }
 
 func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 	var req rules.Rule
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := sdk.DecodeJSON(w, r, 1<<20, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -476,7 +519,7 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 	`, req.ID, req.Name, true, req.Priority, req.MatchMode, cRaw, aRaw, req.SafetyMode)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
 	writeJSON(w, http.StatusCreated, req)
@@ -486,7 +529,7 @@ func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	_, err := s.db.Exec(r.Context(), `DELETE FROM mail_rules WHERE id = $1`, id)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
@@ -498,7 +541,7 @@ func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, sdk.SearchResponse{Query: q, Results: []sdk.SearchResult{}})
 		return
 	}
-	like := "%" + q + "%"
+	like := sdk.LikePattern(q)
 	rows, err := s.db.Query(r.Context(), `
 		SELECT m.id, m.subject, m.from_addr, m.snippet, m.received_at,
 		       GREATEST(similarity(m.subject, $1), similarity(m.body_plain, $1)) AS score
@@ -509,7 +552,7 @@ func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 		LIMIT 30
 	`, q, like)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
 		return
 	}
 	defer rows.Close()
@@ -526,11 +569,15 @@ func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 				Title:     subject,
 				Subtitle:  fromAddr,
 				Snippet:   snippet,
-				DeepLink:  "/mail?msg=" + id,
+				DeepLink:  "homecore://mail/msg/" + id,
 				Timestamp: ts,
 				Score:     score,
 			})
 		}
+	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, 500, "mail unavailable")
+		return
 	}
 	writeJSON(w, http.StatusOK, sdk.SearchResponse{Query: q, Results: results})
 }

@@ -10,7 +10,7 @@ runtime:
 dependencies:
   database: true
 permissions:
-  api: [mail:read_body, mail:write_labels, approvals:create]
+  api: [mail:read_body, approvals:create]
   events:
     subscribe: [mail.received]
     publish: [mail.enriched, mail.suspicious_prompt, approvals.created]
