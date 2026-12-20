@@ -353,6 +353,7 @@ const DRAFT_PROVIDER_KEY = "homecore.mail.addAccount.provider_id";
 const DRAFT_GROUP_KEY = "homecore.mail.addAccount.account_group";
 const ACCOUNT_SORT_KEY = "homecore.mail.accountSort";
 const COLLAPSED_GROUPS_KEY = "homecore.mail.collapsedGroups";
+const TRUSTED_SENDERS_KEY = "homecore.mail.trustedSenders";
 const SORT_MODES = new Set([
   "group",
   "domain",
@@ -389,6 +390,33 @@ const saveCollapsedGroups = () => {
       JSON.stringify([...collapsedGroups]),
     );
   } catch {}
+};
+const loadTrustedSenders = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TRUSTED_SENDERS_KEY) || "[]");
+    return new Set(
+      Array.isArray(raw)
+        ? raw.map((s) => String(s || "").trim().toLowerCase()).filter(Boolean)
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+};
+const saveTrustedSenders = () => {
+  try {
+    localStorage.setItem(
+      TRUSTED_SENDERS_KEY,
+      JSON.stringify([...trustedSenders]),
+    );
+  } catch {}
+};
+const trustedSenders = loadTrustedSenders();
+const remoteCache = new Map(); // msg.id -> { loaded: boolean, loading: boolean, failed: number, images: Map<string,string> }
+const senderKey = (addr) => String(addr || "").trim().toLowerCase();
+const isTrustedSender = (addr) => {
+  const k = senderKey(addr);
+  return Boolean(k && trustedSenders.has(k));
 };
 let draftGroupRestored = false;
 let accountSortPref = SORT_MODES.has(loadDraft(ACCOUNT_SORT_KEY))
@@ -1213,53 +1241,246 @@ function insight(m) {
   );
 }
 
-// The message is shown in a frame with an empty sandbox, so the page cannot
-// read its height. An invisible twin of the same document is laid out at the
-// same width with only allow-same-origin (still no scripts, forms or network)
-// and tells the visible frame how tall to be, so the reader keeps one scrollbar.
-function fitHTML() {
-  const frame = $("#mailHTML"),
-    page = $("#mailSize")?.contentDocument?.documentElement;
-  if (!frame || frame.hidden || !page?.scrollHeight) return;
-  const sideways = page.scrollWidth > page.clientWidth + 1;
-  frame.style.height = page.scrollHeight + (sideways ? 14 : 0) + "px";
+// The message is shown in a sandboxed iframe (no scripts, no same-origin,
+// no forms, no direct network — only safe popups for clicking links).
+// An invisible twin with allow-same-origin (still no scripts or network)
+// measures the rendered height so the reader keeps a single scrollbar.
+const CSS_URL_RE = /url\(\s*(['"]?)(https?:\/\/[^)'"]+)\1\s*\)/gi;
+
+function isSafeLink(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return false;
+  if (s.startsWith("#")) return true;
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" || u.protocol === "https:" || u.protocol === "mailto:";
+  } catch {
+    return false;
+  }
 }
-function renderHTML() {
-  const frame = $("#mailHTML");
-  if (!frame || frame.hidden) return;
-  // IMAP ingestion sanitizes markup. Apply a second boundary even for legacy mail.
+
+function isHTTPURL(raw) {
+  const s = String(raw || "").trim();
+  return /^https?:\/\//i.test(s);
+}
+
+function rewriteCSSURLs(css, externalURLs, loadedImages) {
+  return String(css || "").replace(CSS_URL_RE, (_, _q, rawURL) => {
+    const u = rawURL.trim();
+    externalURLs.add(u);
+    if (loadedImages?.has(u)) {
+      return `url("${loadedImages.get(u)}")`;
+    }
+    return "none";
+  });
+}
+
+function prepareEmailHTML(rawHTML, loadedImages) {
   const template = document.createElement("template");
-  template.innerHTML = selected.body_html;
+  template.innerHTML = rawHTML || "";
+  // IMAP ingestion and GET /messages/{id} sanitize markup. Apply a second
+  // defense-in-depth boundary on the client.
   template.content
     .querySelectorAll("meta,base,link,script,iframe,object,embed,form")
     .forEach((el) => el.remove());
-  template.content
-    .querySelectorAll("[href]")
-    .forEach((el) => el.removeAttribute("href"));
+
+  const externalURLs = new Set();
+  for (const el of template.content.querySelectorAll("*")) {
+    for (const attr of [...el.attributes]) {
+      if (attr.name.toLowerCase().startsWith("on")) {
+        el.removeAttribute(attr.name);
+      }
+    }
+    if (el.hasAttribute("href")) {
+      const href = el.getAttribute("href");
+      if (el.tagName === "A" && isSafeLink(href)) {
+        el.setAttribute("target", "_blank");
+        el.setAttribute("rel", "noopener noreferrer");
+      } else {
+        el.removeAttribute("href");
+      }
+    }
+    if (el.tagName === "IMG" && el.hasAttribute("src")) {
+      const src = (el.getAttribute("src") || "").trim();
+      if (isHTTPURL(src)) {
+        externalURLs.add(src);
+        if (loadedImages?.has(src)) {
+          el.setAttribute("src", loadedImages.get(src));
+        } else {
+          el.removeAttribute("src");
+          el.setAttribute("data-blocked-src", "1");
+        }
+      }
+    }
+    if (el.hasAttribute("background")) {
+      const bg = (el.getAttribute("background") || "").trim();
+      if (isHTTPURL(bg)) {
+        externalURLs.add(bg);
+        if (loadedImages?.has(bg)) {
+          el.setAttribute("background", loadedImages.get(bg));
+        } else {
+          el.removeAttribute("background");
+        }
+      }
+    }
+    if (el.hasAttribute("style")) {
+      const st = el.getAttribute("style");
+      if (st && /https?:\/\//i.test(st)) {
+        el.setAttribute("style", rewriteCSSURLs(st, externalURLs, loadedImages));
+      }
+    }
+    if (el.tagName === "STYLE" && el.textContent && /https?:\/\//i.test(el.textContent)) {
+      el.textContent = rewriteCSSURLs(el.textContent, externalURLs, loadedImages);
+    }
+  }
+
+  const hasRichLayout = !!template.content.querySelector(
+    'style,table,font,img,[bgcolor],[background],[color],[style]',
+  );
+
+  return {
+    html: template.innerHTML,
+    externalURLs: [...externalURLs],
+    hasRichLayout,
+  };
+}
+
+function fitHTML() {
+  const frame = $("#mailHTML"),
+    doc = $("#mailSize")?.contentDocument,
+    page = doc?.documentElement;
+  if (!frame || frame.hidden || !page?.scrollHeight) return;
+  const bodyHeight = doc?.body?.scrollHeight || 0;
+  const h = Math.max(page.scrollHeight, bodyHeight);
+  const sideways = page.scrollWidth > page.clientWidth + 1;
+  frame.style.height = h + (sideways ? 16 : 0) + "px";
+}
+
+function updateRemoteBar(externalCount) {
+  const bar = $("#remoteBar");
+  if (!bar || !selected) return;
+  const plainShown = !$("#plain")?.hidden;
+  if (plainShown || externalCount === 0) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  const state = remoteCache.get(selected.id);
+  const trusted = isTrustedSender(selected.from_addr);
+  const sender = selected.from_addr || "";
+  bar.hidden = false;
+  if (state?.loading) {
+    bar.className = "remoteBar";
+    bar.innerHTML = `${icon("shield")}<div class="remoteMsg"><strong>Loading remote content…</strong> (${plural(externalCount, "external item")})</div>`;
+    return;
+  }
+  if (state?.loaded) {
+    bar.className = "remoteBar loaded";
+    const failNote = state.failed
+      ? ` · ${state.failed} could not be loaded`
+      : "";
+    bar.innerHTML = `${icon("shield")}<div class="remoteMsg">${trusted ? `Remote content allowed for <strong>${esc(sender)}</strong>` : "Remote content loaded"}${esc(failNote)}</div><div class="remoteActions">${sender && !trusted ? `<button type="button" class="sm ghost" id="trustSender">Always allow ${esc(sender)}</button>` : ""}${trusted ? `<button type="button" class="sm ghost" id="untrustSender">Stop auto-loading</button>` : ""}</div>`;
+  } else {
+    bar.className = "remoteBar";
+    bar.innerHTML = `${icon("shield")}<div class="remoteMsg"><strong>Remote content blocked</strong> to protect your privacy (${plural(externalCount, "external item")}).</div><div class="remoteActions"><button type="button" class="sm primary" id="loadRemote">Load remote content</button>${sender ? `<button type="button" class="sm ghost" id="trustSender">Always allow sender</button>` : ""}</div>`;
+  }
+  if ($("#loadRemote")) {
+    $("#loadRemote").onclick = run(() => loadRemoteContent(selected));
+  }
+  if ($("#trustSender")) {
+    $("#trustSender").onclick = run(async () => {
+      const key = senderKey(selected.from_addr);
+      if (key) {
+        trustedSenders.add(key);
+        saveTrustedSenders();
+      }
+      if (!remoteCache.get(selected.id)?.loaded) {
+        await loadRemoteContent(selected);
+      } else {
+        renderHTML();
+      }
+    });
+  }
+  if ($("#untrustSender")) {
+    $("#untrustSender").onclick = () => {
+      const key = senderKey(selected.from_addr);
+      if (key) {
+        trustedSenders.delete(key);
+        saveTrustedSenders();
+      }
+      remoteCache.delete(selected.id);
+      renderHTML();
+    };
+  }
+}
+
+async function loadRemoteContent(msg) {
+  if (!msg?.body_html) return;
+  const existing = remoteCache.get(msg.id);
+  if (existing?.loading) return;
+  const { externalURLs } = prepareEmailHTML(msg.body_html, null);
+  if (!externalURLs.length) return;
+  const entry = { loaded: false, loading: true, failed: 0, images: new Map() };
+  remoteCache.set(msg.id, entry);
+  if (selected?.id === msg.id) updateRemoteBar(externalURLs.length);
+  try {
+    const res = await api("remote-images", "POST", { urls: externalURLs });
+    const map = new Map(Object.entries(res?.images || {}));
+    remoteCache.set(msg.id, {
+      loaded: true,
+      loading: false,
+      failed: Number(res?.failed || 0),
+      images: map,
+    });
+  } catch (err) {
+    remoteCache.delete(msg.id);
+    if (selected?.id === msg.id) updateRemoteBar(externalURLs.length);
+    throw err;
+  }
+  if (selected?.id === msg.id) renderHTML();
+}
+
+function renderHTML() {
+  const frame = $("#mailHTML");
+  if (!frame || frame.hidden || !selected) return;
+  const cache = remoteCache.get(selected.id);
+  const loadedImages = cache?.loaded ? cache.images : null;
+  const { html, externalURLs, hasRichLayout } = prepareEmailHTML(
+    selected.body_html,
+    loadedImages,
+  );
+
+  // Auto-load remote content for trusted senders once per message.
+  if (externalURLs.length > 0 && !cache && isTrustedSender(selected.from_addr)) {
+    updateRemoteBar(externalURLs.length);
+    run(() => loadRemoteContent(selected))();
+  } else {
+    updateRemoteBar(externalURLs.length);
+  }
+
   const dark = document.documentElement.dataset.scheme !== "light";
-  // Mail that sets its own colours assumes a white page. On a dark skin it gets
-  // one; mail without colours takes the skin's own ink and surface.
-  const paper =
-    dark &&
-    !!template.content.querySelector(
-      '[bgcolor],[color],[style*="color" i],[style*="background" i],style',
-    );
+  // Styled HTML emails assume a white page; unstyled rich text adopts the skin.
+  const paper = dark && hasRichLayout;
   const tokens = getComputedStyle(reader);
   const token = (name) => tokens.getPropertyValue(name).trim();
   const ink = paper ? "#1c2422" : token("--text-body") || tokens.color;
-  const rail = paper ? "#b8c4bf" : token("--border-strong");
+  const linkColor = paper ? "#0f6e52" : token("--accent") || "#34d399";
+  const rail = paper ? "#c6d0cc" : token("--border-strong");
   frame.classList.toggle("paper", paper);
   const page = `<!doctype html><html><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
     <style>
       :root{color-scheme:${paper || !dark ? "light" : "dark"};scrollbar-width:thin;scrollbar-color:${rail} transparent}
       html{overflow:auto hidden}
-      body{margin:0;padding:${paper ? "16px 18px" : "0"};color:${ink};background:transparent;font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
+      body{margin:0;padding:${paper ? "20px 24px" : "0"};color:${ink};background:transparent;font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-wrap:break-word}
       body>:first-child{margin-top:0}body>:last-child{margin-bottom:0}
-      img,table{max-width:100%}img{height:auto}pre{white-space:pre-wrap}
-      img:not([src^="data:"]):not([alt]),img:not([src^="data:"])[alt=""]{display:none}
+      a{color:${linkColor}}
+      img{max-width:100%;height:auto}
+      pre{white-space:pre-wrap}
+      img[data-blocked-src]:not([alt]),img[data-blocked-src][alt=""]{display:none}
+      img[data-blocked-src]{display:inline-block;padding:2px 6px;border:1px dashed ${rail};border-radius:4px;font-size:12px;color:${paper ? "#5c6b66" : "inherit"};opacity:.8}
       blockquote{margin:12px 0;padding:0 0 0 14px;border-left:3px solid ${rail}}
-    </style></head><body>${template.innerHTML}</body></html>`;
+    </style></head><body>${html}</body></html>`;
   frame.srcdoc = $("#mailSize").srcdoc = page;
 }
 new MutationObserver(renderHTML).observe(document.documentElement, {
@@ -1272,7 +1493,11 @@ function showHTML(html) {
   $(".htmlWrap").hidden = $("#mailHTML").hidden = !html;
   $("#htmlButton").setAttribute("aria-pressed", String(html));
   $("#plainButton").setAttribute("aria-pressed", String(!html));
-  if (html) renderHTML();
+  if (html) {
+    renderHTML();
+  } else {
+    updateRemoteBar(0);
+  }
 }
 const tool = (attrs, glyph, label, cls = "", text = label) =>
   `<button type="button" ${attrs} class="tool ${cls}" title="${label}" aria-label="${label}">${icon(glyph)}<span>${text}</span></button>`;
@@ -1321,14 +1546,22 @@ function renderDetail(m, html = !!m.body_html?.trim()) {
     </header>
     ${insight(m)}
     <div class="mailBody">
+      <div id="remoteBar" class="remoteBar" hidden></div>
       <pre id="plain">${highlight(bodyText(m) || "No plain text available.")}</pre>
       <div class="htmlWrap" hidden>
-        <iframe id="mailHTML" title="HTML message" sandbox="" referrerpolicy="no-referrer" hidden></iframe>
+        <iframe id="mailHTML" title="HTML message" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
         <iframe id="mailSize" title="" sandbox="allow-same-origin" referrerpolicy="no-referrer" aria-hidden="true" tabindex="-1"></iframe>
       </div>
     </div>
     </div>`;
-  $("#mailSize").onload = fitHTML;
+  $("#mailSize").onload = () => {
+    fitHTML();
+    const imgs = $("#mailSize")?.contentDocument?.images || [];
+    for (const img of imgs) {
+      if (!img.complete) img.addEventListener("load", fitHTML, { once: true });
+    }
+    setTimeout(fitHTML, 90);
+  };
   if ($("#htmlButton")) {
     showHTML(html);
     $("#htmlButton").onclick = () => showHTML(true);

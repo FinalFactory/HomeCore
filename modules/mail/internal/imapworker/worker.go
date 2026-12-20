@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"os"
 	"regexp"
@@ -24,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/homecore/homecore/modules/mail/internal/blob"
 	"github.com/homecore/homecore/modules/mail/internal/crypto"
+	"github.com/homecore/homecore/modules/mail/internal/htmlsafe"
 	"github.com/homecore/homecore/modules/mail/internal/rules"
 	sdk "github.com/homecore/homecore/sdk/go"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -66,7 +68,6 @@ type Manager struct {
 	box         *crypto.Box
 	js          nats.JetStreamContext
 	blobDir     string
-	sanitizer   *bluemonday.Policy
 
 	mu      sync.Mutex
 	workers map[string]context.CancelFunc
@@ -85,7 +86,6 @@ func NewManager(rootCtx context.Context, db *pgxpool.Pool, box *crypto.Box, js n
 		box:       box,
 		js:        js,
 		blobDir:   blobDir,
-		sanitizer: bluemonday.UGCPolicy(),
 		workers:   make(map[string]context.CancelFunc),
 		trigger:   make(map[string]chan struct{}),
 		configs:   make(map[string]workerConfig),
@@ -372,7 +372,9 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 	inReplyTo = sdk.CleanUTF8(inReplyTo)
 	ccAddrs := extractAddrs(hdr, "Cc")
 
-	var bodyPlain, bodyHTML strings.Builder
+	var bodyPlain, rawHTML strings.Builder
+	cidImages := make(map[string]string)
+	var cidTotal int
 	type attachRec struct {
 		filename    string
 		contentType string
@@ -389,17 +391,25 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 		if err != nil {
 			return fmt.Errorf("%w: %v", errMalformed, err)
 		}
+		cid := htmlsafe.NormalizeCID(p.Header.Get("Content-ID"))
 		switch h := p.Header.(type) {
 		case *mail.InlineHeader:
 			ct, _, _ := h.ContentType()
+			media, _, _ := mime.ParseMediaType(ct)
+			media = strings.ToLower(strings.TrimSpace(media))
 			data, err := io.ReadAll(io.LimitReader(p.Body, 5<<20))
 			if err != nil {
 				return fmt.Errorf("%w: %v", errMalformed, err)
 			}
-			if strings.HasPrefix(ct, "text/html") {
-				bodyHTML.WriteString(m.sanitizer.Sanitize(sdk.CleanUTF8(string(data))))
-			} else if strings.HasPrefix(ct, "text/plain") {
+			if media == "text/html" {
+				rawHTML.WriteString(sdk.CleanUTF8(string(data)))
+			} else if media == "text/plain" {
 				bodyPlain.Write(data)
+			} else if cid != "" && len(data) <= 3<<20 && cidTotal < 10<<20 {
+				if uri, ok := htmlsafe.SafeImageDataURI(media, data); ok {
+					cidImages[cid] = uri
+					cidTotal += len(data)
+				}
 			}
 		case *mail.AttachmentHeader:
 			fn, _ := h.Filename()
@@ -407,6 +417,12 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 			data, err := io.ReadAll(io.LimitReader(p.Body, 25<<20))
 			if err != nil {
 				return fmt.Errorf("%w: %v", errMalformed, err)
+			}
+			if cid != "" && len(data) <= 3<<20 && cidTotal < 10<<20 {
+				if uri, ok := htmlsafe.SafeImageDataURI(ct, data); ok {
+					cidImages[cid] = uri
+					cidTotal += len(data)
+				}
 			}
 			hash, err := blob.Write(m.blobDir, data)
 			if err != nil {
@@ -421,7 +437,8 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 		}
 	}
 
-	plain, snippet := messageText(bodyPlain.String(), bodyHTML.String())
+	sanitizedHTML := htmlsafe.Sanitize(rawHTML.String(), cidImages)
+	plain, snippet := messageText(bodyPlain.String(), sanitizedHTML)
 	// Evaluate Tier-1 deterministic rules.
 	outcome := rules.Evaluate(activeRules, rules.MessageInput{
 		AccountEmail:  acc.EmailAddress,
@@ -472,7 +489,7 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 	`,
 		id, acc.ID, uid, msgIDHdr, inReplyTo, threadKey,
 		fromAddr, fromName, toAddrs, strings.Join(toAddrs, " "), ccAddrs,
-		subject, snippet, plain, bodyHTML.String(),
+		subject, snippet, plain, sanitizedHTML,
 		isRead, isStarred, outcome.Archive, labels, len(attachments) > 0, sha, date, acc.UIDValidity, backfill, auth.SPF, auth.DKIM, auth.DMARC,
 	)
 	if err != nil {

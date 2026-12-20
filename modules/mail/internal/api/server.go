@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/homecore/homecore/modules/mail/internal/blob"
 	"github.com/homecore/homecore/modules/mail/internal/crypto"
+	"github.com/homecore/homecore/modules/mail/internal/htmlsafe"
 	"github.com/homecore/homecore/modules/mail/internal/imapworker"
 	"github.com/homecore/homecore/modules/mail/internal/rules"
 	mailsmtp "github.com/homecore/homecore/modules/mail/internal/smtp"
@@ -22,11 +24,12 @@ import (
 )
 
 type Server struct {
-	db      *pgxpool.Pool
-	box     *crypto.Box
-	workers *imapworker.Manager
-	blobDir string
-	submit  func(mailsmtp.AccountConfig, mailsmtp.OutgoingMessage) (string, error)
+	db           *pgxpool.Pool
+	box          *crypto.Box
+	workers      *imapworker.Manager
+	blobDir      string
+	submit       func(mailsmtp.AccountConfig, mailsmtp.OutgoingMessage) (string, error)
+	remoteClient *http.Client
 }
 
 func NewServer(db *pgxpool.Pool, box *crypto.Box, workers *imapworker.Manager, blobDir string) *Server {
@@ -54,6 +57,7 @@ func (s *Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux.HandleFunc("GET /messages/{id}/attachments/{attID}", s.handleAttachment)
 	mux.HandleFunc("DELETE /messages/{id}", s.handleDeleteMessage)
 	mux.HandleFunc("PATCH /messages/{id}", s.handlePatchMessage)
+	mux.HandleFunc("POST /remote-images", s.handleRemoteImages)
 	mux.HandleFunc("POST /send", s.handleSend)
 
 	mux.HandleFunc("GET /rules", s.handleListRules)
@@ -277,11 +281,12 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 		BodyPlain    string          `json:"body_plain"`
 		BodyHTML     string          `json:"body_html"`
 	}
+	var rawBlobSHA string
 	err := s.db.QueryRow(r.Context(), `
 		SELECT m.id, m.account_id, a.email_address, a.color, m.folder,
 		       m.from_addr, m.from_name, m.to_addrs, m.subject, m.snippet,
 		       m.is_read, m.is_starred, m.is_deleted, m.is_archived, m.labels, m.has_attachments, m.received_at,m.possible_prompt_injection,
-		       m.message_id_hdr, m.cc_addrs, m.body_plain, m.body_html,m.bcc_addrs,
+		       m.message_id_hdr, m.cc_addrs, m.body_plain, m.body_html,m.bcc_addrs, m.raw_blob_sha,
  json_build_object('spf',m.auth_spf,'dkim',m.auth_dkim,'dmarc',m.auth_dmarc),
  CASE WHEN m.enriched_at IS NOT NULL THEN json_build_object('category',m.llm_category,'summary',m.llm_summary,'labels',m.llm_labels,
  'possible_prompt_injection',m.possible_prompt_injection,'provider',m.llm_provider,'model',m.llm_model,'extracted',m.llm_extracted) END
@@ -292,7 +297,7 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 		&detail.ID, &detail.AccountID, &detail.AccountEmail, &detail.AccountColor, &detail.Folder,
 		&detail.FromAddr, &detail.FromName, &detail.ToAddrs, &detail.Subject, &detail.Snippet,
 		&detail.IsRead, &detail.IsStarred, &detail.IsDeleted, &detail.IsArchived, &detail.Labels, &detail.HasAttachments, &detail.ReceivedAt, &detail.Suspicious,
-		&detail.MessageIDHdr, &detail.CcAddrs, &detail.BodyPlain, &detail.BodyHTML, &detail.BccAddrs, &detail.AuthResults, &detail.Enrichment,
+		&detail.MessageIDHdr, &detail.CcAddrs, &detail.BodyPlain, &detail.BodyHTML, &detail.BccAddrs, &rawBlobSHA, &detail.AuthResults, &detail.Enrichment,
 	)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -305,6 +310,20 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 	if sdk.ClaimsFromContext(r.Context()).ModuleID == "core.llm-sorter" {
 		writeJSON(w, 200, map[string]string{"body_plain": detail.BodyPlain, "body_html": detail.BodyHTML})
 		return
+	}
+	// Re-render rich sanitized HTML (styles, layout tables, cid: inline images)
+	// directly from the immutable raw MIME blob when available so previously
+	// synced emails render faithfully without requiring a re-sync.
+	if rawBlobSHA != "" && s.blobDir != "" {
+		if f, err := blob.Open(s.blobDir, rawBlobSHA); err == nil {
+			raw, readErr := io.ReadAll(io.LimitReader(f, 25<<20))
+			_ = f.Close()
+			if readErr == nil && len(raw) > 0 {
+				if rendered := htmlsafe.ExtractHTMLFromMIME(raw); rendered != "" {
+					detail.BodyHTML = rendered
+				}
+			}
+		}
 	}
 	detail.Attachments, err = s.attachments(r.Context(), id)
 	if err != nil {

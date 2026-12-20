@@ -1440,6 +1440,50 @@ article > .empty {
   padding-top: var(--space-4);
   border-top: 1px solid var(--border);
 }
+.remoteBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-bottom: var(--space-3);
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface-raised));
+  font-size: var(--type-meta);
+  color: var(--text-body);
+}
+.remoteBar.loaded {
+  border-color: var(--border);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+}
+.remoteBar > svg.i {
+  flex: none;
+  color: var(--warning);
+}
+.remoteBar.loaded > svg.i {
+  color: var(--accent);
+}
+.remoteBar .remoteMsg {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.remoteBar .remoteMsg strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.remoteBar .remoteActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.remoteBar button {
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: var(--type-caption);
+}
 #plain {
   max-width: 78ch;
   font: var(--type-reading) / 1.65 var(--font-sans);
@@ -1456,7 +1500,7 @@ article > .empty {
   background: transparent;
   transition: height 160ms ease;
 }
-/* A mail that brings its own colours was designed for paper. */
+/* Styled HTML emails are designed for a white paper canvas. */
 #mailHTML.paper {
   background: #ffffff;
   border-radius: var(--radius-sm);

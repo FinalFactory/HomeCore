@@ -150,7 +150,11 @@ test("reader isolates HTML, highlights literal matches and updates flags, labels
   );
   await page.locator(".message").first().click();
   await page.frameLocator("#mailHTML").getByText("Hello").waitFor();
-  assert.equal(await page.getAttribute("#mailHTML", "sandbox"), "");
+  assert.equal(
+    await page.getAttribute("#mailHTML", "sandbox"),
+    "allow-popups allow-popups-to-escape-sandbox",
+  );
+  await page.locator("#loadRemote").waitFor();
   assert.equal(
     await page.frameLocator("#mailHTML").locator("script").count(),
     0,
