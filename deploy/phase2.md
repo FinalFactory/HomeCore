@@ -1,17 +1,33 @@
 # Calendar, mail sorting and private HTTPS
 
 Use Go 1.27.4 or newer for the workspace. From this directory, copy the example
-environment to a private `.env`, replace the sample master key and database
+environment to a private `.env`, generate independent values for the master key, internal secret and database
 password, and set `OLLAMA_URL` to a trusted machine. Run
 `docker compose up -d --build`. The classifier starts on local Ollama. Core
 keeps JetStream events for seven days, including jobs awaiting a sleeping PC.
 
 Only expose Core to clients. The modules rely on the internal network and
-Core's authenticated proxy at `/m/<module-id>` for identity and admin headers.
-The sorter and calendar share Core's PostgreSQL database. The sorter stores
-pending proposals in `approvals` and appends a fixed `needs-review` label
-to suspicious mail. Calendar checks the stored decision and action before
-creating an event. Deleting the event preserves the approval receipt.
+Core's proxy at `/m/<module-id>` for signed, audience-specific identity and role
+claims. Only Core and the sorter receive `HOMECORE_INTERNAL_SECRET`. The sorter
+exchanges it for a short-lived Mail token and publishes results through JetStream.
+Core stores proposals and Mail adds `needs-review` to suspicious messages.
+Calendar checks approved actions on receipt, at startup and every five minutes.
+Deleting an event preserves the approval receipt.
+
+Mail initially imports `MAIL_INITIAL_SYNC_DAYS` days (default 30). Historical
+messages bypass classification. Keep the existing master key during upgrades.
+Mail re-encrypts old credentials on startup. Back up the database first and
+ensure existing mail blob and Tailscale state volumes are writable by UID 10001.
+
+## Optional Docker management
+
+The default stack has no Docker socket access. For deployments needing Docker
+management, define a `docker-socket-proxy` profile in a local Compose override.
+Mount the host socket only in the proxy, isolate its listener on a private
+network shared with Core, and allow only the API operations required. Use a
+Unix socket relay on a dedicated volume for Core's `HOMECORE_DOCKER_SOCK`.
+Start the override with `docker compose --profile docker-socket-proxy up -d`.
+Never publish the proxy port to the host.
 
 ## Mail sorter
 

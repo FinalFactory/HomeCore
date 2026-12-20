@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: homecore
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-homecore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: homecore
     volumes:
       - pg_data:/var/lib/postgresql/data
@@ -26,17 +26,19 @@ services:
         condition: service_healthy
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
     environment:
-      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:-homecore}@postgres:5432/homecore?sslmode=disable
-      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY}
+      HOMECORE_INTERNAL_SECRET: ${HOMECORE_INTERNAL_SECRET:?}
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
+      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY:?}
       HOMECORE_MAIL_URL: http://mail:8081
-      HOMECORE_DOCKER_SOCK: /var/run/docker.sock
     volumes:
       - nats_data:/data/nats
-      - ../modules/calendar/module.yaml:/app/modules/calendar/module.yaml:ro
-      - ../modules/llm-sorter/module.yaml:/app/modules/llm-sorter/module.yaml:ro
-      - ../modules/tailscale/module.yaml:/app/modules/tailscale/module.yaml:ro
-      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - homecore-net
 
@@ -52,11 +54,19 @@ services:
       postgres:
         condition: service_healthy
       core:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
     environment:
-      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:-homecore}@postgres:5432/homecore?sslmode=disable
+      CORE_URL: http://core:8080
+      MAIL_INITIAL_SYNC_DAYS: ${MAIL_INITIAL_SYNC_DAYS:-30}
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
       NATS_URL: nats://core:4222
-      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY}
+      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY:?}
     volumes:
       - mail_blobs:/data/mail-blobs
     networks:
@@ -74,9 +84,16 @@ services:
       postgres:
         condition: service_healthy
       core:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
     environment:
-      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:-homecore}@postgres:5432/homecore?sslmode=disable
+      CORE_URL: http://core:8080
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
       NATS_URL: nats://core:4222
     networks: [homecore-net]
 
@@ -92,15 +109,23 @@ services:
       postgres:
         condition: service_healthy
       core:
-        condition: service_started
+        condition: service_healthy
       mail:
-        condition: service_started
+        condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
     environment:
-      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:-homecore}@postgres:5432/homecore?sslmode=disable
+      CORE_URL: http://core:8080
+      HOMECORE_INTERNAL_SECRET: ${HOMECORE_INTERNAL_SECRET:?}
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
       NATS_URL: nats://core:4222
-      HOMECORE_MAIL_URL: http://mail:8081
+      MAIL_URL: http://mail:8081
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com}
@@ -118,9 +143,15 @@ services:
       homecore.module.id: core.tailscale
     depends_on:
       core:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8084/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
     environment:
-      HOMECORE_CORE_URL: http://core:8080
+      CORE_URL: http://core:8080
       TAILSCALE_AUTH_KEY: ${TAILSCALE_AUTH_KEY:-}
       TS_STATE_DIR: /data/tailscale
     volumes:
