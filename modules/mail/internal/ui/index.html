@@ -9,341 +9,681 @@
     <script type="module" src="./app.js"></script>
   </head>
   <body>
+    <!-- Icon sprite: 24px grid, drawn with the current text colour. -->
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-edit" viewBox="0 0 24 24">
+        <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+        <path
+          d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"
+        />
+      </symbol>
+      <symbol id="i-inbox" viewBox="0 0 24 24">
+        <path d="M22 12h-6l-2 3h-4l-2-3H2" />
+        <path
+          d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"
+        />
+      </symbol>
+      <symbol id="i-star" viewBox="0 0 24 24">
+        <path
+          d="m12 2.5 2.95 5.98 6.6.96-4.78 4.65 1.13 6.57L12 17.56l-5.9 3.1 1.13-6.57L2.45 9.44l6.6-.96z"
+        />
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 24 24">
+        <path d="m22 2-7 20-4-9-9-4Z" />
+        <path d="M22 2 11 13" />
+      </symbol>
+      <symbol id="i-archive" viewBox="0 0 24 24">
+        <rect width="20" height="5" x="2" y="3" rx="1" />
+        <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" />
+        <path d="M10 12h4" />
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M3 6h18" />
+        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+        <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+        <path d="M10 11v6" />
+        <path d="M14 11v6" />
+      </symbol>
+      <symbol id="i-mails" viewBox="0 0 24 24">
+        <rect width="16" height="13" x="6" y="4" rx="2" />
+        <path d="m22 7-7.1 3.78c-.57.3-1.23.3-1.8 0L6 7" />
+        <path d="M2 8v11a2 2 0 0 0 2 2h14" />
+      </symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24">
+        <path
+          d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"
+        />
+        <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+        <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+      </symbol>
+      <symbol id="i-mail" viewBox="0 0 24 24">
+        <rect width="20" height="16" x="2" y="4" rx="2" />
+        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+      </symbol>
+      <symbol id="i-mail-open" viewBox="0 0 24 24">
+        <path
+          d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0z"
+        />
+        <path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10" />
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 24 24">
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+        <path d="M21 3v5h-5" />
+      </symbol>
+      <symbol id="i-sync" viewBox="0 0 24 24">
+        <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+        <path d="M21 3v5h-5" />
+        <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+        <path d="M8 16H3v5" />
+      </symbol>
+      <symbol id="i-help" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+        <path d="M12 17h.01" />
+      </symbol>
+      <symbol id="i-clip" viewBox="0 0 24 24">
+        <path
+          d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"
+        />
+      </symbol>
+      <symbol id="i-reply" viewBox="0 0 24 24">
+        <path d="m9 17-5-5 5-5" />
+        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+      </symbol>
+      <symbol id="i-reply-all" viewBox="0 0 24 24">
+        <path d="m7 17-5-5 5-5" />
+        <path d="m12 17-5-5 5-5" />
+        <path d="M22 18v-2a4 4 0 0 0-4-4H7" />
+      </symbol>
+      <symbol id="i-forward" viewBox="0 0 24 24">
+        <path d="m15 17 5-5-5-5" />
+        <path d="M4 18v-2a4 4 0 0 1 4-4h12" />
+      </symbol>
+      <symbol id="i-back" viewBox="0 0 24 24">
+        <path d="m12 19-7-7 7-7" />
+        <path d="M19 12H5" />
+      </symbol>
+      <symbol id="i-restore" viewBox="0 0 24 24">
+        <path d="M9 14 4 9l5-5" />
+        <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+      </symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24">
+        <path
+          d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"
+        />
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+        <path d="M12 9v4" />
+        <path d="M12 17h.01" />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect width="14" height="14" x="8" y="8" rx="2" />
+        <path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2" />
+      </symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24">
+        <path d="M8 2v4" />
+        <path d="M16 2v4" />
+        <rect width="18" height="18" x="3" y="4" rx="2" />
+        <path d="M3 10h18" />
+      </symbol>
+      <symbol id="i-package" viewBox="0 0 24 24">
+        <path
+          d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"
+        />
+        <path d="M12 22V12" />
+        <path d="m3.3 7 8.7 5 8.7-5" />
+        <path d="m7.5 4.27 9 5.15" />
+      </symbol>
+      <symbol id="i-receipt" viewBox="0 0 24 24">
+        <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+        <path d="M8 8h8" />
+        <path d="M8 12h8" />
+        <path d="M8 16h5" />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 24 24">
+        <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+        <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+      </symbol>
+      <symbol id="i-image" viewBox="0 0 24 24">
+        <rect width="18" height="18" x="3" y="3" rx="2" />
+        <circle cx="9" cy="9" r="2" />
+        <path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21" />
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <path d="m7 10 5 5 5-5" />
+        <path d="M12 15V3" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path d="M5 12h14" />
+        <path d="M12 5v14" />
+      </symbol>
+      <symbol id="i-server" viewBox="0 0 24 24">
+        <rect width="20" height="8" x="2" y="2" rx="2" />
+        <rect width="20" height="8" x="2" y="14" rx="2" />
+        <path d="M6 6h.01" />
+        <path d="M6 18h.01" />
+      </symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24">
+        <path
+          d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
+        />
+      </symbol>
+    </svg>
+
     <div role="status" id="notice" hidden></div>
-    <main class="stack">
-      <header class="row between">
-        <h1 id="heading">Unified inbox</h1>
-        <div class="row">
-          <button id="syncAll" hidden>Sync all</button>
-          <button id="refresh">Refresh</button
-          ><button id="compose" class="primary" hidden>＋ Compose</button>
-        </div>
-      </header>
+    <main>
       <section id="inbox" hidden>
-        <aside>
-          <h3>Accounts</h3>
-          <div id="filters"></div>
-          <details class="shortcuts">
-            <summary>Shortcuts</summary>
-            <p>
-              J / K · Next / previous<br />R · Reply<br />A · Reply all<br />F ·
-              Forward<br />E · Archive<br />S · Star<br />C · Compose<br />/ ·
-              Search<br />Esc · Close
-            </p>
-          </details>
+        <aside id="rail" aria-label="Mailboxes">
+          <button id="compose" class="primary" type="button" title="Compose (C)">
+            <svg class="i" aria-hidden="true"><use href="#i-edit" /></svg
+            ><span>Compose</span>
+          </button>
+          <h3 class="label">Folders</h3>
+          <nav id="folders" aria-label="Folders"></nav>
+          <h3 class="label">Accounts</h3>
+          <nav id="filters" aria-label="Accounts"></nav>
         </aside>
         <div id="messages">
           <div class="tools">
-            <input
-              type="search"
-              aria-label="Search mail"
-              placeholder="Search mail…"
-            /><select id="folder" aria-label="Folder">
-              <option value="inbox">Inbox</option>
-              <option value="starred">Starred</option>
-              <option value="sent">Sent</option>
-              <option value="archived">Archive</option>
-              <option value="trash">Trash</option>
-              <option value="all">All mail</option>
-            </select>
+            <div class="search">
+              <svg class="i" aria-hidden="true"><use href="#i-search" /></svg>
+              <input
+                type="search"
+                aria-label="Search mail"
+                placeholder="Search mail"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <kbd aria-hidden="true">/</kbd>
+              <button
+                type="button"
+                id="clearSearch"
+                class="icon"
+                aria-label="Clear search"
+                title="Clear search"
+                hidden
+              >
+                <svg class="i" aria-hidden="true"><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <button
+              type="button"
+              id="syncAll"
+              class="icon"
+              aria-label="Sync all accounts"
+              title="Sync all accounts"
+            >
+              <svg class="i" aria-hidden="true"><use href="#i-sync" /></svg>
+            </button>
+            <button
+              type="button"
+              id="refresh"
+              class="icon"
+              aria-label="Refresh"
+              title="Refresh"
+            >
+              <svg class="i" aria-hidden="true"><use href="#i-refresh" /></svg>
+            </button>
+            <button
+              type="button"
+              id="help"
+              class="icon"
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+            >
+              <svg class="i" aria-hidden="true"><use href="#i-help" /></svg>
+            </button>
           </div>
+          <div id="listHead" class="listHead" role="status"></div>
           <div id="list"></div>
         </div>
-        <article id="reader">
-          <p class="empty">Select a message to read it here.</p>
-        </article>
+        <article id="reader"></article>
       </section>
-      <section class="stack" id="settings" hidden>
-        <nav class="row" aria-label="Mail settings">
+
+      <section id="settings" hidden>
+        <header class="paneHead">
+          <div class="grow">
+            <h1 id="heading">Mail Hub</h1>
+            <p>
+              Mail servers, connected accounts and automation for your unified
+              inbox.
+            </p>
+          </div>
           <button
+            type="button"
+            id="refreshSettings"
+            class="icon"
+            aria-label="Refresh"
+            title="Refresh"
+          >
+            <svg class="i" aria-hidden="true"><use href="#i-refresh" /></svg>
+          </button>
+        </header>
+        <nav class="segmented" aria-label="Mail settings">
+          <button
+            type="button"
             id="accountsTab"
             aria-pressed="true"
             aria-controls="connections"
           >
             Providers &amp; Accounts
           </button>
-          <button id="rulesTab" aria-pressed="false" aria-controls="automation">
+          <button
+            type="button"
+            id="rulesTab"
+            aria-pressed="false"
+            aria-controls="automation"
+          >
             Automation Rules
           </button>
         </nav>
-        <div id="connections" class="stack">
-          <section class="card stack">
-            <div class="row between">
-              <div>
+
+        <div id="connections" class="sections">
+          <section class="card">
+            <div class="cardHead">
+              <div class="grow">
                 <h2>Mail providers</h2>
                 <small
                   >Define each mail server once as a template, then add accounts
-                  quickly without re-entering host or port settings.</small
+                  without re-entering host or port settings.</small
                 >
               </div>
-              <button type="button" class="primary" id="newProviderBtn">
-                ＋ Add provider
+              <button type="button" class="primary sm" id="newProviderBtn">
+                <svg class="i" aria-hidden="true"><use href="#i-plus" /></svg
+                >Add provider
               </button>
             </div>
-            <div id="providers" class="stack"></div>
+            <div id="providers" class="rows"></div>
           </section>
 
           <form id="account" class="card">
-            <div class="row between">
-              <h2>Add account</h2>
-              <button type="button" id="quickNewProvider">
-                ＋ New provider
+            <div class="cardHead">
+              <div class="grow">
+                <h2>Add account</h2>
+                <small
+                  >Pick a provider, then sign in with the mailbox
+                  credentials.</small
+                >
+              </div>
+              <button type="button" class="sm" id="quickNewProvider">
+                <svg class="i" aria-hidden="true"><use href="#i-plus" /></svg
+                >New provider
               </button>
             </div>
-            <div class="pair">
-              <label
-                >Provider<select name="provider_id" required></select
-              ></label>
-              <label
-                >Account label<input
-                  name="label"
-                  placeholder="Defaults to email address"
-              /></label>
+            <div class="cardBody">
+              <div class="pair">
+                <label
+                  >Provider<select name="provider_id" required></select
+                ></label>
+                <label
+                  >Account label<input
+                    name="label"
+                    placeholder="Defaults to email address"
+                /></label>
+              </div>
+              <div id="providerSummary" class="provider-summary" hidden></div>
+              <div class="pair">
+                <label
+                  >Email address<input
+                    name="email_address"
+                    type="email"
+                    required
+                    autocomplete="off"
+                    placeholder="name@example.com"
+                /></label>
+                <label
+                  >Password or app password<input
+                    name="password"
+                    type="password"
+                    autocomplete="new-password"
+                    required
+                /></label>
+              </div>
+              <div class="pair">
+                <label id="usernameRow" hidden
+                  >Login username<input
+                    name="username"
+                    autocomplete="off"
+                    placeholder="Account login username"
+                /></label>
+                <label class="color-field"
+                  >Badge color<input name="color" type="color" value="#3b82f6"
+                /></label>
+              </div>
+              <div class="formActions">
+                <button class="primary">Add account</button>
+              </div>
             </div>
-            <div id="providerSummary" class="provider-summary" hidden></div>
-            <div class="pair">
-              <label
-                >Email address<input
-                  name="email_address"
-                  type="email"
-                  required
-                  autocomplete="off"
-                  placeholder="name@example.com"
-              /></label>
-              <label
-                >Password or app password<input
-                  name="password"
-                  type="password"
-                  autocomplete="new-password"
-                  required
-              /></label>
-            </div>
-            <div class="pair">
-              <label id="usernameRow" hidden
-                >Login username<input
-                  name="username"
-                  autocomplete="off"
-                  placeholder="Account login username"
-              /></label>
-              <label class="color-field"
-                >Badge color<input name="color" type="color" value="#3b82f6"
-              /></label>
-            </div>
-            <button class="primary">Add account</button>
           </form>
 
-          <section class="stack">
-            <h2>Connected accounts</h2>
-            <div id="accounts" class="stack"></div>
+          <section class="card">
+            <div class="cardHead">
+              <div class="grow">
+                <h2>Connected accounts</h2>
+                <small id="accountCount"></small>
+              </div>
+            </div>
+            <div id="accounts" class="rows"></div>
           </section>
         </div>
-        <section class="stack" id="automation" hidden>
-          <header class="row between">
-            <h2>Automation Rules · Tier 1</h2>
-            <button class="primary" id="newRule">＋ Add rule</button>
-          </header>
-          <small
-            >Enabled rules run on incoming mail, lowest priority number first.
-            All matching rules apply.</small
-          >
-          <div class="stack" id="rules"></div>
+
+        <section class="card" id="automation" hidden>
+          <div class="cardHead">
+            <div class="grow">
+              <h2>Automation rules <span class="badge">Tier 1</span></h2>
+              <small
+                >Enabled rules run on incoming mail, lowest priority number
+                first. All matching rules apply.</small
+              >
+            </div>
+            <button type="button" class="primary sm" id="newRule">
+              <svg class="i" aria-hidden="true"><use href="#i-plus" /></svg>Add
+              rule
+            </button>
+          </div>
+          <div class="rows" id="rules"></div>
         </section>
       </section>
     </main>
 
-    <dialog id="editAccount">
-      <form id="accountForm">
-        <header class="row between">
-          <h2>Edit account</h2>
-          <button type="button" data-close>Cancel</button>
+    <dialog id="shortcuts" aria-labelledby="shortcutsTitle">
+      <form method="dialog">
+        <header class="dHead">
+          <h2 id="shortcutsTitle">Keyboard shortcuts</h2>
+          <button type="button" class="icon" data-close aria-label="Close">
+            <svg class="i" aria-hidden="true"><use href="#i-close" /></svg>
+          </button>
         </header>
-        <strong id="accountAddress"></strong>
-        <div class="pair">
-          <label
-            >Account label<input
-              name="label"
-              placeholder="Defaults to email address"
-          /></label>
-          <label class="color-field"
-            >Badge color<input type="color" name="color"
-          /></label>
-        </div>
-        <div class="pair">
-          <label>Provider<select name="provider_id"></select></label>
-          <label>Sync mode<select name="sync_mode"></select></label>
-        </div>
-        <small id="serverPreview"></small>
-        <label hidden id="editUsername"
-          >Login username<input name="username" autocomplete="off"
-        /></label>
-        <label
-          >New password or app password<input
-            name="password"
-            type="password"
-            autocomplete="new-password"
-            placeholder="Leave blank to keep current password"
-        /></label>
-        <button class="primary">Save changes</button>
+        <dl class="dBody keys">
+          <dt><kbd>J</kbd> <kbd>K</kbd></dt>
+          <dd>Next / previous message</dd>
+          <dt><kbd>R</kbd></dt>
+          <dd>Reply</dd>
+          <dt><kbd>A</kbd></dt>
+          <dd>Reply all</dd>
+          <dt><kbd>F</kbd></dt>
+          <dd>Forward</dd>
+          <dt><kbd>E</kbd></dt>
+          <dd>Archive</dd>
+          <dt><kbd>S</kbd></dt>
+          <dd>Star</dd>
+          <dt><kbd>C</kbd></dt>
+          <dd>Compose</dd>
+          <dt><kbd>/</kbd></dt>
+          <dd>Search</dd>
+          <dt><kbd>Esc</kbd></dt>
+          <dd>Close message</dd>
+          <dt><kbd>?</kbd></dt>
+          <dd>Show this list</dd>
+        </dl>
       </form>
     </dialog>
-    <dialog id="ruleDialog">
-      <form id="ruleForm">
-        <header class="row between">
-          <h2 id="ruleTitle">New rule</h2>
-          <button type="button" data-close>Cancel</button>
+
+    <dialog id="editAccount" aria-labelledby="editAccountTitle">
+      <form id="accountForm">
+        <header class="dHead">
+          <div class="grow">
+            <h2 id="editAccountTitle">Edit account</h2>
+            <small id="accountAddress"></small>
+          </div>
+          <button type="button" class="icon" data-close aria-label="Close">
+            <svg class="i" aria-hidden="true"><use href="#i-close" /></svg>
+          </button>
         </header>
-        <label
-          >Rule name<input
-            required
-            name="name"
-            placeholder="e.g. Star shipping updates"
-        /></label>
-        <div class="pair">
-          <label
-            >Priority<input
-              name="priority"
-              type="number"
-              min="0"
-              max="2147483647"
-              required
-              value="100"
+        <div class="dBody">
+          <div class="pair">
+            <label
+              >Account label<input
+                name="label"
+                placeholder="Defaults to email address"
+            /></label>
+            <label class="color-field"
+              >Badge color<input type="color" name="color"
+            /></label>
+          </div>
+          <div class="pair">
+            <label>Provider<select name="provider_id"></select></label>
+            <label>Sync mode<select name="sync_mode"></select></label>
+          </div>
+          <small id="serverPreview" class="provider-summary"></small>
+          <label hidden id="editUsername"
+            >Login username<input name="username" autocomplete="off"
           /></label>
           <label
-            >Match<select name="match_mode">
-              <option value="all">All conditions</option>
-              <option value="any">Any condition</option>
-              <option value="none">None of the conditions</option>
-            </select></label
-          >
+            >New password or app password<input
+              name="password"
+              type="password"
+              autocomplete="new-password"
+              placeholder="Leave blank to keep current password"
+          /></label>
         </div>
-        <div class="row between">
-          <h3>Conditions</h3>
-          <button type="button" id="addCondition">＋ Condition</button>
+        <footer class="dFoot">
+          <button type="button" class="ghost" data-close>Cancel</button>
+          <button class="primary">Save changes</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="ruleDialog" aria-labelledby="ruleTitle">
+      <form id="ruleForm">
+        <header class="dHead">
+          <h2 id="ruleTitle">New rule</h2>
+          <button type="button" class="icon" data-close aria-label="Close">
+            <svg class="i" aria-hidden="true"><use href="#i-close" /></svg>
+          </button>
+        </header>
+        <div class="dBody">
+          <label
+            >Rule name<input
+              required
+              name="name"
+              placeholder="e.g. Star shipping updates"
+          /></label>
+          <div class="pair">
+            <label
+              >Priority<input
+                name="priority"
+                type="number"
+                min="0"
+                max="2147483647"
+                required
+                value="100"
+            /></label>
+            <label
+              >Match<select name="match_mode">
+                <option value="all">All conditions</option>
+                <option value="any">Any condition</option>
+                <option value="none">None of the conditions</option>
+              </select></label
+            >
+          </div>
+          <div class="subHead">
+            <h3 class="label">Conditions</h3>
+            <button type="button" class="sm ghost" id="addCondition">
+              <svg class="i" aria-hidden="true"><use href="#i-plus" /></svg
+              >Condition
+            </button>
+          </div>
+          <div class="stack" id="conditions"></div>
+          <h3 class="label">Actions</h3>
+          <label
+            >Add labels<input
+              name="add_labels"
+              placeholder="Separate labels with commas"
+          /></label>
+          <div class="checks" id="actions"></div>
         </div>
-        <div class="stack" id="conditions"></div>
-        <h3>Actions</h3>
-        <label
-          >Add labels<input
-            name="add_labels"
-            placeholder="Separate labels with commas"
-        /></label>
-        <div class="pair" id="actions"></div>
-        <div class="row between">
-          <label class="row"
+        <footer class="dFoot">
+          <label class="check"
             ><input type="checkbox" name="enabled" checked /> Enabled</label
           >
+          <span class="grow"></span>
+          <button type="button" class="ghost" data-close>Cancel</button>
           <button class="primary">Save rule</button>
-        </div>
+        </footer>
       </form>
     </dialog>
 
-    <dialog id="providerDialog">
+    <dialog id="providerDialog" aria-labelledby="providerDialogTitle">
       <form id="providerForm">
-        <div class="row between">
+        <header class="dHead">
           <h2 id="providerDialogTitle">Add mail provider</h2>
-          <button type="button" data-close>Cancel</button>
-        </div>
-        <small id="providerEditNote" hidden></small>
-        <label
-          >Provider name<input
-            name="name"
-            required
-            maxlength="80"
-            placeholder="e.g. My Mailserver, Fastmail, Mailbox.org"
-        /></label>
-        <div class="pair">
+          <button type="button" class="icon" data-close aria-label="Close">
+            <svg class="i" aria-hidden="true"><use href="#i-close" /></svg>
+          </button>
+        </header>
+        <div class="dBody">
+          <small id="providerEditNote" class="provider-summary" hidden></small>
           <label
-            >IMAP host<input
-              name="imap_host"
+            >Provider name<input
+              name="name"
               required
-              placeholder="mail.example.com"
+              maxlength="80"
+              placeholder="e.g. My Mailserver, Fastmail, Mailbox.org"
           /></label>
+          <div class="pair wide">
+            <label
+              >IMAP host<input
+                name="imap_host"
+                required
+                placeholder="mail.example.com"
+            /></label>
+            <label
+              >IMAP port<select name="imap_port">
+                <option value="993">993 · TLS</option>
+              </select></label
+            >
+          </div>
+          <div class="pair wide">
+            <label
+              >SMTP host<input
+                name="smtp_host"
+                required
+                placeholder="mail.example.com"
+            /></label>
+            <label
+              >SMTP port<select name="smtp_port">
+                <option value="465">465 · TLS</option>
+                <option value="587">587 · STARTTLS</option>
+              </select></label
+            >
+          </div>
+          <div class="pair">
+            <label
+              >Default sync mode<select name="default_sync_mode">
+                <option value="two_way">Two-way sync</option>
+                <option value="two_way_keep_archive">
+                  Two-way (keep local archive)
+                </option>
+                <option value="pull_only">Pull only</option>
+                <option value="pull_and_delete">
+                  Pull &amp; delete on server
+                </option>
+              </select></label
+            >
+            <label
+              >Login username format<select name="username_mode">
+                <option value="email">Full email address</option>
+                <option value="local_part">Prefix before @</option>
+                <option value="manual">Custom per account</option>
+              </select></label
+            >
+          </div>
           <label
-            >IMAP port<select name="imap_port">
-              <option value="993">993 · TLS</option>
-            </select></label
-          >
-        </div>
-        <div class="pair">
-          <label
-            >SMTP host<input
-              name="smtp_host"
-              required
-              placeholder="mail.example.com"
+            >Helper note (optional)<input
+              name="auth_hint"
+              maxlength="240"
+              placeholder="e.g. Use an app password or mailbox password"
           /></label>
-          <label
-            >SMTP port<select name="smtp_port">
-              <option value="465">465 · TLS</option>
-              <option value="587">587 · STARTTLS</option>
-            </select></label
-          >
         </div>
-        <div class="pair">
-          <label
-            >Default sync mode<select name="default_sync_mode">
-              <option value="two_way">Two-way sync</option>
-              <option value="two_way_keep_archive">
-                Two-way (keep local archive)
-              </option>
-              <option value="pull_only">Pull only</option>
-              <option value="pull_and_delete">
-                Pull &amp; delete on server
-              </option>
-            </select></label
-          >
-          <label
-            >Login username format<select name="username_mode">
-              <option value="email">Full email address</option>
-              <option value="local_part">Prefix before @</option>
-              <option value="manual">Custom per account</option>
-            </select></label
-          >
-        </div>
-        <label
-          >Helper note (optional)<input
-            name="auth_hint"
-            maxlength="240"
-            placeholder="e.g. Use an app password or mailbox password"
-        /></label>
-        <button class="primary" id="providerSaveBtn">Save provider</button>
+        <footer class="dFoot">
+          <button type="button" class="ghost" data-close>Cancel</button>
+          <button class="primary" id="providerSaveBtn">Save provider</button>
+        </footer>
       </form>
     </dialog>
 
-    <dialog id="composer">
+    <dialog id="composer" aria-labelledby="subjectTitle">
       <form id="send">
-        <div class="row between">
+        <header class="dHead">
           <h2 id="subjectTitle">New message</h2>
-          <button type="button" data-close>Cancel</button>
-        </div>
-        <label>From<select name="account_id" required></select></label>
-        <label
-          >To<input
-            name="to"
-            type="email"
-            multiple
+          <button type="button" class="icon" data-close aria-label="Close">
+            <svg class="i" aria-hidden="true"><use href="#i-close" /></svg>
+          </button>
+        </header>
+        <div class="dBody draft">
+          <div class="field">
+            <label for="composeFrom">From</label>
+            <i class="dot" id="fromDot" aria-hidden="true"></i>
+            <select id="composeFrom" name="account_id" required></select>
+          </div>
+          <div class="field">
+            <label for="composeTo">To</label>
+            <input
+              id="composeTo"
+              name="to"
+              type="email"
+              multiple
+              required
+              placeholder="Recipients, separated by commas"
+            />
+            <button type="button" class="link" id="copiesToggle">
+              Cc / Bcc
+            </button>
+          </div>
+          <div class="field" id="ccRow" hidden>
+            <label for="composeCc">Cc</label>
+            <input id="composeCc" name="cc" type="email" multiple />
+          </div>
+          <div class="field" id="bccRow" hidden>
+            <label for="composeBcc">Bcc</label>
+            <input id="composeBcc" name="bcc" type="email" multiple />
+          </div>
+          <div class="field">
+            <label for="composeSubject">Subject</label>
+            <input id="composeSubject" name="subject" />
+          </div>
+          <textarea
+            rows="9"
+            name="body_plain"
+            aria-label="Message"
+            placeholder="Write your message…"
             required
-            placeholder="Separate addresses with commas"
-        /></label>
-        <details id="copies">
-          <summary>Cc / Bcc</summary>
-          <div class="pair">
-            <label>Cc<input name="cc" type="email" multiple /></label
-            ><label>Bcc<input name="bcc" type="email" multiple /></label>
-          </div>
-        </details>
-        <label>Subject<input name="subject" /></label
-        ><label
-          >Message<textarea rows="9" name="body_plain" required></textarea>
-        </label>
-        <input type="file" id="files" multiple hidden />
-        <div class="row" id="outgoingFiles"></div>
-        <div class="row between">
-          <div class="row">
-            <button id="attach" type="button">＋ Attach files</button
-            ><small id="fileLimit">10 MB total</small>
-          </div>
-          <button class="primary">Send message</button>
+          ></textarea>
+          <details id="quoted" hidden>
+            <summary id="quotedTitle">Quoted message</summary>
+            <textarea
+              rows="7"
+              name="quote"
+              aria-label="Quoted message"
+            ></textarea>
+          </details>
+          <input type="file" id="files" multiple hidden />
+          <div id="outgoingFiles"></div>
+          <p class="dropHint" aria-hidden="true">Drop files to attach them</p>
         </div>
+        <footer class="dFoot">
+          <button type="button" class="ghost danger" data-close>Discard</button>
+          <button id="attach" type="button" class="ghost">
+            <svg class="i" aria-hidden="true"><use href="#i-clip" /></svg>Attach
+            files
+          </button>
+          <small id="fileLimit">10 MB total</small>
+          <span class="grow"></span>
+          <button class="primary">
+            <svg class="i" aria-hidden="true"><use href="#i-send" /></svg>Send
+          </button>
+        </footer>
       </form>
     </dialog>
   </body>

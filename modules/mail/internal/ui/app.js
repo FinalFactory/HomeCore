@@ -4,7 +4,6 @@ const send = $("#send"),
   providerDialog = $("#providerDialog"),
   providerForm = $("#providerForm"),
   reader = $("#reader"),
-  folder = $("#folder"),
   search = $("[type=search]");
 const SYNC_LABELS = {
   two_way: "Two-way sync",
@@ -27,11 +26,21 @@ const PALETTE = [
   "#ef4444",
   "#84cc16",
 ];
+// API view, label, icon.
+const FOLDERS = [
+  ["inbox", "Inbox", "inbox"],
+  ["starred", "Starred", "star"],
+  ["sent", "Sent", "send"],
+  ["archived", "Archive", "archive"],
+  ["trash", "Trash", "trash"],
+  ["all", "All mail", "mails"],
+];
 let accounts = [],
   providers = [],
   editingProviderId = null,
   selectProviderAfterSave = false,
   filter = "",
+  view = "inbox",
   selected,
   version = 0,
   detailVersion = 0,
@@ -43,6 +52,9 @@ const addresses = (s) =>
     .split(",")
     .map((a) => a.trim())
     .filter(Boolean);
+const icon = (name, cls = "") =>
+  `<svg class="i${cls && " " + cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const composer = $("#composer");
 const maxBytes = 10 * 1024 * 1024;
@@ -53,6 +65,92 @@ function size(n) {
     ? (n / 1024).toFixed(1) + " KB"
     : (n / 1048576).toFixed(2) + " MB";
 }
+function initials(name) {
+  const words = String(name || "")
+    .replace(/@.*/, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  return ((words[0]?.[0] || "?") + (words[1]?.[0] || "")).toUpperCase();
+}
+
+// Some senders put HTML into a text/plain part, and mail ingested before the
+// worker cleaned it up still carries that markup. Only real HTML tag names are
+// removed, so "<name@example.org>" and "<https://…>" in plain text survive.
+const TAGS =
+  "a|abbr|address|article|aside|b|bdi|bdo|big|blockquote|body|br|button|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|fieldset|figcaption|figure|font|footer|form|h[1-6]|head|header|hr|html|i|iframe|img|input|ins|kbd|label|legend|li|link|main|mark|meta|nav|noscript|object|ol|optgroup|option|p|picture|pre|q|s|samp|script|section|select|small|source|span|strike|strong|style|sub|summary|sup|svg|table|tbody|td|textarea|tfoot|th|thead|title|tr|tt|u|ul|var|video|wbr";
+const TAG = new RegExp(`</?(?:${TAGS})(?:\\s[^<>]*)?/?>`, "gi");
+const HIDDEN_BLOCK = /<(script|style|head|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+// A line ends at <br> and where blocks close.
+const LINE_BREAK =
+  /(?:<br\s*\/?>|(?:<\/(?:p|div|tr|li|h[1-6]|blockquote|table|tbody|ul|ol|pre)\s*>[ \t]*)+)[ \t]*\r?\n?/gi;
+// A preview is cut off mid-tag: "… <small style="col…".
+const CUT_TAG = new RegExp(`</?(?:${TAGS})(?:\\s[^<>]*)?…?$`, "i");
+const ENTITIES = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  euro: "€",
+  copy: "©",
+  reg: "®",
+  laquo: "«",
+  raquo: "»",
+  auml: "ä",
+  ouml: "ö",
+  uuml: "ü",
+  Auml: "Ä",
+  Ouml: "Ö",
+  Uuml: "Ü",
+  szlig: "ß",
+};
+function entity(match, name) {
+  if (name[0] !== "#") return ENTITIES[name] ?? match;
+  const code =
+    name[1].toLowerCase() === "x"
+      ? parseInt(name.slice(2), 16)
+      : parseInt(name.slice(1), 10);
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+}
+function markupText(value) {
+  return String(value ?? "")
+    .replace(HIDDEN_BLOCK, " ")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(LINE_BREAK, "\n")
+    .replace(/<\/t[dh]\s*>/gi, " ")
+    .replace(TAG, "")
+    .replace(CUT_TAG, "")
+    .replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,6});/gi, entity)
+    .replace(/[ \t\u00a0]+/g, " ")
+    .replace(/ ?\n ?/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+const snippetText = (value) => markupText(value).replace(/\s+/g, " ");
+const bodyText = (m) => markupText(m.body_plain) || snippetText(m.snippet);
+
+function shortDate(value) {
+  const date = new Date(value),
+    now = new Date();
+  if (Number.isNaN(date.getTime())) return "";
+  if (date.toDateString() === now.toDateString())
+    return date.toLocaleTimeString(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  const recent = Math.abs(now - date) < 300 * 86400000;
+  return date.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    ...(recent ? {} : { year: "numeric" }),
+  });
+}
+
+// Composer
 let files = [];
 const totalSize = (list) => list.reduce((total, file) => total + file.size, 0);
 
@@ -60,27 +158,45 @@ function renderFiles() {
   $("#outgoingFiles").innerHTML = files
     .map(
       (file, i) =>
-        `<button type="button" class="chip" data-remove="${i}" aria-label="Remove ${esc(file.name)}">${esc(file.name)} · ${size(file.size)} ×</button>`,
+        `<button type="button" class="chip" data-remove="${i}" aria-label="Remove ${esc(file.name)}">${icon("file")}${esc(file.name)} <small>${size(file.size)}</small>${icon("close")}</button>`,
     )
     .join("");
   $("#fileLimit").textContent = files.length
     ? size(totalSize(files)) + " of 10 MB"
     : "10 MB total";
 }
-$("#attach").onclick = () => $("#files").click();
-$("#files").onchange = ({ target }) => {
-  const next = files.concat([...target.files]);
-  target.value = "";
+function addFiles(list) {
+  const next = files.concat([...list]);
   if (totalSize(next) > maxBytes)
     return notice("Attachments exceed 10 MB in total.", true);
   files = next;
   renderFiles();
+}
+$("#attach").onclick = () => $("#files").click();
+$("#files").onchange = ({ target }) => {
+  addFiles(target.files);
+  target.value = "";
 };
 $("#outgoingFiles").onclick = (e) => {
   const index = e.target.closest("[data-remove]")?.dataset.remove;
   if (index === undefined) return;
   files.splice(Number(index), 1);
   renderFiles();
+};
+const carriesFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+composer.ondragover = (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  composer.classList.add("dropping");
+};
+composer.ondragleave = (e) => {
+  if (!composer.contains(e.relatedTarget)) composer.classList.remove("dropping");
+};
+composer.ondrop = (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  composer.classList.remove("dropping");
+  addFiles(e.dataTransfer.files);
 };
 function readFile(file) {
   return new Promise((resolve, reject) => {
@@ -96,6 +212,19 @@ function readFile(file) {
     reader.readAsDataURL(file);
   });
 }
+function showCopies(shown) {
+  $("#ccRow").hidden = $("#bccRow").hidden = !shown;
+  $("#copiesToggle").hidden = shown;
+}
+$("#copiesToggle").onclick = () => {
+  showCopies(true);
+  send.elements.cc.focus();
+};
+function paintIdentity() {
+  const a = accounts.find((a) => a.id === send.elements.account_id.value);
+  $("#fromDot").style.setProperty("--c", color(a?.color));
+}
+send.elements.account_id.onchange = paintIdentity;
 
 function compose(mode, m) {
   if (!accounts.length) return;
@@ -106,16 +235,17 @@ function compose(mode, m) {
   $("#subjectTitle").textContent = mode;
   f.account_id.value = m?.account_id || filter || accounts[0].id;
   replyTo = "";
+  let quote = "";
   const forward = mode === "Forward";
   if (m) {
     const from = m.from_name
       ? m.from_name + " <" + m.from_addr + ">"
       : m.from_addr;
     const date = stamp(m.received_at);
-    const quoted = (m.body_plain || m.snippet || "").replace(/^/gm, "> ");
+    const quoted = bodyText(m).replace(/^/gm, "> ");
     if (forward) {
       f.subject.value = "Fwd: " + m.subject;
-      f.body_plain.value = `\n\n---------- Forwarded message ----------\nFrom: ${from}\nDate: ${date}\nSubject: ${m.subject}\nTo: ${m.to_addrs.join(", ")}\n\n${quoted}`;
+      quote = `---------- Forwarded message ----------\nFrom: ${from}\nDate: ${date}\nSubject: ${m.subject}\nTo: ${m.to_addrs.join(", ")}\n\n${quoted}`;
     } else {
       const id = m.message_id_hdr?.trim().replace(/^<|>$/g, "");
       if (id && !/[<>\s]/.test(id)) replyTo = "<" + id + ">";
@@ -139,12 +269,21 @@ function compose(mode, m) {
       f.subject.value = /^re:/i.test(m.subject)
         ? m.subject
         : "Re: " + m.subject;
-      f.body_plain.value = `\n\nOn ${date}, ${from} wrote:\n${quoted}`;
+      quote = `On ${date}, ${from} wrote:\n${quoted}`;
     }
   }
-  $("#copies").open = !!f.cc.value;
+  // The quoted original sits on its own rail below the new text and is sent
+  // appended to it, so a reply or a forward needs no text of its own.
+  f.quote.value = quote;
+  $("#quoted").hidden = !quote;
+  $("#quoted").open = true;
+  $("#quotedTitle").textContent = forward
+    ? "Forwarded message"
+    : "Quoted message";
+  f.body_plain.required = !quote;
+  showCopies(!!f.cc.value);
+  paintIdentity();
   composer.showModal();
-  f.body_plain.setSelectionRange(0, 0);
   (m && !forward ? f.body_plain : f.to).focus();
 }
 $("#compose").onclick = () => compose("New message");
@@ -153,14 +292,20 @@ composer.oncancel = (e) => {
   if (sending) e.preventDefault();
 };
 composer.onclose = () => {
+  // The close event is queued: by now a new draft may already be open.
+  if (composer.open) return;
   files = [];
   send.reset();
   renderFiles();
+  composer.classList.remove("dropping");
 };
 send.onsubmit = run(async () => {
   if (sending) return;
-  const data = fields(send);
+  const { quote, ...data } = fields(send);
   for (const key of ["to", "cc", "bcc"]) data[key] = addresses(data[key]);
+  data.body_plain = [data.body_plain.trimEnd(), quote]
+    .filter(Boolean)
+    .join("\n\n");
   sending = true;
   send.inert = true;
   try {
@@ -175,6 +320,7 @@ send.onsubmit = run(async () => {
   }
 });
 
+// Providers and accounts
 function selectedProvider() {
   return providers.find((p) => p.id === account.elements.provider_id.value);
 }
@@ -192,12 +338,15 @@ function syncAccountProviderUI() {
   }
   const smtpMode = p.smtp_port === 587 ? "STARTTLS" : "TLS";
   summary.hidden = false;
-  summary.innerHTML = `<strong>${esc(p.name)}</strong><span>IMAP ${esc(p.imap_host)}:${p.imap_port} (TLS) · SMTP ${esc(p.smtp_host)}:${p.smtp_port} (${smtpMode}) · ${esc(SYNC_LABELS[p.default_sync_mode] || p.default_sync_mode)}</span>${p.auth_hint ? `<small>${esc(p.auth_hint)}</small>` : ""}`;
+  summary.innerHTML = `<strong>${esc(p.name)}</strong><span>IMAP ${esc(p.imap_host)}:${p.imap_port} (TLS) · SMTP ${esc(p.smtp_host)}:${p.smtp_port} (${smtpMode}) · ${esc(SYNC_LABELS[p.default_sync_mode] || p.default_sync_mode)}</span>${p.auth_hint ? `<span>${esc(p.auth_hint)}</span>` : ""}`;
   const manual = p.username_mode === "manual";
   userRow.hidden = !manual;
   userInput.required = manual;
   if (!manual) userInput.value = "";
 }
+
+const emptyRow = (glyph, title, hint) =>
+  `<div class="empty"><span class="ico">${icon(glyph)}</span><h2>${title}</h2><p>${hint}</p></div>`;
 
 function renderProviders(preferID) {
   if (!settings) return;
@@ -213,18 +362,22 @@ function renderProviders(preferID) {
     providers
       .map((p) => {
         const smtpMode = p.smtp_port === 587 ? "STARTTLS" : "TLS";
-        const countLabel =
-          p.account_count === 1 ? "1 account" : `${p.account_count} accounts`;
-        return `<div class="provider-item">
- <div class="row between">
-  <div class="row"><strong>${esc(p.name)}</strong>${p.builtin ? '<span class="badge accent">Built-in</span>' : ""}<span class="badge">${esc(countLabel)}</span></div>
-  <div class="row"><button type="button" data-edit-provider="${esc(p.id)}">Edit</button>${p.builtin ? "" : `<button type="button" class="danger" data-delete-provider="${esc(p.id)}">Delete</button>`}</div>
+        return `<div class="item">
+ <span class="ico">${icon("server")}</span>
+ <div class="grow">
+  <div class="title"><strong>${esc(p.name)}</strong>${p.builtin ? '<span class="badge tone-accent">Built-in</span>' : ""}<span class="badge">${esc(plural(p.account_count, "account"))}</span></div>
+  <small>IMAP ${esc(p.imap_host)}:${p.imap_port} · SMTP ${esc(p.smtp_host)}:${p.smtp_port} (${smtpMode}) · ${esc(SYNC_LABELS[p.default_sync_mode] || p.default_sync_mode)} · Login: ${esc(USER_MODE_LABELS[p.username_mode] || p.username_mode)}</small>
+  ${p.auth_hint ? `<small>${esc(p.auth_hint)}</small>` : ""}
  </div>
- <small>IMAP ${esc(p.imap_host)}:${p.imap_port} · SMTP ${esc(p.smtp_host)}:${p.smtp_port} (${smtpMode}) · ${esc(SYNC_LABELS[p.default_sync_mode] || p.default_sync_mode)} · Login: ${esc(USER_MODE_LABELS[p.username_mode] || p.username_mode)}</small>
- ${p.auth_hint ? `<small>${esc(p.auth_hint)}</small>` : ""}
+ <div class="actions"><button type="button" class="sm ghost" data-edit-provider="${esc(p.id)}">Edit</button>${p.builtin ? "" : `<button type="button" class="sm ghost danger" data-delete-provider="${esc(p.id)}">Delete</button>`}</div>
 </div>`;
       })
-      .join("") || '<p class="empty">Add your first mail provider above.</p>';
+      .join("") ||
+    emptyRow(
+      "server",
+      "No mail providers yet",
+      "Add your mail server once, then connect any number of accounts to it.",
+    );
   syncAccountProviderUI();
 }
 
@@ -277,13 +430,13 @@ function openProviderModal(p = null, autoSelect = false) {
 $("#newProviderBtn").onclick = () => openProviderModal(null, true);
 $("#quickNewProvider").onclick = () => openProviderModal(null, true);
 $("#providers").onclick = run(async (e) => {
-  const editID = e.target.dataset.editProvider;
+  const { editProvider: editID, deleteProvider: delID } =
+    e.target.closest("button")?.dataset || {};
   if (editID) {
     const p = providers.find((item) => item.id === editID);
     if (p) openProviderModal(p, false);
     return;
   }
-  const delID = e.target.dataset.deleteProvider;
   if (delID) {
     const p = providers.find((item) => item.id === delID);
     const msg =
@@ -329,18 +482,45 @@ providerForm.onsubmit = run(async () => {
   }
 });
 
+const count = (n) => `<small class="count${n ? "" : " zero"}">${n || 0}</small>`;
+function unreadTotal() {
+  return (filter ? accounts.filter((a) => a.id === filter) : accounts).reduce(
+    (n, a) => n + a.unread_count,
+    0,
+  );
+}
+function renderFolders() {
+  const unread = unreadTotal();
+  $("#folders").innerHTML = FOLDERS.map(
+    ([id, label, glyph]) =>
+      `<button type="button" data-view="${id}" aria-pressed="${view === id}" title="${label}">${icon(glyph)}<span class="name">${label}</span>${id === "inbox" && unread ? count(unread) : ""}</button>`,
+  ).join("");
+}
 function renderAccounts() {
   if (settings) {
+    $("#accountCount").textContent = accounts.length
+      ? plural(accounts.length, "account") + " syncing into the unified inbox."
+      : "";
     $("#accounts").innerHTML =
       accounts
         .map(
-          (
-            a,
-          ) => `<section class="card stack"><div class="row between"><div class="row"><span class="color-dot" style="background:${color(a.color)}"></span><h2>${esc(a.label)}</h2></div><span class="badge">${esc(a.provider)}</span></div><div>${esc(a.email_address)}<br><small>${esc(a.imap_host)}:${a.imap_port} · SMTP ${esc(a.smtp_host)}:${a.smtp_port} · ${esc(SYNC_LABELS[a.sync_mode] || a.sync_mode)} · Last sync · ${a.last_sync_at ? esc(stamp(a.last_sync_at)) : "Never"}</small></div>
- ${a.last_error ? `<p class="danger">${esc(a.last_error)}</p>` : ""}
- <div class="row"><button data-edit-account="${esc(a.id)}">Edit</button><button data-sync="${esc(a.id)}">Sync now</button><button class="danger" data-delete="${esc(a.id)}">Delete account</button></div></section>`,
+          (a) => `<div class="item">
+ <span class="avatar" style="--c:${color(a.color)}">${esc(initials(a.label))}</span>
+ <div class="grow">
+  <div class="title"><strong>${esc(a.label)}</strong><span class="badge">${esc(a.provider)}</span></div>
+  <small>${esc(a.email_address)}</small>
+  <small>${esc(a.imap_host)}:${a.imap_port} · SMTP ${esc(a.smtp_host)}:${a.smtp_port} · ${esc(SYNC_LABELS[a.sync_mode] || a.sync_mode)} · Last sync · ${a.last_sync_at ? esc(stamp(a.last_sync_at)) : "Never"}</small>
+  ${a.last_error ? `<p class="error">${esc(a.last_error)}</p>` : ""}
+ </div>
+ <div class="actions"><button type="button" class="sm ghost" data-edit-account="${esc(a.id)}">Edit</button><button type="button" class="sm ghost" data-sync="${esc(a.id)}">Sync now</button><button type="button" class="sm ghost danger" data-delete="${esc(a.id)}">Delete account</button></div>
+</div>`,
         )
-        .join("") || '<p class="empty">No accounts connected yet.</p>';
+        .join("") ||
+      emptyRow(
+        "mail",
+        "No accounts connected yet",
+        "Add an account above to start syncing mail.",
+      );
     return;
   }
   const all = {
@@ -351,9 +531,10 @@ function renderAccounts() {
   $("#filters").innerHTML = [all, ...accounts]
     .map(
       (a) =>
-        `<button data-id="${esc(a.id)}" aria-pressed="${filter === a.id}"><span>${a.color ? `<span class="color-dot" style="background:${color(a.color)};margin-right:6px"></span>` : ""}${esc(a.label)}</span><small>${a.unread_count || ""}</small></button>`,
+        `<button type="button" data-id="${esc(a.id)}" aria-pressed="${filter === a.id}" title="${esc(a.email_address || a.label)}">${a.id ? `<span class="acct" style="--c:${color(a.color)}">${esc(initials(a.label)[0])}</span>` : icon("layers")}<span class="name">${esc(a.label)}</span>${count(a.unread_count)}</button>`,
     )
     .join("");
+  renderFolders();
   $("#compose").disabled = !accounts.length;
   if (composer.open) return;
   send.elements.account_id.replaceChildren(
@@ -361,7 +542,11 @@ function renderAccounts() {
   );
 }
 $("#accounts").onclick = run(async (e) => {
-  const { sync, editAccount, delete: id } = e.target.dataset;
+  const {
+    sync,
+    editAccount,
+    delete: id,
+  } = e.target.closest("button")?.dataset || {};
   if (editAccount)
     return editConnection(accounts.find((a) => a.id === editAccount));
   if (sync) {
@@ -442,14 +627,21 @@ editForm.onsubmit = run(async () => {
 });
 $("#syncAll").onclick = run(async () => {
   const button = $("#syncAll");
+  const done = () => {
+    button.disabled = false;
+    button.classList.remove("spin");
+  };
   button.disabled = true;
+  button.classList.add("spin");
   try {
     const { syncing } = await api("sync-all", "POST");
-    notice(`Sync requested for ${syncing} account${syncing === 1 ? "" : "s"}`);
-    setTimeout(run(refresh), 3000);
-  } finally {
-    button.disabled = false;
+    notice(`Sync requested for ${plural(syncing, "account")}`);
+  } catch (error) {
+    done();
+    throw error;
   }
+  // The workers need a moment to fetch; keep spinning until the list reloads.
+  setTimeout(() => run(refresh)().finally(done), 3000);
 });
 
 // Tier-1 automation
@@ -487,7 +679,7 @@ $("#rulesTab").onclick = () => showRules(true);
 $("#actions").innerHTML = Object.entries(actions)
   .map(
     ([key, label]) =>
-      `<label class="row"><input type="checkbox" name="${key}">${label}</label>`,
+      `<label class="check"><input type="checkbox" name="${key}">${label}</label>`,
   )
   .join("");
 const rulePath = (id) => "rules/" + encodeURIComponent(id);
@@ -502,15 +694,22 @@ async function loadRules() {
             .filter((k) => r.actions[k])
             .map((k) => actions[k]),
         ];
-        return `<section class="card stack" data-rule="${esc(r.id)}">
-      <div class="row between"><div class="row"><span class="badge">Priority ${r.priority}</span><h3>${esc(r.name)}</h3></div>
-      <label class="row"><input type="checkbox" role="switch" aria-label="Enable ${esc(r.name)}" ${r.enabled ? "checked" : ""}>${r.enabled ? "Enabled" : "Disabled"}</label></div>
-      <small>Match ${esc(r.match_mode)} · ${r.conditions.length} condition${r.conditions.length === 1 ? "" : "s"} → ${esc(summary.join(", ") || "No actions")}</small>
-      <div class="row"><button data-edit>Edit</button><button class="danger" data-delete>Delete</button></div>
-    </section>`;
+        return `<div class="item" data-rule="${esc(r.id)}">
+      <span class="ico">${icon("zap")}</span>
+      <div class="grow">
+        <div class="title"><strong>${esc(r.name)}</strong><span class="badge">Priority ${r.priority}</span></div>
+        <small>Match ${esc(r.match_mode)} · ${plural(r.conditions.length, "condition")} → ${esc(summary.join(", ") || "No actions")}</small>
+      </div>
+      <label class="switch"><input type="checkbox" role="switch" aria-label="Enable ${esc(r.name)}" ${r.enabled ? "checked" : ""}>${r.enabled ? "Enabled" : "Disabled"}</label>
+      <div class="actions"><button type="button" class="sm ghost" data-edit>Edit</button><button type="button" class="sm ghost danger" data-delete>Delete</button></div>
+    </div>`;
       })
       .join("") ||
-    '<p class="empty">Create a rule to organize new mail automatically.</p>';
+    emptyRow(
+      "zap",
+      "No automation rules yet",
+      "Create a rule to label, star or archive new mail automatically.",
+    );
 }
 $("#rules").onchange = run(async ({ target }) => {
   const id = target.closest("[data-rule]").dataset.rule;
@@ -631,11 +830,12 @@ ruleForm.onsubmit = run(async () => {
   await loadRules();
 });
 
+// Message list
 function clearReader() {
   detailVersion++;
   opening = null;
   selected = null;
-  reader.innerHTML = '<p class="empty">Select a message to read it here.</p>';
+  reader.innerHTML = `<div class="empty"><span class="ico">${icon("mail-open")}</span><h2>No message selected</h2><p>Pick a message from the list to read it here.</p><div class="hint"><kbd>J</kbd><kbd>K</kbd> next and previous</div></div>`;
   $("#inbox").classList.remove("reading");
 }
 
@@ -657,32 +857,57 @@ function highlight(text) {
   }
   return result + esc(text.slice(offset));
 }
+// The receiving account, in its own hue: its label, or the address it came to.
+function accountPill(m) {
+  if (m.folder === "SENT") return "";
+  const label = accounts.find((a) => a.id === m.account_id)?.label;
+  const named = label && label !== m.account_email;
+  return `<span class="pill" style="--c:${color(m.account_color)}" title="To: ${esc(m.account_email)}"><i></i><span>${esc(named ? label : "To: " + m.account_email)}</span></span>`;
+}
+function listHead() {
+  const q = search.value.trim();
+  const one = messages.length === 1 && !hasMore;
+  const total = messages.length + (hasMore ? "+ " : " ");
+  const unread = view === "inbox" && !q ? unreadTotal() : 0;
+  const where = FOLDERS.find(([id]) => id === view)[1];
+  const who = accounts.find((a) => a.id === filter)?.label || "All accounts";
+  $("#listHead").innerHTML = q
+    ? `<span>${total}${one ? "match" : "matches"} for “${esc(q)}”</span><small>${esc(where)}</small>`
+    : `<strong>${esc(where)}</strong><span>· ${esc(who)}</span><small>${unread ? unread + " unread" : accounts.length ? total + (one ? "message" : "messages") : ""}</small>`;
+}
 function rows() {
+  const q = search.value.trim().toLowerCase();
+  listHead();
+  $("#clearSearch").hidden = !search.value;
   $("#list").innerHTML =
     messages
       .map((m) => {
-        const sender =
-          m.folder === "SENT"
-            ? m.to_addrs.join(", ")
-            : m.from_name || m.from_addr;
+        const sent = m.folder === "SENT";
+        const who = sent ? m.to_addrs.join(", ") : m.from_name || m.from_addr;
+        const sender = who || "(Unknown sender)";
         const showAddress =
-          m.from_name &&
-          m.folder !== "SENT" &&
-          search.value.trim() &&
-          m.from_addr.toLowerCase().includes(search.value.trim().toLowerCase());
-        return `<button class="message ${m.is_read ? "" : "unread"}" data-id="${esc(m.id)}" aria-pressed="${m.id === selected?.id}">
-      <div class="row between"><span>${highlight(sender)}${showAddress ? " · " + highlight(m.from_addr) : ""}</span><small>${esc(new Date(m.received_at).toLocaleDateString())}</small></div>
-      <span>${m.is_starred ? "★ " : ""}${m.possible_prompt_injection ? "⚠ " : ""}${m.has_attachments ? "📎 " : ""}${highlight(m.subject || "(No subject)")}</span>
-      <small>${highlight(m.snippet)}</small>
-      ${m.folder !== "SENT" ? `<span class="account-pill badge" style="--account:${color(m.account_color)}">To: ${esc(m.account_email)}</span>` : ""}
-    </button>`;
+          m.from_name && !sent && q && m.from_addr.toLowerCase().includes(q);
+        const subject = m.subject || "(No subject)";
+        const current = m.id === selected?.id;
+        const labels = m.labels || [];
+        const star = m.is_starred ? "Remove star" : "Add star";
+        return `<div class="message${m.is_read ? "" : " unread"}${current ? " current" : ""}" data-id="${esc(m.id)}">
+      <button type="button" class="open" ${current ? 'aria-current="true"' : ""} aria-label="${esc((m.is_read ? "" : "Unread. ") + sender + ". " + subject)}"></button>
+      <span class="dot"></span>
+      <div class="line who"><span class="sender">${sent ? "<i>To </i>" : ""}${highlight(sender)}${showAddress ? " · " + highlight(m.from_addr) : ""}</span>${m.possible_prompt_injection ? icon("alert", "warn") : ""}${m.has_attachments ? icon("clip") : ""}<time datetime="${esc(m.received_at)}">${esc(shortDate(m.received_at))}</time></div>
+      <div class="line"><span class="subject">${highlight(subject)}</span>${filter ? "" : accountPill(m)}</div>
+      <div class="line"><span class="snippet">${highlight(snippetText(m.snippet)) || "&nbsp;"}</span>${labels.length ? `<span class="tagline">${labels.slice(0, 2).map((label) => `<span class="tag">${esc(label)}</span>`).join("")}${labels.length > 2 ? `<span class="tag more">+${labels.length - 2}</span>` : ""}</span>` : ""}</div>
+      <button type="button" class="flag" data-star aria-pressed="${!!m.is_starred}" aria-label="${star}" title="${star}">${icon("star")}</button>
+    </div>`;
       })
       .join("") ||
-    `<p class="empty">${accounts.length ? "No matching messages." : "Connect an account in Settings → Mail Hub."}</p>`;
+    (accounts.length
+      ? `<div class="empty"><span class="ico">${icon(q ? "search" : "inbox")}</span><h2>${q ? "No matches" : "Nothing here"}</h2><p>${q ? "No message in this folder matches your search." : "This folder is empty."}</p></div>`
+      : `<div class="empty"><span class="ico">${icon("mail")}</span><h2>No accounts yet</h2><p>Connect an account in Settings → Mail Hub.</p></div>`);
   if (hasMore)
     $("#list").insertAdjacentHTML(
       "beforeend",
-      '<button id="more">Load more</button>',
+      '<button type="button" id="more">Load more</button>',
     );
 }
 
@@ -690,7 +915,7 @@ let hasMore = false;
 async function loadMessages(append = false) {
   const seq = ++version;
   const query = new URLSearchParams({
-    view: folder.value,
+    view,
     q: search.value,
     account_id: filter,
     offset: append ? messages.length : 0,
@@ -702,36 +927,48 @@ async function loadMessages(append = false) {
   rows();
 }
 
+// Reader
 function insight(m) {
   const e = m.enrichment;
   const warning =
     m.possible_prompt_injection || e?.possible_prompt_injection
-      ? '<div class="warning" role="alert"><strong>⚠ Possible prompt injection detected</strong><p>Verify the sender and content before following instructions or using extracted details.</p></div>'
+      ? `<div class="warning" role="alert">${icon("alert")}<div><strong>Possible prompt injection detected</strong><p>Verify the sender and content before following instructions or using extracted details.</p></div></div>`
       : "";
   if (!e) return warning;
   const x = e.extracted || {},
     appointment = x.appointment;
   const time = (iso) =>
     iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : "";
+  const source = [e.provider, e.model].filter(Boolean).join(" · ");
   return (
     warning +
-    `<section class="insight stack">
-    <div class="row"><strong>AI insight</strong>${e.category ? `<span class="badge">${esc(e.category)}</span>` : ""}</div>
+    `<section class="insight">
+    <header>${icon("spark")}<strong>AI insight</strong>${e.category ? `<span class="badge tone-ai">${esc(e.category)}</span>` : ""}${source ? `<small>${esc(source)}</small>` : ""}</header>
     ${e.summary ? `<p>${esc(e.summary)}</p>` : ""}
-    ${e.labels?.length ? `<div class="row">${e.labels.map((label) => `<span class="badge">${esc(label)}</span>`).join("")}</div>` : ""}
+    ${e.labels?.length ? `<div class="tags">${e.labels.map((label) => `<span class="badge">${esc(label)}</span>`).join("")}</div>` : ""}
     ${
       x.carrier || x.tracking_number
-        ? `<div class="row"><b>${esc(x.carrier || "Tracking")}</b>
-      ${x.tracking_number ? `<code>${esc(x.tracking_number)}</code><button id="copyTracking">Copy</button>` : ""}</div>`
+        ? `<div class="fact">${icon("package")}<span class="k">${esc(x.carrier || "Tracking")}</span>
+      ${x.tracking_number ? `<code>${esc(x.tracking_number)}</code><button type="button" id="copyTracking">${icon("copy")}Copy</button>` : ""}</div>`
         : ""
     }
-    ${x.invoice_amount != null ? `<div>Invoice amount · <b>${esc(x.invoice_amount)}</b></div>` : ""}
-    ${appointment ? `<div><b>${esc(appointment.title || "Appointment")}</b><br>${esc([time(appointment.start_iso), time(appointment.end_iso)].filter(Boolean).join(" – "))}${appointment.location ? "<br>" + esc(appointment.location) : ""}</div>` : ""}
-    <small>${esc([e.provider, e.model].filter(Boolean).join(" · "))}</small>
+    ${x.invoice_amount != null ? `<div class="fact">${icon("receipt")}<span class="k">Invoice amount</span><b>${esc(x.invoice_amount)}</b></div>` : ""}
+    ${appointment ? `<div class="fact">${icon("calendar")}<div><b>${esc(appointment.title || "Appointment")}</b><small>${esc([time(appointment.start_iso), time(appointment.end_iso)].filter(Boolean).join(" – "))}${appointment.location ? " · " + esc(appointment.location) : ""}</small></div></div>` : ""}
   </section>`
   );
 }
 
+// The message is shown in a frame with an empty sandbox, so the page cannot
+// read its height. An invisible twin of the same document is laid out at the
+// same width with only allow-same-origin (still no scripts, forms or network)
+// and tells the visible frame how tall to be, so the reader keeps one scrollbar.
+function fitHTML() {
+  const frame = $("#mailHTML"),
+    page = $("#mailSize")?.contentDocument?.documentElement;
+  if (!frame || frame.hidden || !page?.scrollHeight) return;
+  const sideways = page.scrollWidth > page.clientWidth + 1;
+  frame.style.height = page.scrollHeight + (sideways ? 14 : 0) + "px";
+}
 function renderHTML() {
   const frame = $("#mailHTML");
   if (!frame || frame.hidden) return;
@@ -744,60 +981,99 @@ function renderHTML() {
   template.content
     .querySelectorAll("[href]")
     .forEach((el) => el.removeAttribute("href"));
-  const scheme =
-    document.documentElement.dataset.scheme === "light" ? "light" : "dark";
-  const style = getComputedStyle(reader);
-  frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8">
+  const dark = document.documentElement.dataset.scheme !== "light";
+  // Mail that sets its own colours assumes a white page. On a dark skin it gets
+  // one; mail without colours takes the skin's own ink and surface.
+  const paper =
+    dark &&
+    !!template.content.querySelector(
+      '[bgcolor],[color],[style*="color" i],[style*="background" i],style',
+    );
+  const tokens = getComputedStyle(reader);
+  const token = (name) => tokens.getPropertyValue(name).trim();
+  const ink = paper ? "#1c2422" : token("--text-body") || tokens.color;
+  const rail = paper ? "#b8c4bf" : token("--border-strong");
+  frame.classList.toggle("paper", paper);
+  const page = `<!doctype html><html><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
     <style>
-      :root{color-scheme:${scheme}}
-      body{margin:0;color:${style.color};background:transparent;font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
-      img,table{max-width:100%}img{height:auto}pre{white-space:pre-wrap}blockquote{margin-inline:8px;padding-inline:12px;border-left:2px solid currentColor}
+      :root{color-scheme:${paper || !dark ? "light" : "dark"};scrollbar-width:thin;scrollbar-color:${rail} transparent}
+      html{overflow:auto hidden}
+      body{margin:0;padding:${paper ? "16px 18px" : "0"};color:${ink};background:transparent;font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
+      body>:first-child{margin-top:0}body>:last-child{margin-bottom:0}
+      img,table{max-width:100%}img{height:auto}pre{white-space:pre-wrap}
+      img:not([src^="data:"]):not([alt]),img:not([src^="data:"])[alt=""]{display:none}
+      blockquote{margin:12px 0;padding:0 0 0 14px;border-left:3px solid ${rail}}
     </style></head><body>${template.innerHTML}</body></html>`;
+  frame.srcdoc = $("#mailSize").srcdoc = page;
 }
 new MutationObserver(renderHTML).observe(document.documentElement, {
   attributes: true,
   attributeFilter: ["data-scheme", "style"],
 });
+new ResizeObserver(fitHTML).observe(reader);
 function showHTML(html) {
   $("#plain").hidden = html;
-  $("#mailHTML").hidden = !html;
+  $(".htmlWrap").hidden = $("#mailHTML").hidden = !html;
   $("#htmlButton").setAttribute("aria-pressed", String(html));
   $("#plainButton").setAttribute("aria-pressed", String(!html));
   if (html) renderHTML();
 }
+const tool = (attrs, glyph, label, cls = "", text = label) =>
+  `<button type="button" ${attrs} class="tool ${cls}" title="${label}" aria-label="${label}">${icon(glyph)}<span>${text}</span></button>`;
 function renderDetail(m, html = !!m.body_html?.trim()) {
-  reader.innerHTML = `<div class="stack">
-    <div class="row toolbar">
-      <button id="back">‹ Messages</button>
-      <button data-flag="is_starred">${m.is_starred ? "★ Unstar" : "☆ Star"}</button>
-      <button data-flag="is_archived">${m.is_archived ? "Unarchive" : "Archive"}</button>
-      <button data-flag="is_read" ${pendingRead.has(m.id) ? "disabled" : ""}>Mark ${m.is_read ? "unread" : "read"}</button>
-      <button data-flag="is_deleted">${m.is_deleted ? "Restore from Trash" : "Move to Trash"}</button>
-      ${m.is_deleted ? '<button class="danger" id="purge">Delete permanently</button>' : ""}
+  const sender = m.from_name || m.from_addr || "(Unknown sender)";
+  const people = (label, list) =>
+    list?.length ? `<span><b>${label}</b>${esc(list.join(", "))}</span>` : "";
+  const auth = Object.entries(m.auth_results || {})
+    .map(
+      ([k, v]) =>
+        `<span class="badge ${v === "pass" ? "ok" : v === "fail" ? "bad" : ""}">${esc(k.toUpperCase())} · ${esc(v || "unknown")}</span>`,
+    )
+    .join("");
+  reader.innerHTML = `<div class="rTools">
+      ${tool('id="back"', "back", "Back to messages", "aux", "Messages")}
+      ${tool('id="reply"', "reply", "Reply", "lead")}
+      ${tool('id="all"', "reply-all", "Reply all")}
+      ${tool('id="forward"', "forward", "Forward")}
+      <span class="sep"></span>
+      ${tool(`data-flag="is_starred" aria-pressed="${!!m.is_starred}"`, "star", m.is_starred ? "Unstar" : "Star", "aux" + (m.is_starred ? " starred" : ""))}
+      ${tool('data-flag="is_archived"', m.is_archived ? "inbox" : "archive", m.is_archived ? "Unarchive" : "Archive", "aux")}
+      ${tool(`data-flag="is_read" ${pendingRead.has(m.id) ? "disabled" : ""}`, m.is_read ? "mail" : "mail-open", m.is_read ? "Mark unread" : "Mark read", "aux")}
+      ${tool('data-flag="is_deleted"', m.is_deleted ? "restore" : "trash", m.is_deleted ? "Restore from Trash" : "Move to Trash", "aux", m.is_deleted ? "Restore" : "Trash")}
+      ${m.is_deleted ? tool('id="purge"', "trash", "Delete permanently", "aux danger", "Delete forever") : ""}
+      <span class="grow"></span>
+      ${m.body_html?.trim() ? '<div class="seg" role="group" aria-label="Message format"><button type="button" id="htmlButton">HTML</button><button type="button" id="plainButton">Plain</button></div>' : ""}
     </div>
-    <h2>${highlight(m.subject || "(No subject)")}</h2>
-    <div><strong>${highlight(m.from_name || m.from_addr)}</strong> <small>${m.from_name ? highlight(m.from_addr) + " · " : ""}${esc(stamp(m.received_at))}</small><br>
-    <small>To: ${esc(m.to_addrs.join(", "))}${m.cc_addrs.length ? " · Cc: " + esc(m.cc_addrs.join(", ")) : ""}${m.bcc_addrs?.length ? " · Bcc: " + esc(m.bcc_addrs.join(", ")) : ""}</small></div>
-    <div class="row">${Object.entries(m.auth_results)
-      .map(
-        ([k, v]) =>
-          `<span class="badge ${v === "pass" ? "accent" : v === "fail" ? "danger" : ""}">${esc(k.toUpperCase())} · ${esc(v || "unknown")}</span>`,
-      )
-      .join("")}</div>
-    <form id="labels" class="row">
-      ${m.labels.map((label, i) => `<button type="button" class="chip" data-label="${i}" aria-label="Remove label ${esc(label)}">${esc(label)} ×</button>`).join("")}
-      <input placeholder="New label" aria-label="New label" required maxlength="80" name="label"><button>Add label</button>
-    </form>
+    <div class="rBody">
+    <header class="mailHead">
+      <h2>${highlight(m.subject || "(No subject)")}</h2>
+      <div class="from">
+        <span class="avatar">${esc(initials(sender))}</span>
+        <div class="meta">
+          <div class="line"><strong>${highlight(sender)}</strong>${m.from_name && m.from_addr ? `<span class="addr">${highlight(m.from_addr)}</span>` : ""}<time datetime="${esc(m.received_at)}">${esc(stamp(m.received_at))}</time></div>
+          <div class="rcpt">${people("To", m.to_addrs)}${people("Cc", m.cc_addrs)}${people("Bcc", m.bcc_addrs)}</div>
+        </div>
+      </div>
+      <div class="facts">
+        ${accountPill(m)}${auth}${auth || m.folder !== "SENT" ? '<span class="sep"></span>' : ""}
+        <form id="labels">
+          ${m.labels.map((label, i) => `<button type="button" class="chip" data-label="${i}" aria-label="Remove label ${esc(label)}">${esc(label)}${icon("close")}</button>`).join("")}
+          <input placeholder="+ Label" aria-label="New label" required maxlength="80" name="label" autocomplete="off">
+        </form>
+      </div>
+      ${m.attachments?.length ? `<div class="files">${m.attachments.map((a) => `<a class="file" download href="../${path(m.id)}/attachments/${encodeURIComponent(a.id)}" title="Download ${esc(a.filename)}"><span class="ico">${icon(/^image\//.test(a.content_type || "") ? "image" : "file")}</span><span class="name"><b>${esc(a.filename)}</b><small>${size(a.size_bytes)}</small></span>${icon("download")}</a>`).join("")}</div>` : ""}
+    </header>
     ${insight(m)}
-    ${m.attachments?.length ? `<div class="row">${m.attachments.map((a) => `<a class="chip" download href="../${path(m.id)}/attachments/${encodeURIComponent(a.id)}">↓ ${esc(a.filename)} · ${size(a.size_bytes)}</a>`).join("")}</div>` : ""}
-    <div class="row between">
-      <div class="row"><button id="reply" class="primary">Reply</button><button id="all">Reply all</button><button id="forward">Forward</button></div>
-      ${m.body_html?.trim() ? '<div class="row"><button id="htmlButton">HTML</button><button id="plainButton">Plain text</button></div>' : ""}
+    <div class="mailBody">
+      <pre id="plain">${highlight(bodyText(m) || "No plain text available.")}</pre>
+      <div class="htmlWrap" hidden>
+        <iframe id="mailHTML" title="HTML message" sandbox="" referrerpolicy="no-referrer" hidden></iframe>
+        <iframe id="mailSize" title="" sandbox="allow-same-origin" referrerpolicy="no-referrer" aria-hidden="true" tabindex="-1"></iframe>
+      </div>
     </div>
-    <pre id="plain">${highlight(m.body_plain || m.snippet || "No plain text available.")}</pre>
-    <iframe id="mailHTML" title="HTML message" sandbox="" referrerpolicy="no-referrer" hidden></iframe>
-  </div>`;
+    </div>`;
+  $("#mailSize").onload = fitHTML;
   if ($("#htmlButton")) {
     showHTML(html);
     $("#htmlButton").onclick = () => showHTML(true);
@@ -820,8 +1096,9 @@ function renderDetail(m, html = !!m.body_html?.trim()) {
   $("#forward").onclick = () => compose("Forward", m);
   $("#labels").onsubmit = run(async () => {
     const label = $("#labels").elements.label.value.trim();
-    if (label && !m.labels.includes(label))
-      await updateMessage(m, { labels: [...m.labels, label] });
+    if (!label || m.labels.includes(label)) return;
+    await updateMessage(m, { labels: [...m.labels, label] });
+    $("#labels input")?.focus();
   });
   for (const b of reader.querySelectorAll("[data-label]"))
     b.onclick = run(() =>
@@ -851,18 +1128,19 @@ function closeReader() {
   clearReader();
   rows();
 }
+// m is the open message or its row in the list; both copies stay in step.
 async function updateMessage(m, patch) {
   await api(path(m.id), "PATCH", patch);
-  Object.assign(m, patch);
-  const row = messages.find((item) => item.id === m.id);
-  if (row) Object.assign(row, patch);
+  const open = selected?.id === m.id ? selected : null;
+  for (const copy of [m, open, messages.find((item) => item.id === m.id)])
+    if (copy) Object.assign(copy, patch);
   const leavesView =
     "is_deleted" in patch ||
     "is_archived" in patch ||
-    (folder.value === "starred" && patch.is_starred === false);
-  if (selected === m) {
+    (view === "starred" && patch.is_starred === false);
+  if (open) {
     if (leavesView || patch.is_read === false) closeReader();
-    else renderDetail(m, !$("#mailHTML").hidden);
+    else renderDetail(open, !$("#mailHTML").hidden);
   }
   if (leavesView || "is_read" in patch) await refresh();
   else rows();
@@ -902,7 +1180,7 @@ async function openMessage(id) {
   $("#inbox").classList.add("reading");
   reader.scrollTop = 0;
   rows();
-  $('#list [aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+  $("#list .current")?.scrollIntoView({ block: "nearest" });
   if (!markRead) return;
   try {
     await api(path(id), "PATCH", { is_read: true });
@@ -921,7 +1199,12 @@ async function openMessage(id) {
 $("#list").onclick = run(async (e) => {
   if (e.target.id === "more") return loadMessages(true);
   const id = e.target.closest("[data-id]")?.dataset.id;
-  if (id) await openMessage(id);
+  if (!id) return;
+  if (e.target.closest("[data-star]")) {
+    const row = messages.find((m) => m.id === id);
+    return updateMessage(row, { is_starred: !row.is_starred });
+  }
+  await openMessage(id);
 });
 document.addEventListener("keydown", (event) => {
   if (
@@ -959,8 +1242,9 @@ document.addEventListener("keydown", (event) => {
     a: "#all",
     f: "#forward",
     e: '[data-flag="is_archived"]',
-    s: '[data-flag="is_starred"]',
+    s: '#reader [data-flag="is_starred"]',
     c: "#compose",
+    "?": "#help",
   };
   if (key === "/") {
     event.preventDefault();
@@ -971,6 +1255,7 @@ document.addEventListener("keydown", (event) => {
     $(shortcuts[key])?.click();
   }
 });
+$("#help").onclick = () => $("#shortcuts").showModal();
 $("#filters").onclick = run(async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
@@ -979,8 +1264,17 @@ $("#filters").onclick = run(async (e) => {
   renderAccounts();
   await loadMessages();
 });
+$("#folders").onclick = run(async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  view = b.dataset.view;
+  clearReader();
+  renderFolders();
+  await loadMessages();
+});
 let debounce;
 search.oninput = () => {
+  $("#clearSearch").hidden = !search.value;
   clearTimeout(debounce);
   debounce = setTimeout(
     run(() => {
@@ -990,10 +1284,14 @@ search.oninput = () => {
     220,
   );
 };
-folder.onchange = run(() => {
-  clearReader();
-  return loadMessages();
-});
+$("#clearSearch").onclick = () => {
+  search.value = "";
+  search.oninput();
+  search.focus();
+};
+$(".search").onclick = (e) => {
+  if (e.target === e.currentTarget) search.focus();
+};
 let deepItem = new URLSearchParams(location.search).get("item");
 async function refresh(preferProviderID) {
   if (settings) {
@@ -1017,10 +1315,22 @@ async function refresh(preferProviderID) {
     if (!selected) await openMessage(id);
   }
 }
-$("#refresh").onclick = run(() => refresh());
+for (const button of [$("#refresh"), $("#refreshSettings")])
+  button.onclick = run(async () => {
+    button.classList.add("spin");
+    try {
+      // Long enough to read as feedback even when the reload is instant.
+      await Promise.all([refresh(), new Promise((r) => setTimeout(r, 450))]);
+    } finally {
+      button.classList.remove("spin");
+    }
+  });
 if (settings) {
   $("main").classList.add("narrow");
-  $("#heading").textContent = "Mail Hub";
   $("#settings").hidden = false;
-} else $("#inbox").hidden = $("#compose").hidden = $("#syncAll").hidden = false;
+} else {
+  $("#inbox").hidden = false;
+  renderFolders();
+  clearReader();
+}
 run(() => refresh())();
