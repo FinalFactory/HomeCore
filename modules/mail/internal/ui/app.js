@@ -348,15 +348,38 @@ function syncAccountProviderUI() {
 const emptyRow = (glyph, title, hint) =>
   `<div class="empty"><span class="ico">${icon(glyph)}</span><h2>${title}</h2><p>${hint}</p></div>`;
 
+const DRAFT_PROVIDER_KEY = "homecore.mail.addAccount.provider_id";
+const DRAFT_LABEL_KEY = "homecore.mail.addAccount.label";
+const loadDraft = (key) => {
+  try {
+    return localStorage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+};
+const saveDraft = (key, value) => {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {}
+};
+let draftLabelRestored = false;
+
 function renderProviders(preferID) {
   if (!settings) return;
   const select = account.elements.provider_id;
-  const current = preferID || select.value;
+  const current = preferID || select.value || loadDraft(DRAFT_PROVIDER_KEY);
   select.replaceChildren(...providers.map((p) => new Option(p.name, p.id)));
   if (current && providers.some((p) => p.id === current)) {
     select.value = current;
   } else if (providers.length) {
     select.value = providers[0].id;
+  }
+  if (!draftLabelRestored) {
+    draftLabelRestored = true;
+    if (!account.elements.label.value) {
+      account.elements.label.value = loadDraft(DRAFT_LABEL_KEY);
+    }
   }
   $("#providers").innerHTML =
     providers
@@ -476,6 +499,9 @@ providerForm.onsubmit = run(async () => {
     notice("Provider added");
   }
   providerDialog.close();
+  if (selectProviderAfterSave && saved?.id) {
+    saveDraft(DRAFT_PROVIDER_KEY, saved.id);
+  }
   await refresh(selectProviderAfterSave && saved?.id ? saved.id : undefined);
   if (selectProviderAfterSave) {
     account.elements.email_address.focus();
@@ -562,13 +588,23 @@ $("#accounts").onclick = run(async (e) => {
     await refresh();
   }
 });
-account.elements.provider_id.onchange = syncAccountProviderUI;
+account.elements.provider_id.onchange = () => {
+  saveDraft(DRAFT_PROVIDER_KEY, account.elements.provider_id.value);
+  syncAccountProviderUI();
+};
+account.elements.label.oninput = () => {
+  saveDraft(DRAFT_LABEL_KEY, account.elements.label.value);
+};
 account.onsubmit = run(async () => {
   const keepProvider = account.elements.provider_id.value;
+  const keepLabel = account.elements.label.value;
   const data = fields(account);
   await api("accounts", "POST", data);
+  saveDraft(DRAFT_PROVIDER_KEY, keepProvider);
+  saveDraft(DRAFT_LABEL_KEY, keepLabel);
   account.reset();
   account.elements.provider_id.value = keepProvider;
+  account.elements.label.value = keepLabel;
   account.elements.color.value =
     PALETTE[(accounts.length + 1) % PALETTE.length];
   syncAccountProviderUI();
