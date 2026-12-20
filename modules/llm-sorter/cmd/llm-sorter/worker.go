@@ -118,7 +118,9 @@ func (s *service) process(ctx context.Context, data []byte) error {
 		detail.Plain = mail.Snippet
 	}
 	client := s.client()
+	start := time.Now()
 	result, err := client.Classify(ctx, llm.Mail{Subject: mail.Subject, Body: detail.Plain, HTML: detail.HTML})
+	latency := time.Since(start)
 	if err != nil {
 		return err
 	}
@@ -138,7 +140,11 @@ func (s *service) process(ctx context.Context, data []byte) error {
 			return err
 		}
 	}
-	s.recordClassification(result.Suspicious)
+	item := classification{MessageID: mail.MessageID, Subject: mail.Subject, Category: result.Category, Labels: result.Labels, Summary: result.Summary, Suspicious: result.Suspicious, Provider: client.Config.Provider, Model: client.Config.Model, LatencyMS: latency.Milliseconds(), CreatedAt: time.Now().UTC()}
+	// A history failure must not replay published enrichments or approvals.
+	if err := s.recordClassification(ctx, item); err != nil {
+		log.Print("Could not save classification history")
+	}
 	return nil
 }
 

@@ -16,6 +16,8 @@ type Event struct {
 	Start       time.Time `json:"start_iso"`
 	End         time.Time `json:"end_iso"`
 	Updated     time.Time `json:"updated_at"`
+	AllDay      bool      `json:"all_day"`
+	UID         string    `json:"-"`
 }
 
 var escape = strings.NewReplacer("\\", "\\\\", "\r\n", "\\n", "\r", "\\n", "\n", "\\n", ",", "\\,", ";", "\\;")
@@ -48,10 +50,19 @@ func Write(w io.Writer, events []Event) error {
 	for _, e := range events {
 		var b strings.Builder
 		line(&b, "BEGIN", "VEVENT")
-		line(&b, "UID", e.ID+"@homecore")
+		uid := e.UID
+		if uid == "" {
+			uid = e.ID + "@homecore"
+		}
+		line(&b, "UID", uid)
 		line(&b, "DTSTAMP", e.Updated.UTC().Format(format))
-		line(&b, "DTSTART", e.Start.UTC().Format(format))
-		line(&b, "DTEND", e.End.UTC().Format(format))
+		if e.AllDay {
+			line(&b, "DTSTART;VALUE=DATE", e.Start.UTC().Format("20060102"))
+			line(&b, "DTEND;VALUE=DATE", e.End.UTC().Format("20060102"))
+		} else {
+			line(&b, "DTSTART", e.Start.UTC().Format(format))
+			line(&b, "DTEND", e.End.UTC().Format(format))
+		}
 		line(&b, "SUMMARY", e.Title)
 		line(&b, "LOCATION", e.Location)
 		line(&b, "DESCRIPTION", e.Description)

@@ -43,7 +43,7 @@ func (s *service) keyBox() (cipher.AEAD, error) {
 type service struct {
 	apiKey                           string
 	sealedKey                        []byte
-	recent                           [100]classification
+	recent                           [50]classification
 	cursor                           int
 	db                               *pgxpool.Pool
 	js                               nats.JetStreamContext
@@ -83,33 +83,11 @@ func main() {
 	if _, err = db.Exec(ctx, `CREATE TABLE IF NOT EXISTS sorter_settings (singleton boolean PRIMARY KEY CHECK(singleton), config jsonb NOT NULL)`); err != nil {
 		log.Fatal(err)
 	}
-	var saved settings
-	err = db.QueryRow(ctx, "SELECT config FROM sorter_settings WHERE singleton").Scan(&saved)
-	s.config = saved.Config
-	if len(saved.SealedKey) > 0 {
-		box, err := s.keyBox()
-		if err != nil {
-			log.Fatal(err)
-		}
-		if key, err := box.Open(nil, nil, saved.SealedKey, []byte(s.cloud)); err == nil {
-			s.apiKey = string(key)
-			s.sealedKey = saved.SealedKey
-		} else {
-			log.Println("Stored provider key is unavailable for this destination")
-		}
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		s.config = llm.Config{Provider: "ollama", Endpoint: s.local, Model: env("OLLAMA_MODEL", "qwen2.5:7b")}
-	} else if err != nil {
+	if err = s.loadSettings(ctx); err != nil {
 		log.Fatal(err)
 	}
-	if err = s.validate(s.config); err != nil {
-		// Changing an operator-approved destination must never transfer prior consent.
-		log.Println("Resetting invalid provider settings to local defaults")
-		s.config = llm.Config{Provider: "ollama", Endpoint: s.local, Model: env("OLLAMA_MODEL", "qwen2.5:7b")}
-		if err = s.validate(s.config); err != nil {
-			log.Fatal(err)
-		}
+	if err = s.loadHistory(ctx); err != nil {
+		log.Fatal(err)
 	}
 	nc, err := nats.Connect(env("NATS_URL", nats.DefaultURL), nats.Name("homecore-sorter"), nats.RetryOnFailedConnect(true), nats.MaxReconnects(-1))
 	if err != nil {
@@ -135,12 +113,42 @@ func main() {
 	}
 }
 
+func (s *service) loadSettings(ctx context.Context) error {
+	var saved settings
+	err := s.db.QueryRow(ctx, "SELECT config FROM sorter_settings WHERE singleton").Scan(&saved)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	s.config = saved.Config
+	if err != nil || s.validate(saved.Config) != nil {
+		s.config = llm.Config{Provider: "ollama", Endpoint: s.local, Model: env("OLLAMA_MODEL", "qwen3.5:4b")}
+		if err := s.validate(s.config); err != nil {
+			return err
+		}
+	}
+	if len(saved.SealedKey) == 0 {
+		return nil
+	}
+	box, err := s.keyBox()
+	if err != nil {
+		return err
+	}
+	key, err := box.Open(nil, nil, saved.SealedKey, []byte(s.cloud))
+	if err != nil || (saved.Provider == "openai" && saved.Endpoint != s.cloud) {
+		log.Println("Removing saved key unavailable for this destination")
+		_, err = s.db.Exec(ctx, "UPDATE sorter_settings SET config=config-'sealed_key' WHERE singleton AND config=$1", saved)
+		return err
+	}
+	s.apiKey, s.sealedKey = string(key), saved.SealedKey
+	return nil
+}
+
 func (s *service) validate(c llm.Config) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	if (c.Provider == "ollama" && c.Endpoint != s.local) || (c.Provider == "openai" && c.Endpoint != s.cloud) {
-		return errors.New("endpoint must match OLLAMA_URL or OPENAI_BASE_URL for this provider")
+	if c.Provider == "openai" && c.Endpoint != s.cloud {
+		return errors.New("cloud endpoint must match OPENAI_BASE_URL")
 	}
 	return nil
 }
@@ -163,47 +171,33 @@ func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux := http.NewServeMux()
 	moduleui.Mount(mux, ui.Assets)
 	mux.HandleFunc("GET /widget", s.widget)
+	mux.HandleFunc("GET /models", s.models)
+	mux.HandleFunc("POST /test-connection", s.testConnection)
+	mux.HandleFunc("GET /activity", s.activity)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"key_configured": s.client().APIKey != "", "key_managed": os.Getenv("LLM_API_KEY") != "", "provider": s.client().Config.Provider, "consumer_ready": s.ready.Load(), "processed": s.processed.Load(), "retries": s.retries.Load(), "ollama_url": s.local, "openai_base_url": s.cloud})
+		client := s.client()
+		json.NewEncoder(w).Encode(map[string]any{"key_configured": client.APIKey != "", "key_managed": os.Getenv("LLM_API_KEY") != "", "provider": client.Config.Provider, "model": client.Config.Model, "consumer_ready": s.ready.Load(), "processed": s.processed.Load(), "retries": s.retries.Load(), "ollama_url": s.local, "openai_base_url": s.cloud})
 	})
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.client().Config)
 	})
 	mux.HandleFunc("PUT /config", func(w http.ResponseWriter, r *http.Request) {
-		if claims := sdk.ClaimsFromContext(r.Context()); claims == nil || !claims.IsAdmin() {
-			http.Error(w, "admin required", 403)
+		if !admin(w, r) {
 			return
 		}
-		var input struct {
-			llm.Config
-			APIKey *string `json:"api_key"`
-		}
-		if !decode(w, r, &input) {
+		input, ok := s.readProvider(w, r)
+		if !ok {
 			return
 		}
 		c := input.Config
-		if c.Endpoint == "" {
-			c.Endpoint = s.local
-			if c.Provider == "openai" {
-				c.Endpoint = s.cloud
-			}
-		}
-		if err := s.validate(c); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		key, sealed := s.apiKey, s.sealedKey
 		if input.APIKey != nil {
-			key = strings.TrimSpace(*input.APIKey)
-			if os.Getenv("LLM_API_KEY") != "" || c.Provider != "openai" || strings.ContainsAny(key, "\r\n") || len(key) > 8192 || s.secret == "" {
-				http.Error(w, "invalid or operator-managed API key", 400)
-				return
-			}
+			key = *input.APIKey
 			sealed = nil
 			if key != "" {
 				box, err := s.keyBox()
@@ -232,13 +226,17 @@ func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 			http.Error(w, "mail required", 400)
 			return
 		}
+		start := time.Now()
 		result, err := s.client().Classify(r.Context(), input)
 		if err != nil {
 			http.Error(w, err.Error(), 502)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
+		json.NewEncoder(w).Encode(struct {
+			llm.Result
+			Latency int64 `json:"latency_ms"`
+		}{result, time.Since(start).Milliseconds()})
 	})
 	return sdk.RequireModuleEd25519(keys, "core.llm-sorter", mux)
 }

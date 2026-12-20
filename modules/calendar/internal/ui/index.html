@@ -14,21 +14,58 @@
       <header class="row between">
         <h1>Calendar</h1>
         <div class="row">
-          <a class="button" download href="../export.ics">Download .ics</a
-          ><button class="primary" id="add" hidden>＋ Add event</button>
+          <a class="button" id="switch" href="?view=settings">Settings</a>
+          <button class="primary" id="add" hidden>＋ Create event</button>
         </div>
       </header>
       <section class="stack" id="settings" hidden>
         <div class="card stack">
-          <h2>Calendars</h2>
-          <div class="row" id="calendars"></div>
-          <div class="pair" id="stats"></div>
+          <div class="row between">
+            <h2>Manage calendars</h2>
+            <button class="primary" id="create">Create calendar</button>
+          </div>
+          <div id="calendars"></div>
+        </div>
+        <form class="card" id="import">
+          <h2>Import .ics file</h2>
+          <small
+            >Select a Google Calendar or Apple Calendar export up to 4 MiB.
+            Duplicate and invalid events are skipped. Repeating events import as
+            individual entries without recurrence rules.</small
+          >
+          <div class="pair">
+            <label>Calendar<select name="calendar_id" required></select></label>
+            <label
+              >Calendar file<input
+                type="file"
+                accept=".ics,text/calendar"
+                required
+                name="file"
+            /></label>
+          </div>
+          <div class="row">
+            <button class="primary">Import events</button
+            ><span id="report" role="status"></span>
+          </div>
+        </form>
+        <div class="card stack">
+          <h2>Export or subscribe</h2>
+          <small
+            >This feed includes all calendars and requires your signed-in
+            HomeCore session. For apps without session access, download a
+            copy.</small
+          >
+          <label>Feed URL<input id="feed" readonly /></label>
+          <div class="row">
+            <button id="copy">Copy URL</button
+            ><a id="download" class="button" download href="../export.ics"
+              >Download .ics</a
+            >
+          </div>
         </div>
         <div class="card stack">
-          <h2>ICS export</h2>
-          <small>This export requires your signed-in HomeCore session.</small>
-          <label>Feed URL<input id="feed" readonly /></label
-          ><button id="copy">Copy URL</button>
+          <h2>Calendar stats</h2>
+          <div class="row between" id="stats"></div>
         </div>
       </section>
       <section class="stack" id="schedule" hidden>
@@ -43,6 +80,12 @@
             <button>Month</button><button>Week</button><button>Agenda</button>
           </div>
         </div>
+        <div
+          class="row"
+          id="filters"
+          role="group"
+          aria-label="Filter calendars"
+        ></div>
         <div id="grid"></div>
         <div class="card stack">
           <h2 id="caption">Events</h2>
@@ -56,17 +99,23 @@
           <small>Event details</small><button data-close>Close</button>
         </div>
         <div id="info" class="stack"></div>
-        <button id="remove" class="danger">Delete event</button>
+        <div class="row">
+          <button id="edit" class="primary">Edit event</button
+          ><button id="remove" class="danger">Delete event</button>
+        </div>
       </div>
     </dialog>
     <dialog id="editor">
       <form>
         <div class="row between">
-          <h2>Add event</h2>
+          <h2 id="editor-title">Create event</h2>
           <button data-close type="button">Cancel</button>
         </div>
         <label>Title<input name="title" required autofocus /></label
         ><label>Calendar<select name="calendar_id"></select></label>
+        <label class="row"
+          ><input type="checkbox" name="all_day" />All day</label
+        >
         <div class="pair">
           <label
             >Starts<input
@@ -74,12 +123,26 @@
               type="datetime-local"
               required /></label
           ><label
-            >Ends<input name="end_iso" type="datetime-local" required
+            ><span id="ends">Ends</span
+            ><input name="end_iso" type="datetime-local" required
           /></label>
         </div>
         <label>Location<input name="location" /></label
         ><label>Notes<textarea name="description"></textarea></label
-        ><button class="primary">Create event</button>
+        ><button class="primary" id="submit-event">Create event</button>
+      </form>
+    </dialog>
+    <dialog id="calendar-editor">
+      <form>
+        <div class="row between">
+          <h2 id="calendar-title">Create calendar</h2>
+          <button data-close type="button">Cancel</button>
+        </div>
+        <label>Name<input name="name" required autofocus /></label>
+        <label
+          >Color<input name="color" type="color" value="#387858" required
+        /></label>
+        <button class="primary">Save calendar</button>
       </form>
     </dialog>
   </body>

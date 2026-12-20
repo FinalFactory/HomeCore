@@ -10,64 +10,111 @@
   </head>
   <body>
     <div role="status" id="notice" hidden></div>
-    <main class="narrow stack">
+    <main class="stack">
       <header class="row between">
-        <h1>Mail Sorter</h1>
-        <span id="state" class="badge">Checking stream…</span>
+        <div class="row">
+          <h1>Mail Sorter</h1>
+          <span class="badge" id="state">Checking stream…</span>
+        </div>
+        <div class="row metrics">
+          <strong id="active"></strong><span id="counts"></span>
+        </div>
       </header>
-      <form id="config" class="card">
-        <h2>Classification provider</h2>
-        <div class="pair">
+      <div class="workspace">
+        <form class="card" id="config">
+          <h2>Classification provider</h2>
           <label
-            >Provider<select name="provider">
-              <option value="ollama">Ollama</option>
-              <option value="openai">OpenAI</option>
+            >Provider<select name="provider" disabled>
+              <option value="ollama">Local Ollama</option>
+              <option value="openai">Cloud OpenAI-compatible</option>
             </select></label
           >
-          <label>Model<input name="model" required /></label>
-        </div>
-        <label>Provider URL<select name="endpoint" required></select></label>
-        <small
-          >Destinations are set by the server operator with OLLAMA_URL and
-          OPENAI_BASE_URL.</small
-        >
-        <div class="stack" id="cloud" hidden>
           <label
-            >API key<input
-              type="password"
-              name="key"
-              autocomplete="new-password"
+            >Endpoint URL<input
+              name="endpoint"
+              type="url"
+              required
+              spellcheck="false"
+              placeholder="http://host.docker.internal:11434"
           /></label>
-          <label class="row"
-            ><input type="checkbox" name="clear" />Remove stored key</label
+          <div class="row model">
+            <label
+              >Model<input name="model" required spellcheck="false"
+            /></label>
+            <button type="button" id="fetch" disabled>
+              Fetch Ollama models
+            </button>
+          </div>
+          <div id="models" class="row" aria-live="polite" hidden></div>
+          <div id="local" class="stack">
+            <label class="row"
+              ><input type="checkbox" name="fast" />Fast mode (disable
+              thinking)</label
+            >
+            <small
+              >Only use a trusted endpoint. Email subjects and body text are
+              sent there for classification.</small
+            >
+          </div>
+          <div id="cloud" class="stack" hidden>
+            <small
+              >Cloud credentials are bound to the server’s
+              OPENAI_BASE_URL.</small
+            >
+            <label
+              >API key<input
+                type="password"
+                name="key"
+                autocomplete="new-password"
+            /></label>
+            <label class="row"
+              ><input type="checkbox" name="clear" />Remove stored key</label
+            >
+            <label class="privacy"
+              ><input type="checkbox" name="consent" /><span
+                >I understand that email subjects and body text will be sent to
+                this external provider for classification.</span
+              ></label
+            >
+          </div>
+          <div class="row">
+            <button id="save" class="primary" disabled>Save settings</button>
+            <button type="button" id="probe" disabled>Test connection</button>
+          </div>
+          <div role="status" id="feedback"></div>
+        </form>
+        <form class="card" id="test">
+          <div class="row between">
+            <h2>Playground</h2>
+            <span class="badge">Classifier test</span>
+          </div>
+          <small
+            >Uses the saved provider. Samples stay out of activity and create no
+            approvals.</small
           >
-          <label class="privacy"
-            ><input type="checkbox" name="consent" /><span
-              >I understand that email subjects and body text will be sent to
-              this external provider for classification.</span
-            ></label
-          >
-        </div>
-        <button class="primary" disabled>Save settings</button>
-      </form>
-      <form id="test" class="card">
+          <label
+            >Subject<input
+              name="subject"
+              placeholder="Your parcel is on its way"
+          /></label>
+          <label
+            >Sample message<textarea
+              name="body"
+              required
+              placeholder="Paste a fictional message here…"
+            ></textarea>
+          </label>
+          <button disabled>Classify sample</button>
+          <div id="result" aria-live="polite"></div>
+        </form>
+      </div>
+      <section class="card stack">
         <div class="row between">
-          <h2>Test classification</h2>
-          <small id="active"></small>
+          <h2>Recent classifications</h2>
+          <small id="totals"></small>
         </div>
-        <label
-          >Subject<input name="subject" placeholder="Your parcel is on its way"
-        /></label>
-        <label
-          >Sample message<textarea
-            name="body"
-            required
-            placeholder="Use fictional text to test the saved provider."
-          ></textarea>
-        </label>
-        <button disabled>Classify sample</button>
-        <pre id="result" aria-live="polite"></pre>
-      </form>
+        <div id="recent"><p class="empty">Loading activity…</p></div>
+      </section>
     </main>
   </body>
 </html>

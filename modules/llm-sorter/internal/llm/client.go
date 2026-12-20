@@ -34,15 +34,16 @@ var validator = func() *jsonschema.Schema {
 }()
 
 type Config struct {
-	Provider     string `json:"provider"`
-	Endpoint     string `json:"endpoint"`
-	Model        string `json:"model"`
-	Acknowledged bool   `json:"privacy_warning_acknowledged"`
+	Provider        string `json:"provider"`
+	Endpoint        string `json:"endpoint"`
+	Model           string `json:"model"`
+	DisableThinking bool   `json:"disable_thinking,omitempty"`
+	Acknowledged    bool   `json:"privacy_warning_acknowledged"`
 }
 
 func (c Config) Validate() error {
 	u, err := url.Parse(c.Endpoint)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(c.Model) == "" {
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(c.Endpoint, "?#") || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(c.Model) == "" {
 		return errors.New("valid endpoint and model required")
 	}
 	switch c.Provider {
@@ -148,10 +149,13 @@ func (c Client) Classify(ctx context.Context, m Mail) (Result, error) {
 	base := strings.TrimRight(c.Config.Endpoint, "/")
 	endpoint := base + "/api/chat"
 	if c.Config.Provider == "openai" {
-		endpoint = strings.TrimSuffix(base, "/v1") + "/v1/chat/completions"
+		endpoint = c.openAIURL("/chat/completions")
 		request["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "mail", "strict": true, "schema": schema}}
 	} else {
 		request["format"] = schema
+		if c.Config.DisableThinking {
+			request["think"] = false
+		}
 	}
 	raw, err := json.Marshal(request)
 	if err != nil {
@@ -162,17 +166,11 @@ func (c Client) Classify(ctx context.Context, m Mail) (Result, error) {
 		return result, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.Config.Provider == "openai" && c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-	resp, err := transport.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
-		return result, errors.New("provider unavailable")
+		return result, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return result, fmt.Errorf("provider HTTP %d", resp.StatusCode)
-	}
 	type message struct {
 		Content string `json:"content"`
 	}
@@ -209,6 +207,25 @@ func (c Client) Classify(ctx context.Context, m Mail) (Result, error) {
 		return Result{}, ErrSchema
 	}
 	return result, nil
+}
+
+func (c Client) openAIURL(path string) string {
+	return strings.TrimSuffix(strings.TrimRight(c.Config.Endpoint, "/"), "/v1") + "/v1" + path
+}
+
+func (c Client) send(req *http.Request) (*http.Response, error) {
+	if c.Config.Provider == "openai" && c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	resp, err := transport.Do(req)
+	if err != nil {
+		return nil, errors.New("provider unavailable")
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("provider HTTP %d", resp.StatusCode)
+	}
+	return resp, nil
 }
 
 type Event struct {
