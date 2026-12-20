@@ -123,3 +123,26 @@ func TestProviderError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestThinkingMode(t *testing.T) {
+	for _, provider := range []string{"ollama", "openai"} {
+		for _, disable := range []bool{false, true} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				think, present := body["think"]
+				if present != (provider == "ollama" && disable) || (present && think != false) {
+					t.Error(provider, disable, think)
+				}
+				w.WriteHeader(503)
+			}))
+			c := Client{Config: Config{Provider: provider, Model: "test", Acknowledged: true, Endpoint: srv.URL, DisableThinking: disable}}
+			if _, err := c.Classify(t.Context(), mail); err == nil || err.Error() != "provider HTTP 503" {
+				t.Error(err)
+			}
+			srv.Close()
+		}
+	}
+}

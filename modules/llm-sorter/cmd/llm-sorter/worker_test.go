@@ -30,7 +30,11 @@ func TestSettingsBoundary(t *testing.T) {
 	}{
 		{false, `{}`, 403},
 		{true, `{"provider":"openai","model":"test"}`, 400},
-		{true, `{"provider":"ollama","model":"test","endpoint":"https://external.example.org"}`, 400},
+		{true, `{"provider":"ollama","model":"test","endpoint":"https://external.example.org?"}`, 400},
+		{true, `{"provider":"ollama","model":"test","endpoint":"https://host#fragment"}`, 400},
+		{true, `{"provider":"ollama","model":"test","endpoint":"http://user@host"}`, 400},
+		{true, `{"provider":"ollama","model":"test","endpoint":"file:///tmp/"}`, 400},
+		{true, `{"provider":"ollama","model":"test","endpoint":"http://:11434"}`, 400},
 		{true, `{"provider":"openai","model":"test","endpoint":"https://external.example.org","privacy_warning_acknowledged":true}`, 400},
 	} {
 		r := httptest.NewRequest("PUT", "/config", strings.NewReader(tc.body))
@@ -185,6 +189,26 @@ func TestSettingsPersistence(t *testing.T) {
 	if _, err := box.Open(nil, nil, saved.SealedKey, []byte("https://other.example")); err == nil {
 		t.Fatal("key not scoped to provider")
 	}
+	changed := service{db: db, secret: s.secret, cloud: "https://other.example", local: "http://ollama:11434"}
+	if err := changed.loadSettings(ctx); err != nil || changed.apiKey != "" || changed.config.Provider != "ollama" {
+		t.Fatal(err)
+	}
+	var hasKey bool
+	if err := db.QueryRow(ctx, "SELECT config ? 'sealed_key' FROM sorter_settings").Scan(&hasKey); err != nil || hasKey {
+		t.Fatal("retained key after destination change", err)
+	}
+	r = httptest.NewRequest("PUT", "/config", strings.NewReader(`{"provider":"ollama","model":"qwen3.5:4b","endpoint":"http://192.168.1.10:11434"}`))
+	signRequest(r, true)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 || s.client().Config.Endpoint != "http://192.168.1.10:11434" {
+		t.Fatal(w.Code, w.Body)
+	}
+	// Run the actual history migration in the connection's temporary schema.
+	if _, err := db.Exec(ctx, `SET search_path TO pg_temp`); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("History", func(t *testing.T) { checkHistory(t, ctx, db) })
 }
 
 var testPub, testPriv = sdk.DeriveTokenKeyPair([]byte("test only"))
