@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"log"
@@ -71,6 +72,9 @@ func admin(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func internalError(w http.ResponseWriter, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	log.Printf("core request failed: %v", err)
 	writeErr(w, 500, "internal server error")
 }

@@ -95,6 +95,8 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("PUT /api/skins/active", s.handleActiveSkin)
 	authed.HandleFunc("GET /api/modules", s.handleListModules)
 	authed.HandleFunc("POST /api/modules/register", admin(s.handleRegisterModule))
+	authed.HandleFunc("POST /api/modules/check-updates", admin(s.handleCheckModuleUpdates))
+	authed.HandleFunc("POST /api/modules/update-all", admin(s.handleUpdateAllModules))
 	authed.HandleFunc("POST /api/modules/{id}/approve", admin(s.handleApproveModule))
 	authed.HandleFunc("POST /api/modules/{id}/install", admin(s.handleInstallModule))
 	authed.HandleFunc("POST /api/modules/{id}/start", admin(s.handleStartModule))
@@ -252,6 +254,7 @@ func (s *Server) handleUIManifest(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	s.writeActive(w, r, map[string]any{
 		"app_name":          "HomeCore",
 		"docker_available":  s.modMgr.DockerAvailable(),
@@ -399,6 +402,47 @@ func (s *Server) handleUpdateModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleCheckModuleUpdates(w http.ResponseWriter, r *http.Request) {
+	report, err := s.modMgr.CheckModuleUpdates(r.Context())
+	if err != nil {
+		writeModuleLifecycleErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *Server) handleUpdateAllModules(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ModuleIDs []string `json:"module_ids"`
+		Force     bool     `json:"force"`
+	}
+	if r.ContentLength != 0 {
+		if err := sdk.DecodeJSON(w, r, apiLimit, &req); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+	}
+	results, err := s.modMgr.UpdateAllModules(r.Context(), req.ModuleIDs, req.Force)
+	if err != nil {
+		writeModuleLifecycleErr(w, err)
+		return
+	}
+	updatedCount := 0
+	failedCount := 0
+	for _, res := range results {
+		if res.Updated {
+			updatedCount++
+		} else if res.Error != "" {
+			failedCount++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"updated": updatedCount,
+		"failed":  failedCount,
+		"results": results,
+	})
 }
 
 func (s *Server) handleUninstallModule(w http.ResponseWriter, r *http.Request) {

@@ -1,4 +1,4 @@
-# HomeCore (`v0.1.0-rc.6`)
+# HomeCore (`v0.1.1`)
 
 A fast, slim, self-hosted **modular personal digital home**—the process-isolated, security-hardened alternative to Nextcloud.
 

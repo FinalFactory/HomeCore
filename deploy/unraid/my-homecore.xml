@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>HomeCore</Name>
-  <Repository>ghcr.io/finalfactory/homecore-core:v0.1.0-rc.6</Repository>
+  <Repository>ghcr.io/finalfactory/homecore-core:latest</Repository>
   <Registry>https://github.com/FinalFactory/HomeCore/pkgs/container/homecore-core</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>

@@ -139,6 +139,27 @@ func manifestDigest(raw, endpoint string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(raw+"\x00"+endpoint)))
 }
 
+func runtimeRequiresApproval(old, next sdk.RuntimeConfig, builtin bool) bool {
+	if old == next {
+		return false
+	}
+	if !builtin {
+		return true
+	}
+	// Built-in core.* upgrades that only change the image tag on the same repository
+	// keep the module active so the operator can check/apply updates without lockout.
+	oldRepo, _, err1 := splitImageRef(old.Image)
+	nextRepo, _, err2 := splitImageRef(next.Image)
+	if err1 != nil || err2 != nil || oldRepo != nextRepo {
+		return true
+	}
+	oldCmp := old
+	nextCmp := next
+	oldCmp.Image = oldRepo
+	nextCmp.Image = nextRepo
+	return oldCmp != nextCmp
+}
+
 func endpointFor(parsed *sdk.Manifest, override string, local bool) (string, error) {
 	if !local && strings.HasPrefix(parsed.ID, "core.") {
 		return "", fmt.Errorf("%w: reserved namespace", ErrInvalid)
@@ -193,7 +214,7 @@ func (m *Manager) RegisterManifest(ctx context.Context, rawYAML []byte, override
 		switch {
 		case status == "available" && local && strings.HasPrefix(parsed.ID, "core."):
 			// Keep catalog entries installable across restarts and manifest changes.
-		case oldEndpoint != endpoint || old.Runtime != parsed.Runtime:
+		case oldEndpoint != endpoint || runtimeRequiresApproval(old.Runtime, parsed.Runtime, local && strings.HasPrefix(parsed.ID, "core.")):
 			status = "pending_approval"
 		case local && strings.HasPrefix(parsed.ID, "core.") && tag.RowsAffected() == 1:
 			status = m.initialBuiltinStatus(ctx, parsed, endpoint)

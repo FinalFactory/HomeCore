@@ -138,8 +138,20 @@ export function ModuleIcon({ name }: { name?: string }) {
   return <Icon />;
 }
 
-export function Badge({ tone: t = 'positive', children }: { tone?: Tone | 'accent'; children: ReactNode }) {
-  return <span className={'chip tone-' + t}>{children}</span>;
+export function Badge({
+  tone: t = 'positive',
+  title,
+  children,
+}: {
+  tone?: Tone | 'accent';
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className={'chip tone-' + t} title={title}>
+      {children}
+    </span>
+  );
 }
 
 const noticeIcon = { positive: Check, info: Info, warning: TriangleAlert, danger: CircleAlert, neutral: Info };

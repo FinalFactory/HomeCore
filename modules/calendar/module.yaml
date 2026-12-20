@@ -1,9 +1,9 @@
 id: core.calendar
 name: Calendar
-version: 0.1.0
+version: 0.1.1
 runtime:
   type: container
-  image: ghcr.io/finalfactory/homecore-calendar:v0.1.0-rc.6
+  image: ghcr.io/finalfactory/homecore-calendar:latest
   endpoint: http://calendar:8082
   port: 8082
   health_path: /healthz

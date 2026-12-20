@@ -63,6 +63,31 @@ export interface ModuleContainer {
   status: string;
 }
 
+export interface ModuleUpdateStatus {
+  module_id: string;
+  name: string;
+  current_image: string;
+  target_image: string;
+  current_digest?: string;
+  remote_digest?: string;
+  update_available: boolean;
+  error?: string;
+}
+
+export interface UpdateCheckReport {
+  checked_at: string;
+  updates_available: number;
+  results: ModuleUpdateStatus[];
+}
+
+export interface ModuleUpdateResult {
+  module_id: string;
+  name: string;
+  updated: boolean;
+  module?: ModuleRecord;
+  error?: string;
+}
+
 export interface EgressRule {
   description: string;
   ports?: number[];
@@ -236,6 +261,12 @@ export const api = {
   restartModule: (id: string) => req<ModuleRecord>(moduleUrl(id, 'restart'), post()),
   updateModule: (id: string, image?: string) =>
     req<ModuleRecord>(moduleUrl(id, 'update'), post(image ? { image } : {})),
+  checkModuleUpdates: () => req<UpdateCheckReport>('/api/modules/check-updates', post()),
+  updateAllModules: (module_ids?: string[], force = false) =>
+    req<{ updated: number; failed: number; results: ModuleUpdateResult[] }>(
+      '/api/modules/update-all',
+      post({ ...(module_ids?.length ? { module_ids } : {}), force }),
+    ),
   uninstallModule: (id: string, purgeData = false) =>
     req<ModuleRecord>(moduleUrl(id, 'container') + (purgeData ? '?purge_data=true' : ''), { method: 'DELETE' }),
 

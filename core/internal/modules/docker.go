@@ -231,9 +231,11 @@ func (c *SiblingContainer) Summary() *ContainerSummary {
 }
 
 type containerInspect struct {
-	ID              string `json:"Id"`
-	Name            string `json:"Name"`
-	Config          struct {
+	ID     string `json:"Id"`
+	Name   string `json:"Name"`
+	Image  string `json:"Image"`
+	Config struct {
+		Image  string            `json:"Image"`
 		Labels map[string]string `json:"Labels"`
 		Env    []string          `json:"Env"`
 	} `json:"Config"`
@@ -346,6 +348,52 @@ func (d *DockerClient) ImageExists(ctx context.Context, image string) bool {
 	}
 	_, err := d.doJSON(ctx, http.MethodGet, "/images/"+url.PathEscape(image)+"/json", nil, nil)
 	return err == nil
+}
+
+func (d *DockerClient) ImageRepoDigests(ctx context.Context, imageID string) ([]string, error) {
+	if !d.Available() {
+		return nil, fmt.Errorf("docker engine unavailable: %s", d.Error())
+	}
+	if strings.TrimSpace(imageID) == "" {
+		return nil, nil
+	}
+	var info struct {
+		RepoDigests []string `json:"RepoDigests"`
+	}
+	if _, err := d.doJSON(ctx, http.MethodGet, "/images/"+url.PathEscape(imageID)+"/json", nil, &info); err != nil {
+		return nil, err
+	}
+	return info.RepoDigests, nil
+}
+
+func (d *DockerClient) RemoteImageDigest(ctx context.Context, image string) (string, error) {
+	if !d.Available() {
+		return "", fmt.Errorf("docker engine unavailable: %s", d.Error())
+	}
+	repo, tag, err := splitImageRef(image)
+	if err != nil {
+		return "", err
+	}
+	ref := repo + ":" + tag
+	if strings.HasPrefix(tag, "sha256:") {
+		ref = repo + "@" + tag
+	}
+	parts := strings.Split(ref, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	var dist struct {
+		Descriptor struct {
+			Digest string `json:"digest"`
+		} `json:"Descriptor"`
+	}
+	if _, err := d.doJSON(ctx, http.MethodGet, "/distribution/"+strings.Join(parts, "/")+"/json", nil, &dist); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(dist.Descriptor.Digest) == "" {
+		return "", fmt.Errorf("registry returned no digest for %s", image)
+	}
+	return strings.TrimSpace(dist.Descriptor.Digest), nil
 }
 
 func splitImageRef(image string) (repo, tag string, err error) {

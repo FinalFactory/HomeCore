@@ -1,9 +1,9 @@
 id: core.tailscale
 name: Tailscale
-version: 0.1.0
+version: 0.1.1
 runtime:
   type: container
-  image: ghcr.io/finalfactory/homecore-tailscale:v0.1.0-rc.6
+  image: ghcr.io/finalfactory/homecore-tailscale:latest
   endpoint: http://tailscale:8084
   port: 8084
   health_path: /healthz

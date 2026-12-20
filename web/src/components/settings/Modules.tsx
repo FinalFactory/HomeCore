@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { api, type ModuleRecord, type NavEntry } from '../../api';
+import { api, type ModuleRecord, type ModuleUpdateStatus, type NavEntry } from '../../api';
 import {
   egressLabel,
   egressSummary,
@@ -50,16 +50,95 @@ const installable = (m: ModuleRecord, docker?: boolean) => !!docker && isContain
 export function ModulesSection({ modules, nav, dockerAvailable, dockerError, refresh, navigate }: Props) {
   const [open, setOpen] = useState<Open>();
   const [working, setWorking] = useState('');
+  const [updateMap, setUpdateMap] = useState<Record<string, ModuleUpdateStatus>>({});
+  const [checkedAt, setCheckedAt] = useState<string>('');
+  const [updateNote, setUpdateNote] = useState<{ tone: 'info' | 'positive' | 'warning'; text: string }>();
   const { run, busy, error } = useAction();
   const { installed, catalog } = partitionModules(modules);
   const entries = frameable(nav);
   const close = () => setOpen(undefined);
+
+  const managedInstalled = installed.filter((m) => !!dockerAvailable && isContainer(m) && !!m.container);
+  const updatableIds = managedInstalled.filter((m) => updateMap[m.id]?.update_available).map((m) => m.id);
 
   const act = (m: ModuleRecord, label: string, work: () => Promise<unknown>) =>
     run(async () => {
       setWorking(m.id + ':' + label);
       try {
         await work();
+        if (label === 'update') {
+          setUpdateMap((prev) =>
+            prev[m.id] ? { ...prev, [m.id]: { ...prev[m.id], update_available: false, error: undefined } } : prev,
+          );
+        }
+        refresh();
+      } finally {
+        setWorking('');
+      }
+    });
+
+  const checkAllUpdates = () =>
+    run(async () => {
+      setWorking('all:check');
+      setUpdateNote(undefined);
+      try {
+        const report = await api.checkModuleUpdates();
+        const next: Record<string, ModuleUpdateStatus> = {};
+        for (const item of report.results) next[item.module_id] = item;
+        setUpdateMap(next);
+        setCheckedAt(report.checked_at);
+        const failed = report.results.filter((r) => r.error).length;
+        if (report.updates_available > 0) {
+          setUpdateNote({
+            tone: 'info',
+            text: `${report.updates_available} module ${report.updates_available === 1 ? 'update' : 'updates'} available.`,
+          });
+        } else if (failed > 0) {
+          setUpdateNote({
+            tone: 'warning',
+            text: `Checked ${report.results.length} module${report.results.length === 1 ? '' : 's'}; ${failed} could not reach the registry.`,
+          });
+        } else {
+          setUpdateNote({
+            tone: 'positive',
+            text: `All ${report.results.length} installed module${report.results.length === 1 ? '' : 's'} are up to date.`,
+          });
+        }
+      } finally {
+        setWorking('');
+      }
+    });
+
+  const updateAll = () =>
+    run(async () => {
+      setWorking('all:update');
+      setUpdateNote(undefined);
+      try {
+        const res = await api.updateAllModules(updatableIds.length ? updatableIds : undefined, false);
+        setUpdateMap((prev) => {
+          const next = { ...prev };
+          for (const item of res.results) {
+            if (item.updated && next[item.module_id]) {
+              next[item.module_id] = { ...next[item.module_id], update_available: false, error: undefined };
+            } else if (item.error && next[item.module_id]) {
+              next[item.module_id] = { ...next[item.module_id], error: item.error };
+            }
+          }
+          return next;
+        });
+        if (res.failed > 0) {
+          setUpdateNote({
+            tone: 'warning',
+            text: `Updated ${res.updated} module${res.updated === 1 ? '' : 's'}; ${res.failed} failed.`,
+          });
+        } else if (res.updated > 0) {
+          setUpdateNote({
+            tone: 'positive',
+            text: `Updated ${res.updated} module${res.updated === 1 ? '' : 's'} cleanly.`,
+          });
+        } else {
+          setUpdateNote({ tone: 'positive', text: 'All modules are already up to date.' });
+        }
         refresh();
       } finally {
         setWorking('');
@@ -84,11 +163,31 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
         <div className="sectionHead">
           <h2 id="installed-heading">Installed</h2>
           <span className="count">{installed.length}</span>
-          <button className="act-secondary end" onClick={() => setOpen({ kind: 'register' })}>
-            <Plus />
-            Register custom module
-          </button>
+          <div className="tools end">
+            {managedInstalled.length > 0 && (
+              <button className="act-secondary" disabled={busy} onClick={checkAllUpdates}>
+                <RefreshCw />
+                {working === 'all:check' ? 'Checking…' : 'Check for updates'}
+              </button>
+            )}
+            {updatableIds.length > 0 && (
+              <button className="act-primary" disabled={busy} onClick={updateAll}>
+                <Download />
+                {working === 'all:update' ? 'Updating…' : `Update all (${updatableIds.length})`}
+              </button>
+            )}
+            <button className="act-secondary" onClick={() => setOpen({ kind: 'register' })}>
+              <Plus />
+              Register custom module
+            </button>
+          </div>
         </div>
+        {updateNote && (
+          <Notice tone={updateNote.tone}>
+            {updateNote.text}
+            {checkedAt ? ` Checked ${new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : ''}
+          </Notice>
+        )}
         {!installed.length && (
           <div className="card quiet tall">
             <Download />
@@ -102,6 +201,7 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
             const target = entry && m.healthy && m.status === 'active' ? modulePath(entry.path, m.id) : undefined;
             const running = m.container?.state === 'running';
             const managed = !!dockerAvailable && isContainer(m) && !!m.container;
+            const upd = updateMap[m.id];
             const pending = (label: string) => working === m.id + ':' + label;
             return (
               <article key={m.id} className="card moduleRow">
@@ -116,6 +216,13 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                       <i className="dot" />
                       {state.label}
                     </Badge>
+                    {upd?.update_available && <Badge tone="info">Update available</Badge>}
+                    {upd && !upd.update_available && !upd.error && <Badge tone="positive">Up to date</Badge>}
+                    {upd?.error && (
+                      <Badge tone="warning" title={upd.error}>
+                        Check failed
+                      </Badge>
+                    )}
                   </div>
                   <small>
                     <code>{m.id}</code>
@@ -149,7 +256,11 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                     </button>
                   )}
                   {managed && (
-                    <button className="act-secondary sm" disabled={busy} onClick={() => act(m, 'update', () => api.updateModule(m.id))}>
+                    <button
+                      className={upd?.update_available ? 'act-primary sm' : 'act-secondary sm'}
+                      disabled={busy}
+                      onClick={() => act(m, 'update', () => api.updateModule(m.id))}
+                    >
                       <RefreshCw />
                       {pending('update') ? 'Updating…' : 'Update'}
                     </button>

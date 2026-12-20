@@ -1,11 +1,11 @@
 id: core.mail
 name: Mail Hub
-version: 0.1.0
+version: 0.1.1
 description: Unified multi-account IMAP IDLE + direct SMTP mail module with PostgreSQL pg_trgm substring search and Tier-1 rules.
 
 runtime:
   type: container
-  image: ghcr.io/finalfactory/homecore-mail:v0.1.0-rc.6
+  image: ghcr.io/finalfactory/homecore-mail:latest
   endpoint: http://mail:8081
   port: 8081
   health_path: /healthz
