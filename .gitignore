@@ -12,6 +12,7 @@ web/dist/
 # Environment & local data
 .env
 deploy/.env
+deploy/docker-compose.private.yml
 data/
 *.db
 *.sqlite

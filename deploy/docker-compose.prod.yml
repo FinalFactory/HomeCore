@@ -1,0 +1,174 @@
+# Production pull-only Compose stack (no building on Unraid / root server).
+# Works identically with public GHCR (ghcr.io/<owner>) OR private Forgejo registry.
+#
+# Usage:
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env pull
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d
+#
+# With personal/private overrides (gitignored):
+#   docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.private.yml --env-file deploy/.env up -d
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: homecore
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: homecore
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U homecore"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - homecore-net
+
+  core:
+    image: ${HOMECORE_REGISTRY:?}/homecore-core:${HOMECORE_TAG:-v0.1.0-rc.1}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${HOMECORE_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    environment:
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
+      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY:?}
+      HOMECORE_INTERNAL_SECRET: ${HOMECORE_INTERNAL_SECRET:?}
+      HOMECORE_ALLOWED_ORIGINS: ${HOMECORE_ALLOWED_ORIGINS:-}
+      HOMECORE_TRUSTED_PROXIES: ${HOMECORE_TRUSTED_PROXIES:-}
+      HOMECORE_MAIL_URL: http://mail:8081
+    volumes:
+      - nats_data:/data/nats
+    networks:
+      - homecore-net
+
+  mail:
+    image: ${HOMECORE_REGISTRY:?}/homecore-mail:${HOMECORE_TAG:-v0.1.0-rc.1}
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: "core.mail"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    environment:
+      CORE_URL: http://core:8080
+      MAIL_INITIAL_SYNC_DAYS: ${MAIL_INITIAL_SYNC_DAYS:-30}
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
+      NATS_URL: nats://core:4222
+      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY:?}
+    volumes:
+      - mail_blobs:/data/mail-blobs
+    networks:
+      - homecore-net
+
+  calendar:
+    image: ${HOMECORE_REGISTRY:?}/homecore-calendar:${HOMECORE_TAG:-v0.1.0-rc.1}
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: "core.calendar"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    environment:
+      CORE_URL: http://core:8080
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
+      NATS_URL: nats://core:4222
+    networks:
+      - homecore-net
+
+  llm-sorter:
+    image: ${HOMECORE_REGISTRY:?}/homecore-llm-sorter:${HOMECORE_TAG:-v0.1.0-rc.1}
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: "core.llm-sorter"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+      mail:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    environment:
+      CORE_URL: http://core:8080
+      HOMECORE_INTERNAL_SECRET: ${HOMECORE_INTERNAL_SECRET:?}
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
+      NATS_URL: nats://core:4222
+      MAIL_URL: http://mail:8081
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    networks:
+      - homecore-net
+
+  tailscale:
+    profiles: [tailscale]
+    image: ${HOMECORE_REGISTRY:?}/homecore-tailscale:${HOMECORE_TAG:-v0.1.0-rc.1}
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: "core.tailscale"
+    depends_on:
+      core:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8084/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    environment:
+      CORE_URL: http://core:8080
+      TAILSCALE_AUTH_KEY: ${TAILSCALE_AUTH_KEY:-}
+      TS_STATE_DIR: /data/tailscale
+    volumes:
+      - ts_state:/data/tailscale
+    networks:
+      - homecore-net
+
+volumes:
+  ts_state:
+  pg_data:
+  nats_data:
+  mail_blobs:
+
+networks:
+  homecore-net:
+    driver: bridge

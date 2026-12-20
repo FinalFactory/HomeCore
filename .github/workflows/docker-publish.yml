@@ -1,0 +1,70 @@
+name: Publish Docker images
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image tag to publish (defaults to ref name)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core
+            dockerfile: core/Dockerfile
+          - name: mail
+            dockerfile: modules/mail/Dockerfile
+          - name: calendar
+            dockerfile: modules/calendar/Dockerfile
+          - name: llm-sorter
+            dockerfile: modules/llm-sorter/Dockerfile
+          - name: tailscale
+            dockerfile: modules/tailscale/Dockerfile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Build and push ${{ matrix.name }} image
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          image="ghcr.io/${owner}/homecore-${{ matrix.name }}"
+
+          tags=("--tag" "${image}:${tag}")
+          # Also move :latest only for stable release tags (e.g. v1.0.0, not v0.1.0-rc.1)
+          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            tags+=("--tag" "${image}:latest")
+          fi
+
+          docker buildx create --use --name homecore-builder 2>/dev/null || docker buildx use homecore-builder
+          docker buildx build \
+            --platform linux/amd64 \
+            --file "${{ matrix.dockerfile }}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${tag}" \
+            "${tags[@]}" \
+            --push \
+            .

@@ -1,0 +1,21 @@
+# Copy to deploy/docker-compose.private.yml (gitignored — NEVER pushed to public GitHub).
+# Use this file to bind Unraid appdata paths, private domains, or private modules
+# (like ZeroAggro or Hausbuch) on top of docker-compose.prod.yml.
+#
+# Run:
+#   docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.private.yml --env-file deploy/.env up -d
+
+services:
+  postgres:
+    volumes:
+      - /mnt/user/appdata/homecore/postgres:/var/lib/postgresql/data
+  core:
+    volumes:
+      - /mnt/user/appdata/homecore/nats:/data/nats
+  mail:
+    volumes:
+      - /mnt/user/appdata/homecore/mail-blobs:/data/mail-blobs
+  llm-sorter:
+    environment:
+      # Point to your Unraid Ollama container (on the RTX 3070 Ti)
+      OLLAMA_URL: http://192.168.1.10:11434
