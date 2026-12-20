@@ -49,7 +49,19 @@ func proxyError(w http.ResponseWriter, status int, message string) {
 	_, _ = w.Write(body)
 }
 
-func sanitizeResponse(resp *http.Response) error {
+// IsUIPath identifies the only proxy namespace allowed to execute framed scripts.
+func IsUIPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/m/")
+	id, sub, _ := strings.Cut(rest, "/")
+	return ok && id != "" && (sub == "ui" || strings.HasPrefix(sub, "ui/"))
+}
+
+func SetUIHeaders(h http.Header) {
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'")
+}
+
+func sanitizeResponse(resp *http.Response, ui bool) error {
 	for key := range resp.Header {
 		if strings.HasPrefix(strings.ToLower(key), "access-control-") {
 			delete(resp.Header, key)
@@ -58,6 +70,11 @@ func sanitizeResponse(resp *http.Response) error {
 	resp.Header.Del("Set-Cookie")
 	resp.Trailer = nil
 	resp.Header.Set("X-Content-Type-Options", "nosniff")
+	resp.Header.Del("X-Frame-Options")
+	if ui {
+		SetUIHeaders(resp.Header)
+		return nil
+	}
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || !(media == "application/json" || (strings.HasPrefix(media, "application/") && strings.HasSuffix(media, "+json"))) {
 		resp.Header.Set("Content-Security-Policy", "sandbox")
@@ -108,7 +125,15 @@ func (m *Manager) ProxyHandler() http.Handler {
 				}
 				req.Header.Set(sdk.HeaderModuleToken, token)
 			},
-			ModifyResponse: sanitizeResponse,
+			ModifyResponse: func(resp *http.Response) error {
+				ui := IsUIPath(r.URL.Path)
+				if ui {
+					// ReverseProxy appends upstream headers to those from protect.
+					w.Header().Del("Content-Security-Policy")
+					w.Header().Del("X-Frame-Options")
+				}
+				return sanitizeResponse(resp, ui)
+			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 				log.Printf("proxy to %s: %v", id, err)
 				proxyError(w, 502, "module "+id+" unreachable")

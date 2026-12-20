@@ -252,22 +252,9 @@ func (m *Manager) InstallModule(ctx context.Context, id string, req InstallOptio
 		return nil, ErrNotContainer
 	}
 
-	if rec.Status == "pending_approval" {
-		if m.db != nil {
-			var err error
-			rec, err = m.ApproveModule(ctx, id, req.ManifestSHA256)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			if req.ManifestSHA256 != nil && *req.ManifestSHA256 != rec.ManifestSHA256 {
-				return nil, ErrChanged
-			}
-			_ = m.setModuleStatus(ctx, id, "active", "")
-			rec = m.Get(id)
-		}
+	if req.ManifestSHA256 != nil && *req.ManifestSHA256 != rec.ManifestSHA256 {
+		return nil, ErrChanged
 	}
-
 	image, err := m.resolveModuleImage(rec, req.Image)
 	if err != nil {
 		return nil, err
@@ -302,13 +289,24 @@ func (m *Manager) InstallModule(ctx context.Context, id string, req InstallOptio
 	}
 
 	endpoint := fmt.Sprintf("http://%s:%d", alias, rec.Manifest.Runtime.Port)
-	if err := m.setModuleStatus(ctx, rec.ID, "active", endpoint); err != nil {
-		return nil, err
-	}
+	// Keep failed installs in the catalog. Only grant capabilities once Docker
+	// succeeds, and only for the manifest used to construct this container.
 	if m.db != nil {
-		if _, err := m.refresh(ctx, rec.ID); err != nil {
+		if _, err := m.activateModule(ctx, id, &rec.ManifestSHA256, endpoint); err != nil {
 			return nil, err
 		}
+	} else {
+		m.mu.Lock()
+		current := m.cache[id]
+		if current == nil || current.ManifestSHA256 != rec.ManifestSHA256 {
+			m.mu.Unlock()
+			return nil, ErrChanged
+		}
+		current.Status = "active"
+		current.Endpoint = endpoint
+		current.ApprovedPermissions = current.Manifest.Permissions
+		current.PendingPermissions = nil
+		m.mu.Unlock()
 	}
 	return m.syncContainerState(ctx, rec.ID), nil
 }
@@ -429,13 +427,21 @@ func (m *Manager) UninstallModule(ctx context.Context, id string, purgeData bool
 	if rec == nil {
 		return nil, ErrNotFound
 	}
-	if existing, err := m.docker.FindModuleContainer(ctx, id); err == nil && existing != nil {
+	existing, err := m.docker.FindModuleContainer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
 		_ = m.docker.StopContainer(ctx, existing.ID, id)
 		if err := m.docker.RemoveContainer(ctx, existing.ID, id, purgeData); err != nil {
 			return nil, err
 		}
 	}
-	if err := m.setModuleStatus(ctx, id, "disabled", ""); err != nil {
+	status := "disabled"
+	if strings.HasPrefix(id, "core.") {
+		status = "available"
+	}
+	if err := m.setModuleStatus(ctx, id, status, ""); err != nil {
 		return nil, err
 	}
 	if m.db != nil {

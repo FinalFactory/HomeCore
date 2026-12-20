@@ -266,7 +266,7 @@ func TestSiblingModuleLifecycleAndSecurity(t *testing.T) {
 		ID:      "core.mail",
 		Name:    "Mail Hub",
 		Version: "0.1.0",
-		Status:  "active",
+		Status:  "available",
 		Manifest: sdk.Manifest{
 			ID:      "core.mail",
 			Name:    "Mail Hub",
@@ -322,6 +322,9 @@ func TestSiblingModuleLifecycleAndSecurity(t *testing.T) {
 	}
 
 	// 2. Install core.mail — verify registry rewrite, core network attach, extra proxynet, master key, and security opts
+	if _, err := mgr.InstallModule(t.Context(), "core.mail", InstallOptions{Image: "invalid image"}); err == nil || mgr.Get("core.mail").Status != "available" {
+		t.Fatal("failed install changed catalog status")
+	}
 	rec, err := mgr.InstallModule(t.Context(), "core.mail", InstallOptions{})
 	if err != nil {
 		t.Fatalf("install core.mail: %v", err)
@@ -410,7 +413,7 @@ func TestSiblingModuleLifecycleAndSecurity(t *testing.T) {
 		t.Fatalf("restart failed: %v", err)
 	}
 	uninstalled, err := mgr.UninstallModule(t.Context(), "core.mail", false)
-	if err != nil || uninstalled.Status != "disabled" || uninstalled.Container != nil {
+	if err != nil || uninstalled.Status != "available" || uninstalled.Container != nil {
 		t.Fatalf("uninstall failed: rec=%+v err=%v", uninstalled, err)
 	}
 }

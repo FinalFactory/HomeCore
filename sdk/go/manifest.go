@@ -80,8 +80,16 @@ type SearchConfig struct {
 	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
 }
 
+type WidgetConfig struct {
+	Enabled  bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
+	Title    string `yaml:"title,omitempty" json:"title,omitempty"`
+}
+
 type UIConfig struct {
-	NavItems []NavItem `yaml:"nav_items,omitempty" json:"nav_items,omitempty"`
+	SettingsPath string        `yaml:"settings_path,omitempty" json:"settings_path,omitempty"`
+	Widget       *WidgetConfig `yaml:"widget,omitempty" json:"widget,omitempty"`
+	NavItems     []NavItem     `yaml:"nav_items,omitempty" json:"nav_items,omitempty"`
 }
 
 type NavItem struct {
@@ -120,6 +128,9 @@ func ParseManifest(data []byte) (*Manifest, error) {
 	var m Manifest
 	if err := yaml.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parse manifest yaml: %w", err)
+	}
+	if widget := m.UI.Widget; widget != nil && widget.Endpoint == "" {
+		widget.Endpoint = "/widget"
 	}
 	if m.Runtime.HealthPath == "" {
 		m.Runtime.HealthPath = "/healthz"

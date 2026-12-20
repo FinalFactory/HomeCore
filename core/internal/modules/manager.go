@@ -32,7 +32,7 @@ type ModuleRecord struct {
 	Manifest            sdk.Manifest        `json:"manifest"`
 	ApprovedPermissions sdk.Permissions     `json:"approved_permissions"`
 	PendingPermissions  *sdk.PermissionDiff `json:"pending_permissions,omitempty"`
-	Status              string              `json:"status"` // active | pending_approval | disabled
+	Status              string              `json:"status"` // available | active | pending_approval | disabled
 	Endpoint            string              `json:"endpoint"`
 	Healthy             bool                `json:"healthy"`
 	Container           *ContainerSummary   `json:"container,omitempty"`
@@ -191,17 +191,19 @@ func (m *Manager) RegisterManifest(ctx context.Context, rawYAML []byte, override
 		}
 		diff := sdk.DiffPermissions(approved, parsed.Permissions)
 		switch {
+		case status == "available" && local && strings.HasPrefix(parsed.ID, "core."):
+			// Keep catalog entries installable across restarts and manifest changes.
 		case oldEndpoint != endpoint || old.Runtime != parsed.Runtime:
 			status = "pending_approval"
 		case local && strings.HasPrefix(parsed.ID, "core.") && tag.RowsAffected() == 1:
-			status = "active"
+			status = m.initialBuiltinStatus(ctx, parsed, endpoint)
 		case diff.RequiresApproval():
 			status = "pending_approval"
 		}
 		var pending *sdk.PermissionDiff
 		if status == "active" {
 			approved = parsed.Permissions
-		} else if diff.RequiresApproval() {
+		} else if status == "pending_approval" && diff.RequiresApproval() {
 			pending = &diff
 		}
 		_, err = tx.Exec(ctx, `UPDATE modules SET
@@ -217,6 +219,10 @@ func (m *Manager) RegisterManifest(ctx context.Context, rawYAML []byte, override
 }
 
 func (m *Manager) ApproveModule(ctx context.Context, id string, expected *string) (*ModuleRecord, error) {
+	return m.activateModule(ctx, id, expected, "")
+}
+
+func (m *Manager) activateModule(ctx context.Context, id string, expected *string, installedEndpoint string) (*ModuleRecord, error) {
 	err := pgx.BeginFunc(ctx, m.db, func(tx pgx.Tx) error {
 		var raw, endpoint string
 		err := tx.QueryRow(ctx, `SELECT manifest_yaml,endpoint FROM modules WHERE id=$1 FOR UPDATE`, id).Scan(&raw, &endpoint)
@@ -234,7 +240,7 @@ func (m *Manager) ApproveModule(ctx context.Context, id string, expected *string
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE modules SET approved_permissions = $1, pending_permissions = NULL,
-            status = 'active', updated_at = NOW() WHERE id = $2`, parsed.Permissions, id)
+            status = 'active', endpoint=COALESCE(NULLIF($3,''),endpoint), updated_at = NOW() WHERE id = $2`, parsed.Permissions, id, installedEndpoint)
 		return err
 	})
 	if err != nil {
@@ -391,4 +397,20 @@ func (m *Manager) checkHealth(ctx context.Context, rec *ModuleRecord) bool {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+
+func (m *Manager) initialBuiltinStatus(ctx context.Context, manifest *sdk.Manifest, endpoint string) string {
+	if !m.docker.Available() {
+		return "active"
+	}
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	c, _ := m.docker.FindModuleContainer(probe, manifest.ID)
+	if c != nil && c.State == "running" {
+		return "active"
+	}
+	if m.checkHealth(probe, &ModuleRecord{Manifest: *manifest, Endpoint: endpoint, Status: "active"}) {
+		return "active"
+	}
+	return "available"
 }

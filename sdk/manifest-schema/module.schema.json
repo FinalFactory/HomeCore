@@ -121,6 +121,15 @@
     "ui": {
       "type": "object",
       "properties": {
+        "settings_path": { "type": "string" },
+        "widget": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "endpoint": { "type": "string", "default": "/widget" },
+            "title": { "type": "string" }
+          }
+        },
         "nav_items": {
           "type": "array",
           "items": {

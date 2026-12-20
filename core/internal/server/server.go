@@ -88,6 +88,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("GET /api/users", admin(s.handleListUsers))
 	authed.HandleFunc("POST /api/users", admin(s.handleCreateUser))
 	authed.HandleFunc("DELETE /api/users/{id}", admin(s.handleDeleteUser))
+	authed.HandleFunc("GET /api/dashboard/widgets", s.handleDashboardWidgets)
 	authed.HandleFunc("GET /api/ui/manifest", s.handleUIManifest)
 	authed.HandleFunc("GET /api/skins", s.handleSkins)
 	authed.HandleFunc("POST /api/skins", admin(s.handleInstallSkin))
@@ -216,10 +217,25 @@ func (s *Server) handleUIManifest(w http.ResponseWriter, r *http.Request) {
 		MobileMode string `json:"mobile_mode"`
 		Healthy    bool   `json:"healthy"`
 	}
+	type settingsSection struct {
+		ModuleID string `json:"module_id"`
+		Label    string `json:"label"`
+		Icon     string `json:"icon"`
+		Path     string `json:"path"`
+		Healthy  bool   `json:"healthy"`
+	}
+	sections := make([]settingsSection, 0)
 	nav := make([]navEntry, 0)
 	for _, m := range mods {
-		if m.Status != "active" {
+		if !s.showModule(m, false) {
 			continue
+		}
+		if path := m.Manifest.UI.SettingsPath; path != "" {
+			icon := "settings"
+			if items := m.Manifest.UI.NavItems; len(items) > 0 {
+				icon = items[0].Icon
+			}
+			sections = append(sections, settingsSection{ModuleID: m.ID, Label: m.Name, Icon: icon, Path: "/m/" + m.ID + "/" + strings.TrimLeft(path, "/"), Healthy: m.Healthy})
 		}
 		for _, item := range m.Manifest.UI.NavItems {
 			mode := item.MobileMode
@@ -237,11 +253,12 @@ func (s *Server) handleUIManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.writeActive(w, r, map[string]any{
-		"app_name":         "HomeCore",
-		"docker_available": s.modMgr.DockerAvailable(),
-		"docker_error":     s.modMgr.DockerError(),
-		"nav":              nav,
-		"modules":          mods,
+		"app_name":          "HomeCore",
+		"docker_available":  s.modMgr.DockerAvailable(),
+		"docker_error":      s.modMgr.DockerError(),
+		"nav":               nav,
+		"settings_sections": sections,
+		"modules":           mods,
 	})
 }
 

@@ -3,6 +3,7 @@ package modules
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -56,5 +57,37 @@ func TestExternalEndpoints(t *testing.T) {
 	manifest.ID = "core.mail"
 	if _, err := endpointFor(&manifest, "", false); err == nil {
 		t.Error("accepted reserved name")
+	}
+}
+
+func TestInitialBuiltinStatus(t *testing.T) {
+	fd := newFakeDocker()
+	docker := httptest.NewServer(fd.handler())
+	defer docker.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
+	defer down.Close()
+	m := NewManager(nil, nil, docker.URL)
+	manifest := &sdk.Manifest{ID: "core.sample", Runtime: sdk.RuntimeConfig{Type: "container"}}
+	if got := m.initialBuiltinStatus(t.Context(), manifest, down.URL); got != "available" {
+		t.Fatal(got)
+	}
+	fd.mu.Lock()
+	fd.containers["sample"] = &fakeContainer{ID: "sample", State: "running", Labels: map[string]string{labelManaged: "true", labelModuleID: manifest.ID}}
+	fd.mu.Unlock()
+	if got := m.initialBuiltinStatus(t.Context(), manifest, down.URL); got != "active" {
+		t.Fatal(got)
+	}
+}
+
+func TestProxyContentPolicy(t *testing.T) {
+	for path, ui := range map[string]bool{"/m/core.sample/ui": true, "/m/core.sample/ui/app.js": true, "/m/core.sample/ui-file": false, "/m/core.sample/attachment": false} {
+		resp := &http.Response{Header: http.Header{"Content-Type": {"text/html"}}}
+		if err := sanitizeResponse(resp, IsUIPath(path)); err != nil {
+			t.Fatal(err)
+		}
+		policy := resp.Header.Get("Content-Security-Policy")
+		if ui && (resp.Header.Get("X-Frame-Options") != "SAMEORIGIN" || !strings.Contains(policy, "frame-ancestors 'self'") || strings.Contains(policy, "sandbox")) || !ui && policy != "sandbox" {
+			t.Errorf("%s: %v", path, resp.Header)
+		}
 	}
 }

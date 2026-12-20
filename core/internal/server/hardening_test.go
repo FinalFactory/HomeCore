@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/homecore/homecore/core/internal/bus"
@@ -28,6 +29,9 @@ func TestOriginAndHeaders(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Error("reflected untrusted origin")
+	}
+	if policy := w.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "frame-src 'self'") || !strings.Contains(policy, "frame-ancestors 'none'") || w.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal(w.Header())
 	}
 	for _, key := range []string{"X-Content-Type-Options", "Referrer-Policy", "X-Frame-Options", "Content-Security-Policy", "Strict-Transport-Security"} {
 		if w.Header().Get(key) == "" {
@@ -316,5 +320,130 @@ func TestSPA(t *testing.T) {
 		if w.Code != code || code == 200 && w.Body.String() != "index" {
 			t.Errorf("%s returned %d %s", path, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestDashboardModules(t *testing.T) {
+	ctx := t.Context()
+	pool := testPool(t)
+	master := make([]byte, 32)
+	pub, priv := sdk.DeriveTokenKeyPair(master)
+	docker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_ping" {
+			fmt.Fprint(w, "OK")
+			return
+		}
+		fmt.Fprint(w, "[]")
+	}))
+	defer docker.Close()
+	m := modules.NewManager(pool, priv, docker.URL)
+	s := New(config.Config{}, pool, nil, &bus.Bus{}, m)
+	name := uuid.NewString()
+	u, err := s.authSvc.CreateUser(ctx, name, name, "test-password", "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(ctx, "DELETE FROM users WHERE id=$1", u.ID)
+	token, _, err := s.authSvc.Authenticate(ctx, name, "test-password", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "core." + name
+	if err := s.skinMgr.Load(ctx, "../../../skins"); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Routes()
+	get := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+		return w
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			return
+		}
+		claims, err := sdk.VerifyModuleTokenEd25519(pub, r.Header.Get(sdk.HeaderModuleToken), id)
+		if err != nil || claims.Subject != u.ID {
+			t.Error("wrong module token")
+		}
+		if r.URL.Path == "/widget" {
+			fmt.Fprint(w, `{"module_id":"spoof","title":"Test","status":"ok","updated_at":"2026-01-01T12:00:00Z"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+	}))
+	defer upstream.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+	defer down.Close()
+	register := func(mid, endpoint, kind string) *modules.ModuleRecord {
+		raw := fmt.Sprintf("id: %s\nname: Test\nversion: 1.0.0\nruntime: {type: %s, image: demo, port: 8080, endpoint: %s}\npermissions: {api: [demo]}\nui: {nav_items: [{label: Test, path: /m/%s/ui/}], settings_path: '/ui/?view=settings', widget: {enabled: true}}", mid, kind, endpoint, mid)
+		rec, err := m.RegisterManifest(ctx, []byte(raw), "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	defer pool.Exec(ctx, "DELETE FROM modules WHERE id=ANY($1)", []string{id, id + "x", id + "z"})
+	catalog := id + "x"
+	var manifest struct {
+		Nav []struct {
+			ModuleID string `json:"module_id"`
+		}
+		Sections []struct{ Path string } `json:"settings_sections"`
+	}
+	for range 2 {
+		if rec := register(catalog, down.URL, "container"); rec.Status != "available" {
+			t.Errorf("catalog status %s", rec.Status)
+		}
+	}
+	if err := json.Unmarshal(get("/api/ui/manifest").Body.Bytes(), &manifest); err != nil || len(manifest.Nav) != 0 || manifest.Sections == nil || len(manifest.Sections) != 0 {
+		t.Errorf("fresh UI %+v %v", manifest, err)
+	}
+	if _, err := m.ApproveModule(ctx, catalog, nil); err != nil {
+		t.Fatal(err)
+	} // legacy active row
+	if rec := register(id, upstream.URL, "container"); rec.Status != "active" {
+		t.Error("healthy Compose module hidden")
+	}
+	register(id+"z", down.URL, "external")
+	if _, err := m.ApproveModule(ctx, id+"z", nil); err != nil {
+		t.Fatal(err)
+	}
+	go m.PollHealth(ctx)
+	for deadline := time.Now().Add(time.Second); !m.Get(id).Healthy; {
+		if time.Now().After(deadline) {
+			t.Fatal("health poll failed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := json.Unmarshal(get("/api/ui/manifest").Body.Bytes(), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Nav) != 2 || len(manifest.Sections) != 2 || manifest.Sections[0].Path != "/m/"+id+"/ui/?view=settings" {
+		t.Errorf("unexpected UI %+v", manifest)
+	}
+	for _, path := range []string{"ui", "ui/", "ui/assets.js", "uifile", "attachment"} {
+		w := get("/m/" + id + "/" + path)
+		csp := strings.Join(w.Header().Values("Content-Security-Policy"), ",")
+		if path == "ui" || strings.HasPrefix(path, "ui/") {
+			if strings.Contains(csp, "sandbox") || !strings.Contains(csp, "frame-ancestors 'self'") || w.Header().Get("X-Frame-Options") != "SAMEORIGIN" {
+				t.Errorf("%s: %v", path, w.Header())
+			}
+		} else if !strings.Contains(csp, "sandbox") {
+			t.Error("unsafe attachment")
+		}
+	}
+	var result struct{ Widgets []sdk.ModuleWidget }
+	if err := json.Unmarshal(get("/api/dashboard/widgets").Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	ws := result.Widgets
+	if len(ws) != 2 || ws[0].ModuleID != id || ws[0].Status != "ok" || ws[1].ModuleID != id+"z" || ws[1].Status != "error" || len(ws[1].Alerts) != 1 || ws[1].Alerts[0].Level != "error" || ws[1].StatusText != "Unreachable" {
+		t.Errorf("unexpected widgets %+v", ws)
 	}
 }
