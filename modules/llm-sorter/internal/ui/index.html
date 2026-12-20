@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mail Sorter</title>
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./app.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <div role="status" id="notice" hidden></div>
+    <main class="narrow stack">
+      <header class="row between">
+        <h1>Mail Sorter</h1>
+        <span id="state" class="badge">Checking stream…</span>
+      </header>
+      <form id="config" class="card">
+        <h2>Classification provider</h2>
+        <div class="pair">
+          <label
+            >Provider<select name="provider">
+              <option value="ollama">Ollama</option>
+              <option value="openai">OpenAI</option>
+            </select></label
+          >
+          <label>Model<input name="model" required /></label>
+        </div>
+        <label>Provider URL<select name="endpoint" required></select></label>
+        <small
+          >Destinations are set by the server operator with OLLAMA_URL and
+          OPENAI_BASE_URL.</small
+        >
+        <div class="stack" id="cloud" hidden>
+          <label
+            >API key<input
+              type="password"
+              name="key"
+              autocomplete="new-password"
+          /></label>
+          <label class="row"
+            ><input type="checkbox" name="clear" />Remove stored key</label
+          >
+          <label class="privacy"
+            ><input type="checkbox" name="consent" /><span
+              >I understand that email subjects and body text will be sent to
+              this external provider for classification.</span
+            ></label
+          >
+        </div>
+        <button class="primary" disabled>Save settings</button>
+      </form>
+      <form id="test" class="card">
+        <div class="row between">
+          <h2>Test classification</h2>
+          <small id="active"></small>
+        </div>
+        <label
+          >Subject<input name="subject" placeholder="Your parcel is on its way"
+        /></label>
+        <label
+          >Sample message<textarea
+            name="body"
+            required
+            placeholder="Use fictional text to test the saved provider."
+          ></textarea>
+        </label>
+        <button disabled>Classify sample</button>
+        <pre id="result" aria-live="polite"></pre>
+      </form>
+    </main>
+  </body>
+</html>

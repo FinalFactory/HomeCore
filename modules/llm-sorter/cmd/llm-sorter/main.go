@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/json"
 	"errors"
 	"log"
@@ -15,13 +17,34 @@ import (
 	"time"
 
 	"github.com/homecore/homecore/modules/llm-sorter/internal/llm"
+	"github.com/homecore/homecore/modules/llm-sorter/internal/ui"
 	sdk "github.com/homecore/homecore/sdk/go"
+	"github.com/homecore/homecore/sdk/go/moduleui"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 )
 
+// Bind the stored credential to the operator-approved destination. Changing
+// OPENAI_BASE_URL must never forward an existing key to a new host.
+type settings struct {
+	llm.Config
+	SealedKey []byte `json:"sealed_key,omitempty"`
+}
+
+func (s *service) keyBox() (cipher.AEAD, error) {
+	block, err := aes.NewCipher(sdk.DeriveSubkey([]byte(s.secret), "sorter-api-key"))
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
 type service struct {
+	apiKey                           string
+	sealedKey                        []byte
+	recent                           [100]classification
+	cursor                           int
 	db                               *pgxpool.Pool
 	js                               nats.JetStreamContext
 	local, cloud, mail, core, secret string
@@ -60,7 +83,21 @@ func main() {
 	if _, err = db.Exec(ctx, `CREATE TABLE IF NOT EXISTS sorter_settings (singleton boolean PRIMARY KEY CHECK(singleton), config jsonb NOT NULL)`); err != nil {
 		log.Fatal(err)
 	}
-	err = db.QueryRow(ctx, "SELECT config FROM sorter_settings WHERE singleton").Scan(&s.config)
+	var saved settings
+	err = db.QueryRow(ctx, "SELECT config FROM sorter_settings WHERE singleton").Scan(&saved)
+	s.config = saved.Config
+	if len(saved.SealedKey) > 0 {
+		box, err := s.keyBox()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if key, err := box.Open(nil, nil, saved.SealedKey, []byte(s.cloud)); err == nil {
+			s.apiKey = string(key)
+			s.sealedKey = saved.SealedKey
+		} else {
+			log.Println("Stored provider key is unavailable for this destination")
+		}
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.config = llm.Config{Provider: "ollama", Endpoint: s.local, Model: env("OLLAMA_MODEL", "qwen2.5:7b")}
 	} else if err != nil {
@@ -111,7 +148,7 @@ func (s *service) validate(c llm.Config) error {
 func (s *service) client() llm.Client {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return llm.Client{Config: s.config, APIKey: os.Getenv("LLM_API_KEY")}
+	return llm.Client{Config: s.config, APIKey: env("LLM_API_KEY", s.apiKey)}
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
@@ -124,10 +161,12 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 
 func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux := http.NewServeMux()
+	moduleui.Mount(mux, ui.Assets)
+	mux.HandleFunc("GET /widget", s.widget)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"provider": s.client().Config.Provider, "consumer_ready": s.ready.Load(), "processed": s.processed.Load(), "retries": s.retries.Load(), "ollama_url": s.local, "openai_base_url": s.cloud})
+		json.NewEncoder(w).Encode(map[string]any{"key_configured": s.client().APIKey != "", "key_managed": os.Getenv("LLM_API_KEY") != "", "provider": s.client().Config.Provider, "consumer_ready": s.ready.Load(), "processed": s.processed.Load(), "retries": s.retries.Load(), "ollama_url": s.local, "openai_base_url": s.cloud})
 	})
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -138,10 +177,14 @@ func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 			http.Error(w, "admin required", 403)
 			return
 		}
-		var c llm.Config
-		if !decode(w, r, &c) {
+		var input struct {
+			llm.Config
+			APIKey *string `json:"api_key"`
+		}
+		if !decode(w, r, &input) {
 			return
 		}
+		c := input.Config
 		if c.Endpoint == "" {
 			c.Endpoint = s.local
 			if c.Provider == "openai" {
@@ -154,11 +197,29 @@ func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if _, err := s.db.Exec(r.Context(), `INSERT INTO sorter_settings VALUES(true,$1) ON CONFLICT(singleton) DO UPDATE SET config=excluded.config`, c); err != nil {
+		key, sealed := s.apiKey, s.sealedKey
+		if input.APIKey != nil {
+			key = strings.TrimSpace(*input.APIKey)
+			if os.Getenv("LLM_API_KEY") != "" || c.Provider != "openai" || strings.ContainsAny(key, "\r\n") || len(key) > 8192 || s.secret == "" {
+				http.Error(w, "invalid or operator-managed API key", 400)
+				return
+			}
+			sealed = nil
+			if key != "" {
+				box, err := s.keyBox()
+				if err != nil {
+					http.Error(w, "key storage unavailable", 503)
+					return
+				}
+				sealed = box.Seal(nil, nil, []byte(key), []byte(s.cloud))
+			}
+		}
+		if _, err := s.db.Exec(r.Context(), `INSERT INTO sorter_settings VALUES(true,$1) ON CONFLICT(singleton) DO UPDATE SET config=excluded.config`, settings{Config: c, SealedKey: sealed}); err != nil {
 			http.Error(w, "settings unavailable", 503)
 			return
 		}
 		s.config = c
+		s.apiKey, s.sealedKey = key, sealed
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(c)
 	})

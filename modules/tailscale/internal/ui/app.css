@@ -1,0 +1,19 @@
+#state {
+  text-transform: capitalize;
+}
+#dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+#dot[data-state="connected"] {
+  background: var(--accent);
+  box-shadow: 0 0 0 5px var(--surface-selected);
+}
+#dot[data-state="error"] {
+  background: var(--danger);
+}
+#link {
+  font-size: 17px;
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/homecore/homecore/modules/calendar/internal/ics"
 	sdk "github.com/homecore/homecore/sdk/go"
+	"github.com/homecore/homecore/sdk/go/moduletest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -95,6 +96,12 @@ func TestPostgres(t *testing.T) {
 	if err = json.Unmarshal([]byte(request(t, h, "POST", "/events", sample, 201)), &e); err != nil || e.ID == "" {
 		t.Fatal(err)
 	}
+	exec("INSERT INTO calendar_events(id,calendar_id,title,start_at,end_at) VALUES ('next','default','Coffee',now()+interval '1 hour',now()+interval '2 hours')")
+	widget := moduletest.CheckUI(t, "core.calendar", s.Routes)
+	if len(widget.Metrics) != 2 || widget.ActionPath != "/m/core.calendar/ui/" || widget.Metrics[1].Value == "0" || widget.Summary == "" {
+		t.Fatal(widget)
+	}
+	exec("DELETE FROM calendar_events WHERE id='next'")
 	path := "/events/" + e.ID
 	request(t, h, "PATCH", path, `{"end_iso":"2026-12-01T08:00:00Z"}`, 400)
 	request(t, h, "PATCH", path, `{"location":"Köln"}`, 200)

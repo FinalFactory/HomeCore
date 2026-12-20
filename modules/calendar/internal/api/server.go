@@ -13,7 +13,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/homecore/homecore/modules/calendar/internal/ics"
+	"github.com/homecore/homecore/modules/calendar/internal/ui"
 	sdk "github.com/homecore/homecore/sdk/go"
+	"github.com/homecore/homecore/sdk/go/moduleui"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -31,6 +33,8 @@ func (s Server) Migrate(ctx context.Context) error {
 
 func (s Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux := http.NewServeMux()
+	moduleui.Mount(mux, ui.Assets)
+	mux.HandleFunc("GET /widget", s.widget)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /calendars", s.calendars)
 	mux.HandleFunc("POST /calendars", s.addCalendar)

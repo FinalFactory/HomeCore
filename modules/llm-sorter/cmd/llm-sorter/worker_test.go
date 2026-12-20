@@ -145,6 +145,7 @@ func TestJetStreamRedelivery(t *testing.T) {
 }
 
 func TestSettingsPersistence(t *testing.T) {
+	t.Setenv("LLM_API_KEY", "")
 	url := os.Getenv("HOMECORE_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("set HOMECORE_TEST_DATABASE_URL to use a test PostgreSQL server")
@@ -163,15 +164,26 @@ func TestSettingsPersistence(t *testing.T) {
 	if _, err = db.Exec(ctx, `CREATE TEMP TABLE sorter_settings(singleton bool PRIMARY KEY,config jsonb)`); err != nil {
 		t.Fatal(err)
 	}
-	s := service{db: db, cloud: "https://api.example.org"}
+	s := service{db: db, secret: "test-secret", cloud: "https://api.example.org"}
 	h := s.routes(sdk.NewStaticKeyProvider(testPub))
-	r := httptest.NewRequest("PUT", "/config", strings.NewReader(`{"provider":"openai","model":"test","privacy_warning_acknowledged":true}`))
+	r := httptest.NewRequest("PUT", "/config", strings.NewReader(`{"provider":"openai","model":"test","api_key":"test-key","privacy_warning_acknowledged":true}`))
 	signRequest(r, true)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	var saved llm.Config
-	if w.Code != 200 || db.QueryRow(ctx, "SELECT config FROM sorter_settings").Scan(&saved) != nil || saved.Endpoint != s.cloud || !saved.Acknowledged {
+	var saved settings
+	if w.Code != 200 || db.QueryRow(ctx, "SELECT config FROM sorter_settings").Scan(&saved) != nil || saved.Endpoint != s.cloud || !saved.Acknowledged || strings.Contains(w.Body.String(), "test-key") || s.client().APIKey != "test-key" {
 		t.Fatal(w.Body)
+	}
+	box, err := s.keyBox()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := box.Open(nil, nil, saved.SealedKey, []byte(s.cloud))
+	if err != nil || string(key) != "test-key" {
+		t.Fatal("failed to restore provider key")
+	}
+	if _, err := box.Open(nil, nil, saved.SealedKey, []byte("https://other.example")); err == nil {
+		t.Fatal("key not scoped to provider")
 	}
 }
 

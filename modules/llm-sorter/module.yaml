@@ -20,3 +20,6 @@ permissions:
       - description: Configured Ollama or OpenAI-compatible provider
         ports: [11434, 443]
         configurable_host: true
+ui:
+  settings_path: /ui/
+  widget: { enabled: true, endpoint: /widget, title: Mail Sorter }

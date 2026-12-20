@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mail Hub</title>
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./app.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <div role="status" id="notice" hidden></div>
+    <main class="stack">
+      <header class="row between">
+        <h1 id="heading">Unified inbox</h1>
+        <div class="row">
+          <button id="refresh">Refresh</button
+          ><button id="compose" class="primary" hidden>＋ Compose</button>
+        </div>
+      </header>
+      <section id="inbox" hidden>
+        <aside>
+          <h3>Accounts</h3>
+          <div id="filters"></div>
+        </aside>
+        <div id="messages">
+          <div class="tools">
+            <input
+              type="search"
+              aria-label="Search mail"
+              placeholder="Search mail…"
+            /><select id="folder" aria-label="Folder">
+              <option value="inbox">Inbox</option>
+              <option value="starred">Starred</option>
+              <option value="sent">Sent</option>
+              <option value="archived">Archive</option>
+              <option value="all">All mail</option>
+            </select>
+          </div>
+          <div id="list"></div>
+        </div>
+        <article id="reader">
+          <p class="empty">Select a message to read it here.</p>
+        </article>
+      </section>
+      <section class="stack" id="settings" hidden>
+        <div id="accounts" class="stack"></div>
+        <form id="account" class="card">
+          <h2>Add account</h2>
+          <div class="pair">
+            <label
+              >Provider<select name="provider">
+                <option value="gmail">Gmail</option>
+                <option value="custom">Custom IMAP + SMTP</option>
+              </select></label
+            >
+            <label
+              >Account label<input name="label" placeholder="Personal"
+            /></label>
+          </div>
+          <div class="pair">
+            <label
+              >Email address<input
+                name="email_address"
+                type="email"
+                required
+                autocomplete="off"
+            /></label>
+            <label
+              >Password or app password<input
+                name="password"
+                type="password"
+                autocomplete="new-password"
+                required
+            /></label>
+          </div>
+          <small id="gmail"
+            >Use a Google app password. IMAP and SMTP hosts are filled in
+            automatically.</small
+          >
+          <fieldset id="custom" class="stack" hidden disabled>
+            <label
+              >Username<input
+                name="username"
+                placeholder="Defaults to email address"
+            /></label>
+            <div class="pair">
+              <label
+                >IMAP host · TLS 993<input name="imap_host" required /></label
+              ><label>SMTP host<input name="smtp_host" required /></label>
+            </div>
+            <label
+              >SMTP port<select name="smtp_port">
+                <option value="465">465 · TLS</option>
+                <option value="587">587 · STARTTLS</option>
+              </select></label
+            >
+          </fieldset>
+          <button class="primary">Add account</button>
+        </form>
+      </section>
+    </main>
+    <dialog id="composer">
+      <form id="send">
+        <div class="row between">
+          <h2 id="subjectTitle">New message</h2>
+          <button type="button" data-close>Cancel</button>
+        </div>
+        <label>From<select name="account_id" required></select></label>
+        <label
+          >To<input
+            name="to"
+            type="email"
+            multiple
+            required
+            placeholder="Separate addresses with commas"
+        /></label>
+        <div class="pair">
+          <label>Cc<input name="cc" type="email" multiple /></label
+          ><label>Bcc<input name="bcc" type="email" multiple /></label>
+        </div>
+        <label>Subject<input name="subject" /></label
+        ><label
+          >Message<textarea rows="9" name="body_plain" required></textarea>
+        </label>
+        <button class="primary">Send message</button>
+      </form>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,92 @@
+#grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+#grid > small {
+  text-align: center;
+  padding: 6px 0;
+}
+#grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-height: 84px;
+  background: var(--surface-panel);
+  padding: 6px;
+}
+#grid.week button {
+  min-height: 185px;
+}
+#grid button[aria-pressed="true"] {
+  background: var(--surface-selected);
+}
+#grid .outside {
+  opacity: 0.55;
+}
+.now {
+  background: var(--accent);
+  color: var(--on-accent);
+  padding: 0 6px;
+  border-radius: 20px;
+}
+.chip {
+  display: block;
+  width: 100%;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+  font-size: 12px;
+  border-left: 2px solid currentColor;
+  padding-left: 4px;
+}
+.event {
+  display: flex;
+  gap: 18px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  padding: 16px 0;
+  flex-wrap: wrap;
+}
+.event small {
+  margin-left: auto;
+}
+#detail {
+  margin: 0 0 0 auto;
+  height: 100dvh;
+  max-height: none;
+  width: min(460px, 95vw);
+  border-radius: 16px 0 0 16px;
+}
+@media (max-width: 680px) {
+  #grid button,
+  #grid.week button {
+    min-height: 60px;
+    align-items: center;
+    padding: 4px;
+  }
+  #grid {
+    gap: 2px;
+  }
+  .chip {
+    width: 5px;
+    height: 5px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent);
+    font-size: 0;
+  }
+  #grid button small {
+    display: none;
+  }
+  .event {
+    gap: 8px;
+  }
+}

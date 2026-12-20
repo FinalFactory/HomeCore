@@ -14,7 +14,9 @@ import (
 	"github.com/homecore/homecore/modules/mail/internal/imapworker"
 	"github.com/homecore/homecore/modules/mail/internal/rules"
 	mailsmtp "github.com/homecore/homecore/modules/mail/internal/smtp"
+	"github.com/homecore/homecore/modules/mail/internal/ui"
 	sdk "github.com/homecore/homecore/sdk/go"
+	"github.com/homecore/homecore/sdk/go/moduleui"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -31,6 +33,8 @@ func NewServer(db *pgxpool.Pool, box *crypto.Box, workers *imapworker.Manager) *
 
 func (s *Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux := http.NewServeMux()
+	moduleui.Mount(mux, ui.Assets)
+	mux.HandleFunc("GET /widget", s.widget)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /accounts", s.handleListAccounts)
 	mux.HandleFunc("POST /accounts", s.handleCreateAccount)
@@ -268,7 +272,11 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		args = append(args, sdk.LikePattern(q))
 		argIdx++
 	}
-	args = append(args, limit)
+	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
+	if err != nil || offset < 0 {
+		offset = 0
+	}
+	args = append(args, limit, offset)
 
 	sqlQuery := `
 		SELECT m.id, m.account_id, a.email_address, a.color, m.folder,
@@ -277,8 +285,8 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		FROM mail_messages m
 		JOIN mail_accounts a ON a.id = m.account_id
 		WHERE ` + strings.Join(where, " AND ") + `
-		ORDER BY m.received_at DESC
-		LIMIT $` + strconv.Itoa(argIdx)
+		ORDER BY m.received_at DESC,m.id DESC
+		LIMIT $` + strconv.Itoa(argIdx) + " OFFSET $" + strconv.Itoa(argIdx+1)
 
 	rows, err := s.db.Query(r.Context(), sqlQuery, args...)
 	if err != nil {

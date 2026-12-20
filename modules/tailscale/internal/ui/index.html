@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tailscale</title>
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./app.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <div role="status" id="notice" hidden></div>
+    <main class="narrow stack">
+      <header class="row between">
+        <h1>Tailscale</h1>
+        <button id="refresh">Refresh</button>
+      </header>
+      <section class="card stack">
+        <div class="row">
+          <span id="dot"></span>
+          <h2 id="state">Checking connection…</h2>
+        </div>
+        <p class="muted" id="detail"></p>
+        <div id="url" hidden>
+          <small>MagicDNS HTTPS address</small>
+          <div class="row">
+            <a id="link" rel="noopener" target="_blank"></a
+            ><button id="copy">Copy URL</button>
+          </div>
+        </div>
+        <button class="danger" id="disconnect" hidden>Disconnect</button>
+      </section>
+      <form class="card" hidden>
+        <h2>Connect to your tailnet</h2>
+        <p class="muted">
+          Enable MagicDNS and HTTPS on your tailnet, then enter an auth key for
+          this device.
+        </p>
+        <label
+          >Auth key<input
+            name="auth_key"
+            required
+            type="password"
+            placeholder="tskey-auth-…"
+            autocomplete="new-password"
+        /></label>
+        <button class="primary">Connect</button>
+      </form>
+    </main>
+  </body>
+</html>

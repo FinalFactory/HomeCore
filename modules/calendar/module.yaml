@@ -16,8 +16,10 @@ search:
   enabled: true
   endpoint: /search
 ui:
+  settings_path: /ui/?view=settings
+  widget: { enabled: true, endpoint: /widget, title: Calendar }
   nav_items:
     - label: Calendar
       icon: calendar
-      path: /calendar
+      path: /m/core.calendar/ui/
       mobile_mode: webview

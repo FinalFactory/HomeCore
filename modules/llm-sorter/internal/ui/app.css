@@ -1,0 +1,13 @@
+.privacy {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  color: var(--warning);
+  padding: 14px;
+  background: var(--surface-bar);
+  border-radius: 10px;
+}
+#result:not(:empty) {
+  border-left: 3px solid var(--ai);
+  padding: 12px;
+  background: var(--surface-base);
+}

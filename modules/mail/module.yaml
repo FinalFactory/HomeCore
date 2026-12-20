@@ -43,8 +43,10 @@ search:
   endpoint: /search
 
 ui:
+  settings_path: /ui/?view=settings
+  widget: { enabled: true, endpoint: /widget, title: Mail Hub }
   nav_items:
     - label: Mail
       icon: mail
-      path: /mail
+      path: /m/core.mail/ui/
       mobile_mode: native

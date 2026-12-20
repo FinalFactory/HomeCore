@@ -1,0 +1,160 @@
+#inbox {
+  display: grid;
+  grid-template-columns: minmax(155px, 17%) minmax(295px, 32%) 1fr;
+  height: calc(100dvh - 118px);
+  min-height: 440px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+aside,
+#messages,
+article {
+  overflow: auto;
+  min-width: 0;
+}
+aside,
+#messages {
+  background: var(--surface-bar);
+  border-right: 1px solid var(--border);
+}
+aside {
+  padding: 14px;
+}
+aside h3 {
+  margin: 6px 6px 12px;
+  color: var(--text-muted);
+}
+#filters button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 5px;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+#filters button[aria-pressed="true"] {
+  background: var(--surface-selected);
+}
+#filters button:hover,
+.message:hover {
+  background: var(--surface-hover);
+}
+.tools {
+  display: flex;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  padding: 12px;
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border);
+}
+.tools input {
+  flex: 1;
+}
+.message {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+  padding: 14px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.message .row {
+  flex-wrap: nowrap;
+}
+.message span,
+.message > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.message small {
+  flex-shrink: 0;
+  font-weight: 400;
+}
+.unread {
+  font-weight: 700;
+  background: var(--surface-panel);
+}
+.unread .row span:before {
+  content: "● ";
+  font-size: 11px;
+  color: var(--accent);
+}
+article {
+  padding: clamp(14px, 2vw, 28px);
+}
+article pre {
+  line-height: 1.75;
+  padding: 12px 0;
+}
+.insight {
+  background: var(--surface-raised);
+  padding: 14px;
+  border-left: 3px solid var(--ai);
+  border-radius: 8px;
+}
+.insight strong {
+  color: var(--ai);
+}
+#more {
+  margin: 12px;
+}
+#back {
+  display: none;
+}
+fieldset {
+  border: 0;
+  padding: 0;
+}
+@media (max-width: 1000px) {
+  #inbox {
+    grid-template-columns: minmax(270px, 38%) 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  aside {
+    grid-column: 1/-1;
+    padding: 8px;
+  }
+  aside h3 {
+    display: none;
+  }
+  #filters {
+    display: flex;
+    gap: 6px;
+  }
+  #filters button {
+    white-space: nowrap;
+    width: auto;
+    margin: 0;
+  }
+}
+@media (max-width: 720px) {
+  #inbox {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - 105px);
+    min-height: 360px;
+  }
+  aside {
+    flex-shrink: 0;
+  }
+  article,
+  .reading aside,
+  .reading #messages {
+    display: none;
+  }
+  .reading article,
+  #back {
+    display: block;
+  }
+}

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Calendar</title>
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./app.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <div role="status" id="notice" hidden></div>
+    <main class="stack">
+      <header class="row between">
+        <h1>Calendar</h1>
+        <div class="row">
+          <a class="button" download href="../export.ics">Download .ics</a
+          ><button class="primary" id="add" hidden>＋ Add event</button>
+        </div>
+      </header>
+      <section class="stack" id="settings" hidden>
+        <div class="card stack">
+          <h2>Calendars</h2>
+          <div class="row" id="calendars"></div>
+          <div class="pair" id="stats"></div>
+        </div>
+        <div class="card stack">
+          <h2>ICS export</h2>
+          <small>This export requires your signed-in HomeCore session.</small>
+          <label>Feed URL<input id="feed" readonly /></label
+          ><button id="copy">Copy URL</button>
+        </div>
+      </section>
+      <section class="stack" id="schedule" hidden>
+        <div class="row between">
+          <div class="row">
+            <button id="prev" aria-label="Previous period">‹</button
+            ><button id="today">Today</button
+            ><button id="next" aria-label="Next period">›</button>
+            <h2 id="period"></h2>
+          </div>
+          <div class="row" id="modes">
+            <button>Month</button><button>Week</button><button>Agenda</button>
+          </div>
+        </div>
+        <div id="grid"></div>
+        <div class="card stack">
+          <h2 id="caption">Events</h2>
+          <div id="list"></div>
+        </div>
+      </section>
+    </main>
+    <dialog id="detail">
+      <div class="stack">
+        <div class="row between">
+          <small>Event details</small><button data-close>Close</button>
+        </div>
+        <div id="info" class="stack"></div>
+        <button id="remove" class="danger">Delete event</button>
+      </div>
+    </dialog>
+    <dialog id="editor">
+      <form>
+        <div class="row between">
+          <h2>Add event</h2>
+          <button data-close type="button">Cancel</button>
+        </div>
+        <label>Title<input name="title" required autofocus /></label
+        ><label>Calendar<select name="calendar_id"></select></label>
+        <div class="pair">
+          <label
+            >Starts<input
+              name="start_iso"
+              type="datetime-local"
+              required /></label
+          ><label
+            >Ends<input name="end_iso" type="datetime-local" required
+          /></label>
+        </div>
+        <label>Location<input name="location" /></label
+        ><label>Notes<textarea name="description"></textarea></label
+        ><button class="primary">Create event</button>
+      </form>
+    </dialog>
+  </body>
+</html>

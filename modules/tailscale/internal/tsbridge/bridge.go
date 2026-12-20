@@ -13,7 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/homecore/homecore/modules/tailscale/internal/ui"
 	sdk "github.com/homecore/homecore/sdk/go"
+	"github.com/homecore/homecore/sdk/go/moduleui"
 	"tailscale.com/tsnet"
 )
 
@@ -138,6 +140,8 @@ func (b *Bridge) Disconnect() {
 
 func (b *Bridge) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux := http.NewServeMux()
+	moduleui.Mount(mux, ui.Assets)
+	mux.HandleFunc("GET /widget", b.widget)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	status := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

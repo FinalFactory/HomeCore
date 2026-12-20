@@ -138,6 +138,7 @@ func (s *service) process(ctx context.Context, data []byte) error {
 			return err
 		}
 	}
+	s.recordClassification(result.Suspicious)
 	return nil
 }
 

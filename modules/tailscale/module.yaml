@@ -13,3 +13,6 @@ permissions:
     egress:
       - description: Tailscale control plane, DERP relays and peer discovery
         ports: [443, 3478, 41641]
+ui:
+  settings_path: /ui/
+  widget: { enabled: true, endpoint: /widget, title: Tailscale }
