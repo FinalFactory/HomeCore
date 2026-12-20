@@ -14,6 +14,7 @@
       <header class="row between">
         <h1 id="heading">Unified inbox</h1>
         <div class="row">
+          <button id="syncAll" hidden>Sync all</button>
           <button id="refresh">Refresh</button
           ><button id="compose" class="primary" hidden>＋ Compose</button>
         </div>
@@ -22,6 +23,14 @@
         <aside>
           <h3>Accounts</h3>
           <div id="filters"></div>
+          <details class="shortcuts">
+            <summary>Shortcuts</summary>
+            <p>
+              J / K · Next / previous<br />R · Reply<br />A · Reply all<br />F ·
+              Forward<br />E · Archive<br />S · Star<br />C · Compose<br />/ ·
+              Search<br />Esc · Close
+            </p>
+          </details>
         </aside>
         <div id="messages">
           <div class="tools">
@@ -34,6 +43,7 @@
               <option value="starred">Starred</option>
               <option value="sent">Sent</option>
               <option value="archived">Archive</option>
+              <option value="trash">Trash</option>
               <option value="all">All mail</option>
             </select>
           </div>
@@ -44,75 +54,188 @@
         </article>
       </section>
       <section class="stack" id="settings" hidden>
-        <section class="card stack">
-          <div class="row between">
-            <div>
-              <h2>Mail providers</h2>
-              <small
-                >Define each mail server once as a template, then add accounts
-                quickly without re-entering host or port settings.</small
-              >
+        <nav class="row" aria-label="Mail settings">
+          <button
+            id="accountsTab"
+            aria-pressed="true"
+            aria-controls="connections"
+          >
+            Providers &amp; Accounts
+          </button>
+          <button id="rulesTab" aria-pressed="false" aria-controls="automation">
+            Automation Rules
+          </button>
+        </nav>
+        <div id="connections" class="stack">
+          <section class="card stack">
+            <div class="row between">
+              <div>
+                <h2>Mail providers</h2>
+                <small
+                  >Define each mail server once as a template, then add accounts
+                  quickly without re-entering host or port settings.</small
+                >
+              </div>
+              <button type="button" class="primary" id="newProviderBtn">
+                ＋ Add provider
+              </button>
             </div>
-            <button type="button" class="primary" id="newProviderBtn">
-              ＋ Add provider
-            </button>
-          </div>
-          <div id="providers" class="stack"></div>
-        </section>
+            <div id="providers" class="stack"></div>
+          </section>
 
-        <form id="account" class="card">
-          <div class="row between">
-            <h2>Add account</h2>
-            <button type="button" id="quickNewProvider">＋ New provider</button>
-          </div>
-          <div class="pair">
-            <label
-              >Provider<select name="provider_id" required></select
-            ></label>
-            <label
-              >Account label<input
-                name="label"
-                placeholder="Defaults to email address"
-            /></label>
-          </div>
-          <div id="providerSummary" class="provider-summary" hidden></div>
-          <div class="pair">
-            <label
-              >Email address<input
-                name="email_address"
-                type="email"
-                required
-                autocomplete="off"
-                placeholder="name@example.com"
-            /></label>
-            <label
-              >Password or app password<input
-                name="password"
-                type="password"
-                autocomplete="new-password"
-                required
-            /></label>
-          </div>
-          <div class="pair">
-            <label id="usernameRow" hidden
-              >Login username<input
-                name="username"
-                autocomplete="off"
-                placeholder="Account login username"
-            /></label>
-            <label class="color-field"
-              >Badge color<input name="color" type="color" value="#3b82f6"
-            /></label>
-          </div>
-          <button class="primary">Add account</button>
-        </form>
+          <form id="account" class="card">
+            <div class="row between">
+              <h2>Add account</h2>
+              <button type="button" id="quickNewProvider">
+                ＋ New provider
+              </button>
+            </div>
+            <div class="pair">
+              <label
+                >Provider<select name="provider_id" required></select
+              ></label>
+              <label
+                >Account label<input
+                  name="label"
+                  placeholder="Defaults to email address"
+              /></label>
+            </div>
+            <div id="providerSummary" class="provider-summary" hidden></div>
+            <div class="pair">
+              <label
+                >Email address<input
+                  name="email_address"
+                  type="email"
+                  required
+                  autocomplete="off"
+                  placeholder="name@example.com"
+              /></label>
+              <label
+                >Password or app password<input
+                  name="password"
+                  type="password"
+                  autocomplete="new-password"
+                  required
+              /></label>
+            </div>
+            <div class="pair">
+              <label id="usernameRow" hidden
+                >Login username<input
+                  name="username"
+                  autocomplete="off"
+                  placeholder="Account login username"
+              /></label>
+              <label class="color-field"
+                >Badge color<input name="color" type="color" value="#3b82f6"
+              /></label>
+            </div>
+            <button class="primary">Add account</button>
+          </form>
 
-        <section class="stack">
-          <h2>Connected accounts</h2>
-          <div id="accounts" class="stack"></div>
+          <section class="stack">
+            <h2>Connected accounts</h2>
+            <div id="accounts" class="stack"></div>
+          </section>
+        </div>
+        <section class="stack" id="automation" hidden>
+          <header class="row between">
+            <h2>Automation Rules · Tier 1</h2>
+            <button class="primary" id="newRule">＋ Add rule</button>
+          </header>
+          <small
+            >Enabled rules run on incoming mail, lowest priority number first.
+            All matching rules apply.</small
+          >
+          <div class="stack" id="rules"></div>
         </section>
       </section>
     </main>
+
+    <dialog id="editAccount">
+      <form id="accountForm">
+        <header class="row between">
+          <h2>Edit account</h2>
+          <button type="button" data-close>Cancel</button>
+        </header>
+        <strong id="accountAddress"></strong>
+        <div class="pair">
+          <label
+            >Account label<input
+              name="label"
+              placeholder="Defaults to email address"
+          /></label>
+          <label class="color-field"
+            >Badge color<input type="color" name="color"
+          /></label>
+        </div>
+        <div class="pair">
+          <label>Provider<select name="provider_id"></select></label>
+          <label>Sync mode<select name="sync_mode"></select></label>
+        </div>
+        <small id="serverPreview"></small>
+        <label hidden id="editUsername"
+          >Login username<input name="username" autocomplete="off"
+        /></label>
+        <label
+          >New password or app password<input
+            name="password"
+            type="password"
+            autocomplete="new-password"
+            placeholder="Leave blank to keep current password"
+        /></label>
+        <button class="primary">Save changes</button>
+      </form>
+    </dialog>
+    <dialog id="ruleDialog">
+      <form id="ruleForm">
+        <header class="row between">
+          <h2 id="ruleTitle">New rule</h2>
+          <button type="button" data-close>Cancel</button>
+        </header>
+        <label
+          >Rule name<input
+            required
+            name="name"
+            placeholder="e.g. Star shipping updates"
+        /></label>
+        <div class="pair">
+          <label
+            >Priority<input
+              name="priority"
+              type="number"
+              min="0"
+              max="2147483647"
+              required
+              value="100"
+          /></label>
+          <label
+            >Match<select name="match_mode">
+              <option value="all">All conditions</option>
+              <option value="any">Any condition</option>
+              <option value="none">None of the conditions</option>
+            </select></label
+          >
+        </div>
+        <div class="row between">
+          <h3>Conditions</h3>
+          <button type="button" id="addCondition">＋ Condition</button>
+        </div>
+        <div class="stack" id="conditions"></div>
+        <h3>Actions</h3>
+        <label
+          >Add labels<input
+            name="add_labels"
+            placeholder="Separate labels with commas"
+        /></label>
+        <div class="pair" id="actions"></div>
+        <div class="row between">
+          <label class="row"
+            ><input type="checkbox" name="enabled" checked /> Enabled</label
+          >
+          <button class="primary">Save rule</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog id="providerDialog">
       <form id="providerForm">
@@ -163,7 +286,9 @@
                 Two-way (keep local archive)
               </option>
               <option value="pull_only">Pull only</option>
-              <option value="pull_and_delete">Pull &amp; delete on server</option>
+              <option value="pull_and_delete">
+                Pull &amp; delete on server
+              </option>
             </select></label
           >
           <label
@@ -199,15 +324,26 @@
             required
             placeholder="Separate addresses with commas"
         /></label>
-        <div class="pair">
-          <label>Cc<input name="cc" type="email" multiple /></label
-          ><label>Bcc<input name="bcc" type="email" multiple /></label>
-        </div>
+        <details id="copies">
+          <summary>Cc / Bcc</summary>
+          <div class="pair">
+            <label>Cc<input name="cc" type="email" multiple /></label
+            ><label>Bcc<input name="bcc" type="email" multiple /></label>
+          </div>
+        </details>
         <label>Subject<input name="subject" /></label
         ><label
           >Message<textarea rows="9" name="body_plain" required></textarea>
         </label>
-        <button class="primary">Send message</button>
+        <input type="file" id="files" multiple hidden />
+        <div class="row" id="outgoingFiles"></div>
+        <div class="row between">
+          <div class="row">
+            <button id="attach" type="button">＋ Attach files</button
+            ><small id="fileLimit">10 MB total</small>
+          </div>
+          <button class="primary">Send message</button>
+        </div>
       </form>
     </dialog>
   </body>

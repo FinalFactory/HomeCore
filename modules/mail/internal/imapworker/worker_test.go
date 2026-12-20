@@ -37,6 +37,12 @@ func TestReconcileWorkerLifetime(t *testing.T) {
 	}
 	cancel()
 	worker := <-started
+	if m.TriggerAll() != 1 || len(m.trigger["a"]) != 1 {
+		t.Fatal("enabled worker did not receive sync")
+	}
+	if m.TriggerAll() != 1 || len(m.trigger["a"]) != 1 {
+		t.Fatal("duplicate sync was not coalesced")
+	}
 	if err := m.Reconcile(query); err == nil {
 		t.Fatal("expected cancelled query")
 	}
@@ -84,14 +90,14 @@ func TestMailbox(t *testing.T) {
 		t.Fatal(err, snippet, spf, dkim, dmarc, pending)
 	}
 	for _, src := range []string{"untrusted", "core.llm-sorter", "core.llm-sorter"} {
-		env, _ := sdk.NewEnvelope("id", sdk.SubjectMailEnriched, src, sdk.MailEnrichedEvent{MessageID: id, Category: "other", PossiblePromptInjection: true, Extracted: json.RawMessage(`{"carrier":"DHL"}`)})
+		env, _ := sdk.NewEnvelope("id", sdk.SubjectMailEnriched, src, sdk.MailEnrichedEvent{MessageID: id, Category: "other", Labels: []string{"parcel"}, PossiblePromptInjection: true, Extracted: json.RawMessage(`{"carrier":"DHL"}`)})
 		err := m.applyEnrichment(ctx, sdk.SubjectMailEnriched, env)
 		if (src == "untrusted" && !errors.Is(err, errInvalidEvent)) || (src != "untrusted" && err != nil) {
 			t.Fatal(src, err)
 		}
 	}
 	var ok bool
-	if err := pool.QueryRow(ctx, `SELECT possible_prompt_injection AND labels=ARRAY['needs-review'] AND llm_extracted->>'carrier'='DHL' FROM mail_messages WHERE id=$1`, id).Scan(&ok); err != nil || !ok {
+	if err := pool.QueryRow(ctx, `SELECT possible_prompt_injection AND labels=ARRAY['needs-review'] AND llm_labels=ARRAY['parcel'] AND llm_extracted->>'carrier'='DHL' FROM mail_messages WHERE id=$1`, id).Scan(&ok); err != nil || !ok {
 		t.Fatal(err)
 	}
 	for i := 1; i <= 3; i++ {

@@ -3,9 +3,7 @@ package imapworker
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +11,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +20,7 @@ import (
 	_ "github.com/emersion/go-message/charset"
 	"github.com/emersion/go-message/mail"
 	"github.com/google/uuid"
+	"github.com/homecore/homecore/modules/mail/internal/blob"
 	"github.com/homecore/homecore/modules/mail/internal/crypto"
 	"github.com/homecore/homecore/modules/mail/internal/rules"
 	sdk "github.com/homecore/homecore/sdk/go"
@@ -154,13 +152,23 @@ func (m *Manager) Reconcile(queryCtx context.Context) error {
 
 func (m *Manager) TriggerSync(accountID string) {
 	m.mu.Lock()
-	ch := m.trigger[accountID]
-	m.mu.Unlock()
-	if ch != nil {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
+	defer m.mu.Unlock()
+	wakeWorker(m.trigger[accountID])
+}
+
+func (m *Manager) TriggerAll() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, ch := range m.trigger {
+		wakeWorker(ch)
+	}
+	return len(m.trigger)
+}
+
+func wakeWorker(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
 	}
 }
 
@@ -322,7 +330,7 @@ func (m *Manager) runSession(ctx context.Context, acc *Account, syncNow <-chan s
 }
 
 func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, raw []byte, isRead, isStarred bool, activeRules []rules.Rule) error {
-	sha, err := m.writeBlob(raw)
+	sha, err := blob.Write(m.blobDir, raw)
 	if err != nil {
 		return err
 	}
@@ -398,18 +406,15 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 			if err != nil {
 				return fmt.Errorf("%w: %v", errMalformed, err)
 			}
-			if fn == "" {
-				fn = "attachment.bin"
-			}
-			blob, err := m.writeBlob(data)
+			hash, err := blob.Write(m.blobDir, data)
 			if err != nil {
 				return err
 			}
 			attachments = append(attachments, attachRec{
-				filename:    sdk.CleanUTF8(fn),
+				filename:    blob.Filename(fn),
 				contentType: sdk.CleanUTF8(ct),
 				size:        int64(len(data)),
-				sha:         blob,
+				sha:         hash,
 			})
 		}
 	}
@@ -595,37 +600,6 @@ func (m *Manager) loadRules(ctx context.Context) []rules.Rule {
 		}
 	}
 	return out
-}
-
-func (m *Manager) writeBlob(data []byte) (string, error) {
-	sum := sha256.Sum256(data)
-	hexHash := hex.EncodeToString(sum[:])
-	dir := filepath.Join(m.blobDir, hexHash[:2])
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return "", err
-	}
-	p := filepath.Join(dir, hexHash)
-	if _, err := os.Stat(p); os.IsNotExist(err) {
-		tmp, err := os.CreateTemp(dir, ".blob-*")
-		if err != nil {
-			return "", err
-		}
-		defer os.Remove(tmp.Name())
-		_, err = tmp.Write(data)
-		closeErr := tmp.Close()
-		if err != nil {
-			return "", err
-		}
-		if closeErr != nil {
-			return "", closeErr
-		}
-		if err = os.Rename(tmp.Name(), p); err != nil {
-			return "", err
-		}
-	} else if err != nil {
-		return "", err
-	}
-	return hexHash, nil
 }
 
 func extractAddrs(hdr mail.Header, key string) []string {

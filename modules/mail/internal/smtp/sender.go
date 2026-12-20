@@ -2,17 +2,22 @@ package smtp
 
 import (
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/homecore/homecore/modules/mail/internal/blob"
 	sdk "github.com/homecore/homecore/sdk/go"
 )
 
@@ -26,12 +31,13 @@ type AccountConfig struct {
 }
 
 type OutgoingMessage struct {
-	To        []string
-	Cc        []string
-	Bcc       []string
-	Subject   string
-	BodyPlain string
-	InReplyTo string
+	To          []string
+	Cc          []string
+	Bcc         []string
+	Subject     string
+	BodyPlain   string
+	InReplyTo   string
+	Attachments []Attachment
 }
 
 // Send submits mail directly through the account's real SMTP server to preserve SPF/DKIM/DMARC.
@@ -159,8 +165,92 @@ func prepare(acc AccountConfig, msg OutgoingMessage, msgID string) (string, []st
 		b.WriteString("References: " + msg.InReplyTo + "\r\n")
 	}
 	b.WriteString("MIME-Version: 1.0\r\n")
+	if len(msg.Attachments) > 0 {
+		if err := writeMixed(&b, msg); err != nil {
+			return "", nil, err
+		}
+		return b.String(), recipients, nil
+	}
 	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
 	b.WriteString("\r\n")
 	b.WriteString(strings.ReplaceAll(msg.BodyPlain, "\r\n", "\n"))
 	return b.String(), recipients, nil
+}
+
+const MaxAttachmentBytes = 10 << 20
+
+type Attachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Data        []byte `json:"data_base64"`
+}
+
+// ValidateAttachments normalizes metadata for both the SMTP and local sent copies.
+func ValidateAttachments(files []Attachment) error {
+	remaining := MaxAttachmentBytes
+	for i := range files {
+		f := &files[i]
+		if f.Data == nil {
+			return errors.New("missing attachment data")
+		}
+		remaining -= len(f.Data)
+		if remaining < 0 {
+			return errors.New("attachments exceed 10 MB")
+		}
+		f.Filename = blob.Filename(f.Filename)
+		if f.ContentType == "" {
+			f.ContentType = "application/octet-stream"
+		}
+		typ, _, err := mime.ParseMediaType(f.ContentType)
+		if err != nil || !strings.Contains(typ, "/") || unsafeHeader(f.ContentType) || len(typ) > 255 {
+			return errors.New("invalid attachment content type")
+		}
+		f.ContentType = typ
+	}
+	return nil
+}
+
+func writeMixed(b *strings.Builder, msg OutgoingMessage) error {
+	if err := ValidateAttachments(msg.Attachments); err != nil {
+		return ErrInvalid
+	}
+	mixed := multipart.NewWriter(b)
+	b.WriteString("Content-Type: " + mime.FormatMediaType("multipart/mixed", map[string]string{"boundary": mixed.Boundary()}) + "\r\n\r\n")
+	text, err := mixed.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {"text/plain; charset=UTF-8"},
+		"Content-Transfer-Encoding": {"quoted-printable"},
+	})
+	if err != nil {
+		return err
+	}
+	qp := quotedprintable.NewWriter(text)
+	if _, err = qp.Write([]byte(msg.BodyPlain)); err != nil {
+		return err
+	}
+	if err = qp.Close(); err != nil {
+		return err
+	}
+	for _, f := range msg.Attachments {
+		part, err := mixed.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition":       {mime.FormatMediaType("attachment", map[string]string{"filename": f.Filename})},
+			"Content-Type":              {f.ContentType},
+			"Content-Transfer-Encoding": {"base64"},
+		})
+		if err != nil {
+			return err
+		}
+		// 57 octets encode to a full 76-character MIME line.
+		var line [78]byte
+		for data := f.Data; len(data) > 0; {
+			n := min(57, len(data))
+			base64.StdEncoding.Encode(line[:], data[:n])
+			end := base64.StdEncoding.EncodedLen(n)
+			line[end], line[end+1] = '\r', '\n'
+			if _, err := part.Write(line[:end+2]); err != nil {
+				return err
+			}
+			data = data[n:]
+		}
+	}
+	return mixed.Close()
 }

@@ -66,7 +66,7 @@ func main() {
 	}
 	defer workers.StopAll()
 
-	srv := api.NewServer(pool, box, workers)
+	srv := api.NewServer(pool, box, workers, blobDir)
 	httpSrv := &http.Server{
 		Addr:              listenAddr,
 		Handler:           srv.Routes(sdk.NewCoreKeyProvider(envOr("CORE_URL", "http://core:8080"), nil)),

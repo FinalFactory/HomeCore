@@ -12,17 +12,18 @@ import (
 	sdk "github.com/homecore/homecore/sdk/go"
 )
 
-func TestMailProvidersAndTemplateAccounts(t *testing.T) {
+func testServer(t *testing.T) (*Server, func(string, string, any, int) *httptest.ResponseRecorder) {
+	t.Helper()
 	pool := testdb.Pool(t)
 	box, err := crypto.NewBox([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	pub, priv := sdk.DeriveTokenKeyPair([]byte("provider-test"))
-	s := Server{db: pool, box: box}
+	s := &Server{db: pool, box: box}
 	handler := s.Routes(sdk.NewStaticKeyProvider(pub))
 
-	call := func(method, path string, body any, wantStatus int) []byte {
+	return s, func(method, path string, body any, wantStatus int) *httptest.ResponseRecorder {
 		t.Helper()
 		var buf bytes.Buffer
 		if body != nil {
@@ -42,7 +43,15 @@ func TestMailProvidersAndTemplateAccounts(t *testing.T) {
 		if w.Code != wantStatus {
 			t.Fatalf("%s %s: got %d want %d: %s", method, path, w.Code, wantStatus, w.Body.String())
 		}
-		return w.Body.Bytes()
+		return w
+	}
+}
+
+func TestMailProvidersAndTemplateAccounts(t *testing.T) {
+	_, request := testServer(t)
+	call := func(method, path string, body any, status int) []byte {
+		t.Helper()
+		return request(method, path, body, status).Body.Bytes()
 	}
 
 	// Built-in Gmail provider is seeded automatically.

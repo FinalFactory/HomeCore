@@ -47,11 +47,12 @@ func TestMailAccess(t *testing.T) {
 		return w.Body.String()
 	}
 	get("core.llm-sorter", "/accounts", 403)
+	get("core.llm-sorter", "/messages/msg/attachments/a", 403)
 	if body := get("core.llm-sorter", "/messages/msg", 200); !strings.Contains(body, "body_plain") || strings.Contains(body, "private") {
 		t.Fatal(body)
 	}
 	detail := get("core", "/messages/msg", 200)
-	for _, want := range []string{`"auth_results":{"spf":"pass"`, `"enrichment":`, `"summary":"summary"`, `"provider":"local"`, `"model":"model"`, "private@example.org"} {
+	for _, want := range []string{`"attachments":[]`, `"is_deleted":false`, `"auth_results":{"spf":"pass"`, `"enrichment":`, `"summary":"summary"`, `"provider":"local"`, `"model":"model"`, "private@example.org"} {
 		if !strings.Contains(detail, want) {
 			t.Fatal(detail)
 		}
