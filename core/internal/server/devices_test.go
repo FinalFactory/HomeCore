@@ -264,11 +264,15 @@ func TestPairingExchangeRateLimit(t *testing.T) {
 			t.Fatalf("attempt %d returned %d: %s", i+1, w.Code, w.Body.String())
 		}
 	}
-	for _, remote := range []string{"192.0.2.1:1000", "192.0.2.1:2000", "198.51.100.7:1000"} {
+	for _, remote := range []string{"192.0.2.1:1000", "192.0.2.1:2000"} {
 		w := post(remote, `{"code":"0000-0000"}`)
 		if w.Code != 429 || w.Header().Get("Retry-After") != "60" {
 			t.Errorf("attempt from %s after the limit returned %d (Retry-After %q)", remote, w.Code, w.Header().Get("Retry-After"))
 		}
+	}
+	// A different client IP is not locked out by one IP's failed attempts.
+	if w := post("198.51.100.7:1000", `{"code":"0000-0000"}`); w.Code != 401 {
+		t.Errorf("separate IP should not be locked out by another IP, got %d", w.Code)
 	}
 	// Throttled requests are refused before their body is read.
 	if w := post("192.0.2.1:1000", `not json`); w.Code != 429 {

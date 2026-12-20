@@ -203,6 +203,8 @@ func (m *Manager) UpdateModuleConfig(ctx context.Context, id string, changes map
 	}
 
 	env := m.moduleUserEnv(ctx, id, info)
+	oldOpenAIBase := env["OPENAI_BASE_URL"]
+	newLLMKeySupplied := false
 	for key, value := range changes {
 		next := ""
 		if value != nil {
@@ -216,8 +218,15 @@ func (m *Manager) UpdateModuleConfig(ctx context.Context, id string, changes map
 		case next == "":
 			delete(env, key)
 		default:
+			if key == "LLM_API_KEY" {
+				newLLMKeySupplied = true
+			}
 			env[key] = next
 		}
+	}
+	// Never carry a hidden LLM_API_KEY across an OPENAI_BASE_URL destination change.
+	if id == "core.llm-sorter" && env["OPENAI_BASE_URL"] != oldOpenAIBase && !newLLMKeySupplied {
+		delete(env, "LLM_API_KEY")
 	}
 	if len(env) > maxUserEnvKeys {
 		return nil, fmt.Errorf("%w: at most %d env vars can be configured", ErrInvalid, maxUserEnvKeys)

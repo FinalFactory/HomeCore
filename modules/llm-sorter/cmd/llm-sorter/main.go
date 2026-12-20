@@ -218,6 +218,10 @@ func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 		json.NewEncoder(w).Encode(c)
 	})
 	mux.HandleFunc("POST /classify", func(w http.ResponseWriter, r *http.Request) {
+		if claims := sdk.ClaimsFromContext(r.Context()); claims == nil || !claims.IsAdmin() {
+			http.Error(w, "admin required", 403)
+			return
+		}
 		var input llm.Mail
 		if !decode(w, r, &input) {
 			return

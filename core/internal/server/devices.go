@@ -44,7 +44,7 @@ func (s *Server) handlePairCreate(w http.ResponseWriter, r *http.Request) {
 // handlePairExchange trades a pairing code for a session. It is public, so
 // it shares the login limiter and answers exactly like a password login.
 func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
-	if !s.logins.allow(r.RemoteAddr, "pair") {
+	if !s.logins.allowIP(r.RemoteAddr, "pair", 5) {
 		w.Header().Set("Retry-After", "60")
 		writeErr(w, http.StatusTooManyRequests, "too many pairing attempts")
 		return

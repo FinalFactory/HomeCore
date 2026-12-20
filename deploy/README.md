@@ -48,7 +48,7 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d
 
 ## Private Registry Support (e.g. Forgejo)
 
-Set `HOMECORE_MODULE_REGISTRY=git.example.com/<owner>` (and optionally `HOMECORE_MODULE_TAG=v0.1.1`) on Core so UI Store installs pull from your private registry instead of `ghcr.io/finalfactory`.
+Set `HOMECORE_MODULE_REGISTRY=git.example.com/<owner>` (and optionally `HOMECORE_MODULE_TAG=v0.2.0`) on Core so UI Store installs pull from your private registry instead of `ghcr.io/finalfactory`.
 
 ---
 

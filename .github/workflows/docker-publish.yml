@@ -53,11 +53,11 @@ jobs:
           image="ghcr.io/${owner}/homecore-${{ matrix.name }}"
 
           tags=("--tag" "${image}:${tag}")
-          # Tag :rc for prereleases, and move :latest for stable releases + v0.x pre-1.0 releases
+          # Tag :rc for prereleases, and move :latest only for clean semver releases
           if [[ "$tag" == *-* ]]; then
             tags+=("--tag" "${image}:rc")
           fi
-          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$tag" =~ ^v0\. ]]; then
+          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             tags+=("--tag" "${image}:latest")
           fi
 
@@ -65,6 +65,7 @@ jobs:
           docker buildx build \
             --platform linux/amd64 \
             --file "${{ matrix.dockerfile }}" \
+            --build-arg "APP_VERSION=${tag#v}" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.version=${tag}" \

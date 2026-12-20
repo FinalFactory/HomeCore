@@ -139,3 +139,22 @@ func (l *loginLimiter) allow(remote, username string) bool {
 	l.attempts[user]++
 	return true
 }
+
+func (l *loginLimiter) allowIP(remote, bucket string, limit int) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	key := bucket + ":" + host
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if now := time.Now(); !now.Before(l.reset) {
+		l.reset = now.Add(time.Minute)
+		l.attempts = make(map[string]int)
+	}
+	if len(l.attempts) >= 16384 || l.attempts[key] >= limit {
+		return false
+	}
+	l.attempts[key]++
+	return true
+}
