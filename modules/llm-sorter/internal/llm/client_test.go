@@ -84,7 +84,7 @@ func TestSuppressInjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := result.Events("msg")
-	if len(events) != 1 || events[0].Subject != sdk.SubjectMailSuspicious || events[0].Payload.(map[string]any)["review_required"] != true || result.Extracted.Appointment != nil {
+	if len(events) != 1 || events[0].Subject != sdk.SubjectMailSuspicious || !events[0].Payload.(sdk.MailEnrichedEvent).PossiblePromptInjection || result.Extracted.Appointment != nil {
 		t.Fatal(events)
 	}
 }
@@ -101,6 +101,7 @@ func TestStrictOutput(t *testing.T) {
 		}
 	}
 }
+
 func TestCloudConsent(t *testing.T) {
 	c := mock(t, "openai", appointment)
 	c.Config.Acknowledged = false
@@ -113,6 +114,7 @@ func TestCloudConsent(t *testing.T) {
 		t.Error("accepted non-TLS cloud")
 	}
 }
+
 func TestProviderError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "private data", 503) }))
 	defer server.Close()

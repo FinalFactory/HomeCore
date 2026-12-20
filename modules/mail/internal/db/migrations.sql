@@ -1,4 +1,4 @@
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
+-- Core installs pg_trgm before modules start.
 
 CREATE TABLE IF NOT EXISTS mail_accounts (
     id TEXT PRIMARY KEY,
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS mail_messages (
     raw_blob_sha TEXT NOT NULL DEFAULT '',
     received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (account_id, folder, imap_uid)
+    uidvalidity BIGINT NOT NULL DEFAULT 0
 );
 
 -- Trigram GIN indexes enable instant German compound substring search ("Holz" -> "Holzleiste")
@@ -76,4 +76,40 @@ CREATE TABLE IF NOT EXISTS mail_rules (
     actions JSONB NOT NULL DEFAULT '{}'::jsonb,
     safety_mode TEXT NOT NULL DEFAULT 'auto', -- auto | approve
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE mail_accounts
+    ADD COLUMN IF NOT EXISTS uidvalidity BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS backfill_until BIGINT,
+    ADD COLUMN IF NOT EXISTS initial_since TIMESTAMPTZ;
+
+-- Mark legacy rows delivered once, without replaying the entire mailbox.
+ALTER TABLE mail_messages
+    ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ DEFAULT NOW(),
+    ADD COLUMN IF NOT EXISTS backfill BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS uidvalidity BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS llm_category TEXT,
+    ADD COLUMN IF NOT EXISTS llm_summary TEXT,
+    ADD COLUMN IF NOT EXISTS llm_extracted JSONB,
+    ADD COLUMN IF NOT EXISTS llm_provider TEXT,
+    ADD COLUMN IF NOT EXISTS llm_model TEXT,
+    ADD COLUMN IF NOT EXISTS possible_prompt_injection BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS enriched_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS bcc_addrs TEXT[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS auth_spf TEXT NOT NULL DEFAULT 'none',
+    ADD COLUMN IF NOT EXISTS auth_dkim TEXT NOT NULL DEFAULT 'none',
+    ADD COLUMN IF NOT EXISTS auth_dmarc TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE mail_messages ALTER COLUMN published_at DROP DEFAULT,
+    DROP CONSTRAINT IF EXISTS mail_messages_account_id_folder_imap_uid_key;
+CREATE UNIQUE INDEX IF NOT EXISTS mail_uid ON mail_messages(account_id,folder,uidvalidity,imap_uid);
+CREATE INDEX IF NOT EXISTS mail_outbox ON mail_messages(created_at) WHERE published_at IS NULL AND folder='INBOX';
+
+CREATE TABLE IF NOT EXISTS mail_ingest_failures (
+    account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
+    uidvalidity BIGINT NOT NULL,
+    imap_uid BIGINT NOT NULL,
+    attempts INTEGER NOT NULL,
+    last_error TEXT NOT NULL,
+    quarantined_at TIMESTAMPTZ,
+    PRIMARY KEY (account_id,uidvalidity,imap_uid)
 );

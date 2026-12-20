@@ -17,9 +17,26 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+// Upgrade existing durable consumers in place to preserve their delivery cursor.
+func (s *service) subscribe() (*nats.Subscription, error) {
+	const maxDeliver = 10
+	info, err := s.js.ConsumerInfo(sdk.StreamName, "llm-sorter")
+	if err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {
+		return nil, err
+	}
+	if info != nil && info.Config.MaxDeliver != maxDeliver {
+		cfg := info.Config
+		cfg.MaxDeliver = maxDeliver
+		if _, err = s.js.UpdateConsumer(sdk.StreamName, &cfg); err != nil {
+			return nil, err
+		}
+	}
+	return s.js.PullSubscribe(sdk.SubjectMailReceived, "llm-sorter", nats.BindStream(sdk.StreamName), nats.AckExplicit(), nats.AckWait(3*time.Minute), nats.MaxDeliver(maxDeliver))
+}
+
 func (s *service) consume(ctx context.Context) {
 	for ctx.Err() == nil {
-		sub, err := s.js.PullSubscribe(sdk.SubjectMailReceived, "llm-sorter", nats.BindStream(sdk.StreamName), nats.AckExplicit(), nats.AckWait(3*time.Minute), nats.MaxDeliver(-1))
+		sub, err := s.subscribe()
 		if err == nil {
 			s.ready.Store(true)
 			for ctx.Err() == nil {
@@ -33,6 +50,10 @@ func (s *service) consume(ctx context.Context) {
 				}
 				for _, msg := range msgs {
 					if err := s.process(ctx, msg.Data); err != nil {
+						if errors.Is(err, llm.ErrSchema) {
+							_ = msg.Term()
+							continue
+						}
 						s.retries.Add(1)
 						delay := 5 * time.Second
 						if meta, e := msg.Metadata(); e == nil {
@@ -61,13 +82,20 @@ func (s *service) process(ctx context.Context, data []byte) error {
 	var env sdk.Envelope
 	var mail sdk.MailReceivedEvent
 	if json.Unmarshal(data, &env) != nil || env.Type != sdk.SubjectMailReceived || env.Source != "core.mail" || json.Unmarshal(env.Payload, &mail) != nil || uuid.Validate(mail.MessageID) != nil {
-		log.Print("ignoring invalid mail event")
+		return llm.ErrSchema
+	}
+	if mail.Backfill {
 		return nil
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(s.mail, "/")+"/messages/"+mail.MessageID, nil)
 	if err != nil {
 		return err
 	}
+	token, err := s.mailToken(ctx)
+	if err != nil {
+		return err
+	}
+	req.Header.Set(sdk.HeaderModuleToken, token)
 	resp, err := mailClient.Do(req)
 	if err != nil {
 		return errors.New("mail module unavailable")
@@ -89,21 +117,17 @@ func (s *service) process(ctx context.Context, data []byte) error {
 	if detail.Plain == "" && detail.HTML == "" {
 		detail.Plain = mail.Snippet
 	}
-	result, err := s.client().Classify(ctx, llm.Mail{Subject: mail.Subject, Body: detail.Plain, HTML: detail.HTML})
+	client := s.client()
+	result, err := client.Classify(ctx, llm.Mail{Subject: mail.Subject, Body: detail.Plain, HTML: detail.HTML})
 	if err != nil {
 		return err
 	}
 	for _, event := range result.Events(mail.MessageID) {
-		if event.Subject == sdk.SubjectMailSuspicious {
-			if err := s.flagForReview(ctx, mail.MessageID); err != nil {
-				return err
-			}
-		}
-		if proposal, ok := event.Payload.(sdk.ApprovalRequestEvent); ok {
-			if err := s.saveProposal(ctx, &proposal); err != nil {
-				return err
-			}
-			event.Payload = proposal
+		if enrichment, ok := event.Payload.(sdk.MailEnrichedEvent); ok {
+			enrichment.Provider = client.Config.Provider
+			enrichment.Model = client.Config.Model
+			enrichment.AccountID = mail.AccountID
+			event.Payload = enrichment
 		}
 		id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(event.Subject+"/"+mail.MessageID)).String()
 		raw, err := sdk.NewEnvelope(id, event.Subject, "core.llm-sorter", event.Payload)
@@ -117,21 +141,26 @@ func (s *service) process(ctx context.Context, data []byte) error {
 	return nil
 }
 
-// Mail's PATCH replaces the entire label list. Append only the fixed review
-// marker atomically to preserve concurrent user edits and ignore model labels.
-func (s *service) flagForReview(ctx context.Context, id string) error {
-	_, err := s.db.Exec(ctx, `
-		UPDATE mail_messages SET labels = array_append(labels, 'needs-review')
-		WHERE id = $1 AND NOT ('needs-review' = ANY(labels))`, id)
-	return err
-}
-
-// Core lists proposals from PostgreSQL. Replays must preserve the original decision and details.
-func (s *service) saveProposal(ctx context.Context, proposal *sdk.ApprovalRequestEvent) error {
-	return s.db.QueryRow(ctx, `
-		INSERT INTO approvals(id,module_id,title,description,action_type,payload)
-		VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET id=excluded.id
-		RETURNING title,description,payload`,
-		proposal.ApprovalID, proposal.ModuleID, proposal.Title, proposal.Description, proposal.ActionType, proposal.Payload,
-	).Scan(&proposal.Title, &proposal.Description, &proposal.Payload)
+func (s *service) mailToken(ctx context.Context) (string, error) {
+	if s.secret == "" {
+		return "", errors.New("missing internal secret")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.core, "/")+"/api/internal/service-token", strings.NewReader(`{"module_id":"core.llm-sorter","audience":"core.mail"}`))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+s.secret)
+	resp, err := mailClient.Do(req)
+	if err != nil {
+		return "", errors.New("Core unavailable")
+	}
+	defer resp.Body.Close()
+	var reply struct {
+		Token string `json:"token"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 16384)).Decode(&reply) != nil || reply.Token == "" {
+		return "", fmt.Errorf("service token unavailable (HTTP %d)", resp.StatusCode)
+	}
+	return reply.Token, nil
 }

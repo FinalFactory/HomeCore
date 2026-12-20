@@ -22,7 +22,7 @@ import (
 
 func TestSettingsBoundary(t *testing.T) {
 	s := service{local: "http://ollama:11434", cloud: "https://api.example.org"}
-	h := s.routes()
+	h := s.routes(sdk.NewStaticKeyProvider(testPub))
 	for _, tc := range []struct {
 		admin bool
 		body  string
@@ -34,9 +34,7 @@ func TestSettingsBoundary(t *testing.T) {
 		{true, `{"provider":"openai","model":"test","endpoint":"https://external.example.org","privacy_warning_acknowledged":true}`, 400},
 	} {
 		r := httptest.NewRequest("PUT", "/config", strings.NewReader(tc.body))
-		if tc.admin {
-			r.Header.Set(sdk.HeaderUserRole, "admin")
-		}
+		signRequest(r, tc.admin)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != tc.code {
@@ -67,13 +65,31 @@ func TestJetStreamRedelivery(t *testing.T) {
 	if _, err = js.AddStream(&nats.StreamConfig{Name: sdk.StreamName, Subjects: []string{"mail.>", "approvals.>"}}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = js.AddConsumer(sdk.StreamName, &nats.ConsumerConfig{Durable: "llm-sorter", FilterSubject: sdk.SubjectMailReceived, AckPolicy: nats.AckExplicitPolicy, AckWait: 3 * time.Minute, MaxDeliver: -1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = js.Publish(sdk.SubjectMailReceived, []byte("malformed")); err != nil {
+		t.Fatal(err)
+	}
 	id := uuid.NewString()
-	mail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/api/internal/service-token" || r.Header.Get("Authorization") != "Bearer test" {
+			t.Error("wrong service auth")
+		}
+		var body map[string]string
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body["audience"] != "core.mail" || body["module_id"] != "core.llm-sorter" {
+			t.Error("wrong token request")
+		}
+		token, _ := sdk.IssueModuleTokenEd25519(testPriv, sdk.ModuleClaims{ModuleID: "core.llm-sorter", Audience: "core.mail"})
+		json.NewEncoder(w).Encode(map[string]string{"token": token})
+	}))
+	defer core.Close()
+	mail := httptest.NewServer(sdk.RequireModuleEd25519(sdk.NewStaticKeyProvider(testPub), "core.mail", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/messages/"+id {
 			t.Error(r.URL.Path)
 		}
 		io.WriteString(w, `{"body_plain":"Full message text"}`)
-	}))
+	})))
 	defer mail.Close()
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +104,11 @@ func TestJetStreamRedelivery(t *testing.T) {
 		io.WriteString(w, `{"message":{"content":"{\"category\":\"other\",\"labels\":[],\"summary\":\"ok\",\"possible_prompt_injection\":false,\"extracted\":{\"appointment\":null,\"carrier\":null,\"tracking_number\":null,\"invoice_amount\":null}}"}}`)
 	}))
 	defer provider.Close()
-	s := service{mail: mail.URL, js: js, config: llm.Config{Provider: "ollama", Endpoint: provider.URL, Model: "test"}}
+	s := service{core: core.URL, secret: "test", mail: mail.URL, js: js, config: llm.Config{Provider: "ollama", Endpoint: provider.URL, Model: "test"}}
+	backfill, _ := sdk.NewEnvelope("id", sdk.SubjectMailReceived, "core.mail", sdk.MailReceivedEvent{MessageID: id, Backfill: true})
+	if err := s.process(context.Background(), backfill); err != nil || calls.Load() != 0 {
+		t.Fatal("classified backfill")
+	}
 	input, _ := sdk.NewEnvelope("id", sdk.SubjectMailReceived, "core.mail", sdk.MailReceivedEvent{MessageID: id})
 	if _, err = js.Publish(sdk.SubjectMailReceived, input); err != nil {
 		t.Fatal(err)
@@ -114,7 +134,7 @@ func TestJetStreamRedelivery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.NumAckPending == 0 && info.NumPending == 0 && s.processed.Load() == 1 {
+		if info.Config.MaxDeliver == 10 && info.NumAckPending == 0 && info.NumPending == 0 && s.processed.Load() == 1 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -124,7 +144,7 @@ func TestJetStreamRedelivery(t *testing.T) {
 	}
 }
 
-func TestProposalAndSettings(t *testing.T) {
+func TestSettingsPersistence(t *testing.T) {
 	url := os.Getenv("HOMECORE_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("set HOMECORE_TEST_DATABASE_URL to use a test PostgreSQL server")
@@ -140,44 +160,32 @@ func TestProposalAndSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(ctx, `CREATE TEMP TABLE sorter_settings(singleton bool PRIMARY KEY,config jsonb);
- CREATE TEMP TABLE mail_messages(id text PRIMARY KEY,labels text[]);
- INSERT INTO mail_messages VALUES('m',ARRAY['personal']);
- CREATE TEMP TABLE approvals(id text PRIMARY KEY,module_id text,title text,description text,action_type text,payload jsonb,status text DEFAULT 'pending')`); err != nil {
+	if _, err = db.Exec(ctx, `CREATE TEMP TABLE sorter_settings(singleton bool PRIMARY KEY,config jsonb)`); err != nil {
 		t.Fatal(err)
 	}
 	s := service{db: db, cloud: "https://api.example.org"}
-	for range 2 {
-		if err := s.flagForReview(ctx, "m"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var labels []string
-	if err := db.QueryRow(ctx, "SELECT labels FROM mail_messages WHERE id='m'").Scan(&labels); err != nil || strings.Join(labels, ",") != "personal,needs-review" {
-		t.Fatal(labels, err)
-	}
-	h := s.routes()
+	h := s.routes(sdk.NewStaticKeyProvider(testPub))
 	r := httptest.NewRequest("PUT", "/config", strings.NewReader(`{"provider":"openai","model":"test","privacy_warning_acknowledged":true}`))
-	r.Header.Set(sdk.HeaderUserRole, "admin")
+	signRequest(r, true)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	var saved llm.Config
 	if w.Code != 200 || db.QueryRow(ctx, "SELECT config FROM sorter_settings").Scan(&saved) != nil || saved.Endpoint != s.cloud || !saved.Acknowledged {
 		t.Fatal(w.Body)
 	}
-	proposal := sdk.ApprovalRequestEvent{ApprovalID: "a", ModuleID: "core.llm-sorter", Title: "Test", ActionType: "calendar.create_event", Payload: json.RawMessage(`{"title":"Test"}`)}
-	if err = s.saveProposal(ctx, &proposal); err != nil {
-		t.Fatal(err)
+}
+
+var testPub, testPriv = sdk.DeriveTokenKeyPair([]byte("test only"))
+
+func signRequest(r *http.Request, admin bool) {
+	role := "user"
+	if admin {
+		role = "admin"
 	}
-	if _, err = db.Exec(ctx, "UPDATE approvals SET status='rejected'"); err != nil {
-		t.Fatal(err)
+	token, err := sdk.IssueModuleTokenEd25519(testPriv, sdk.ModuleClaims{ModuleID: "core", Audience: "core.llm-sorter", Role: role})
+	if err != nil {
+		panic(err)
 	}
-	proposal.Title = "Changed"
-	if err = s.saveProposal(ctx, &proposal); err != nil {
-		t.Fatal(err)
-	}
-	var status string
-	if db.QueryRow(ctx, "SELECT status FROM approvals").Scan(&status) != nil || status != "rejected" || proposal.Title != "Test" {
-		t.Fatal("replayed proposal changed")
-	}
+	r.Header.Set(sdk.HeaderModuleToken, token)
+	r.Header.Set(sdk.HeaderUserRole, "admin") // Spoofed headers must not elevate a user.
 }

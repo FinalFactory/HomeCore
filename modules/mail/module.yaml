@@ -28,6 +28,7 @@ permissions:
       - notify.push
     subscribe:
       - mail.enriched
+      - mail.suspicious_prompt
       - approvals.resolved
   network:
     egress:

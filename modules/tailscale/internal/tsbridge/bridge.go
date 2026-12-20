@@ -108,9 +108,19 @@ func (b *Bridge) serve(ctx context.Context, key string) {
 	b.mu.Lock()
 	b.status = Status{State: "connected", URL: address}
 	b.mu.Unlock()
-	stop := context.AfterFunc(ctx, func() { server.Close() })
-	defer stop()
+	drained := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(drained)
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
+		}
+	})
 	_ = server.Serve(ln)
+	if !stop() {
+		<-drained
+	}
 }
 
 func (b *Bridge) Disconnect() {
@@ -126,7 +136,7 @@ func (b *Bridge) Disconnect() {
 	<-done
 }
 
-func (b *Bridge) Routes() http.Handler {
+func (b *Bridge) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	status := func(w http.ResponseWriter, r *http.Request) {
@@ -135,14 +145,14 @@ func (b *Bridge) Routes() http.Handler {
 	}
 	mux.HandleFunc("GET /status", status)
 	mux.HandleFunc("POST /configure", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(sdk.HeaderUserRole) != "admin" {
+		if claims := sdk.ClaimsFromContext(r.Context()); claims == nil || !claims.IsAdmin() {
 			http.Error(w, "admin required", 403)
 			return
 		}
 		var input struct {
 			AuthKey string `json:"auth_key"`
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil || strings.TrimSpace(input.AuthKey) == "" {
+		if sdk.DecodeJSON(w, r, 4096, &input) != nil || strings.TrimSpace(input.AuthKey) == "" {
 			http.Error(w, "auth_key required", 400)
 			return
 		}
@@ -153,12 +163,12 @@ func (b *Bridge) Routes() http.Handler {
 		status(w, r)
 	})
 	mux.HandleFunc("POST /disconnect", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(sdk.HeaderUserRole) != "admin" {
+		if claims := sdk.ClaimsFromContext(r.Context()); claims == nil || !claims.IsAdmin() {
 			http.Error(w, "admin required", 403)
 			return
 		}
 		b.Disconnect()
 		status(w, r)
 	})
-	return mux
+	return sdk.RequireModuleEd25519(keys, "core.tailscale", mux)
 }

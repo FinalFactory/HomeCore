@@ -30,10 +30,52 @@ func (s Server) ApplyApproval(ctx context.Context, data []byte) error {
 	if id == "" {
 		return nil
 	}
+	return s.applyID(ctx, id)
+}
+
+const approvedEvents = "status='approved' AND action_type='calendar.create_event' AND module_id IN ('core.llm-sorter','core.mail')"
+
+func (s Server) RunReconciler(ctx context.Context) {
+	tick := time.NewTicker(5 * time.Minute)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		if err := s.reconcile(ctx); err != nil {
+			log.Printf("reconcile calendar approvals: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (s Server) reconcile(ctx context.Context) error {
+	rows, err := s.DB.Query(ctx, "SELECT id FROM approvals WHERE "+approvedEvents+
+		" AND NOT EXISTS(SELECT 1 FROM calendar_applied_approvals WHERE approval_id=approvals.id)")
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := s.applyID(ctx, id); err != nil {
+			failures = errors.Join(failures, err)
+		}
+	}
+	return failures
+}
+
+func (s Server) applyID(ctx context.Context, id string) error {
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var raw []byte
-		err := tx.QueryRow(ctx, `SELECT payload FROM approvals WHERE id=$1 AND status='approved'
- AND action_type='calendar.create_event' FOR SHARE`, id).Scan(&raw)
+		err := tx.QueryRow(ctx, `SELECT payload FROM approvals WHERE id=$1 AND `+approvedEvents+` FOR SHARE`, id).Scan(&raw)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

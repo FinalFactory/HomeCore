@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -23,13 +22,13 @@ import (
 )
 
 type service struct {
-	db                 *pgxpool.Pool
-	js                 nats.JetStreamContext
-	local, cloud, mail string
-	mu                 sync.RWMutex
-	config             llm.Config
-	ready              atomic.Bool
-	processed, retries atomic.Uint64
+	db                               *pgxpool.Pool
+	js                               nats.JetStreamContext
+	local, cloud, mail, core, secret string
+	mu                               sync.RWMutex
+	config                           llm.Config
+	ready                            atomic.Bool
+	processed, retries               atomic.Uint64
 }
 
 func env(key, def string) string {
@@ -38,6 +37,7 @@ func env(key, def string) string {
 	}
 	return def
 }
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -46,7 +46,17 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	s := &service{db: db, local: env("OLLAMA_URL", "http://host.docker.internal:11434"), cloud: env("OPENAI_BASE_URL", "https://api.openai.com"), mail: env("HOMECORE_MAIL_URL", "http://mail:8081")}
+	s := &service{
+		db:     db,
+		local:  env("OLLAMA_URL", "http://host.docker.internal:11434"),
+		cloud:  env("OPENAI_BASE_URL", "https://api.openai.com"),
+		mail:   env("MAIL_URL", env("HOMECORE_MAIL_URL", "http://mail:8081")),
+		core:   env("CORE_URL", "http://core:8080"),
+		secret: os.Getenv("HOMECORE_INTERNAL_SECRET"),
+	}
+	if s.secret == "" {
+		log.Fatal("HOMECORE_INTERNAL_SECRET is required")
+	}
 	if _, err = db.Exec(ctx, `CREATE TABLE IF NOT EXISTS sorter_settings (singleton boolean PRIMARY KEY CHECK(singleton), config jsonb NOT NULL)`); err != nil {
 		log.Fatal(err)
 	}
@@ -74,10 +84,17 @@ func main() {
 		log.Fatal(err)
 	}
 	go s.consume(ctx)
-	srv := &http.Server{Addr: ":8083", Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
-	go func() { <-ctx.Done(); srv.Close() }()
-	if err = srv.ListenAndServe(); err != http.ErrServerClosed {
-		log.Fatal(err)
+	srv := &http.Server{Addr: ":8083", Handler: s.routes(sdk.NewCoreKeyProvider(s.core, nil)), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	}()
+	<-ctx.Done()
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdown); err != nil {
+		log.Printf("HTTP shutdown: %v", err)
 	}
 }
 
@@ -98,16 +115,14 @@ func (s *service) client() llm.Client {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
-	d.DisallowUnknownFields()
-	if d.Decode(target) != nil || d.Decode(new(any)) != io.EOF {
+	if sdk.DecodeJSON(w, r, 2<<20, target) != nil {
 		http.Error(w, "invalid JSON", 400)
 		return false
 	}
 	return true
 }
 
-func (s *service) routes() http.Handler {
+func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +134,7 @@ func (s *service) routes() http.Handler {
 		json.NewEncoder(w).Encode(s.client().Config)
 	})
 	mux.HandleFunc("PUT /config", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(sdk.HeaderUserRole) != "admin" {
+		if claims := sdk.ClaimsFromContext(r.Context()); claims == nil || !claims.IsAdmin() {
 			http.Error(w, "admin required", 403)
 			return
 		}
@@ -164,5 +179,5 @@ func (s *service) routes() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(result)
 	})
-	return mux
+	return sdk.RequireModuleEd25519(keys, "core.llm-sorter", mux)
 }
