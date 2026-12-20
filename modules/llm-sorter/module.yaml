@@ -1,6 +1,6 @@
 id: core.llm-sorter
 name: Mail Sorter
-version: 0.2.0
+version: 0.2.1
 runtime:
   type: container
   image: ghcr.io/finalfactory/homecore-llm-sorter:latest

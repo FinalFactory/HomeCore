@@ -1,6 +1,6 @@
 id: core.calendar
 name: Calendar
-version: 0.2.0
+version: 0.2.1
 runtime:
   type: container
   image: ghcr.io/finalfactory/homecore-calendar:latest
