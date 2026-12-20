@@ -267,11 +267,13 @@ func (d *DockerClient) verifyManaged(ctx context.Context, containerID, expectedM
 	return info, nil
 }
 
-// EnsureCoreNetwork ensures a shared bridge network exists for sibling modules,
+// EnsureCoreNetwork ensures a shared internal bridge network exists for sibling modules,
 // attaches Core itself with the "core" DNS alias when running inside Docker,
-// and returns any additional user-defined networks Core is attached to (e.g. a Postgres network).
+// and returns any additional bridge networks Core is attached to (e.g. a Postgres bridge)
+// when no explicit preferred network was configured. Never attaches modules to macvlan/ipvlan VLANs.
 func (d *DockerClient) EnsureCoreNetwork(ctx context.Context, preferred string) (string, []string, error) {
-	primary := strings.TrimSpace(preferred)
+	explicit := strings.TrimSpace(preferred)
+	primary := explicit
 	if primary == "" {
 		primary = defaultNetworkName
 	}
@@ -297,14 +299,16 @@ func (d *DockerClient) EnsureCoreNetwork(ctx context.Context, preferred string) 
 		self, _, err := d.inspectContainer(ctx, d.selfID)
 		if err == nil && self != nil {
 			attachedPrimary := false
-			hasCoreAlias := false
-			for netName, endpoint := range self.NetworkSettings.Networks {
+			for netName := range self.NetworkSettings.Networks {
 				if netName == primary {
 					attachedPrimary = true
-					hasCoreAlias = slices.Contains(endpoint.Aliases, "core")
 					continue
 				}
-				if netName != "bridge" && netName != "host" && netName != "none" {
+				if explicit != "" || netName == "bridge" || netName == "host" || netName == "none" {
+					continue
+				}
+				// Only bridge networks (e.g. a separate Postgres bridge); never macvlan/ipvlan VLANs like br0.30.
+				if d.networkDriver(ctx, netName) == "bridge" {
 					extraNets = append(extraNets, netName)
 				}
 			}
@@ -319,16 +323,21 @@ func (d *DockerClient) EnsureCoreNetwork(ctx context.Context, preferred string) 
 				if _, cerr := d.doJSON(ctx, http.MethodPost, "/networks/"+url.PathEscape(primary)+"/connect", connectReq, nil); cerr != nil {
 					return "", nil, fmt.Errorf("connect core to %s: %w", primary, cerr)
 				}
-			} else if !hasCoreAlias && strings.TrimPrefix(self.Name, "/") != "core" {
-				// Best-effort: reconnect isn't needed if core container is already named "core";
-				// if it has a custom name on primary, add alias via disconnect+connect only if extraNets exist
-				// or leave CoreInternalURL configurable.
-				_ = hasCoreAlias
 			}
 		}
 	}
 	slices.Sort(extraNets)
 	return primary, extraNets, nil
+}
+
+func (d *DockerClient) networkDriver(ctx context.Context, name string) string {
+	var info struct {
+		Driver string `json:"Driver"`
+	}
+	if _, err := d.doJSON(ctx, http.MethodGet, "/networks/"+url.PathEscape(name), nil, &info); err != nil {
+		return ""
+	}
+	return info.Driver
 }
 
 func (d *DockerClient) ImageExists(ctx context.Context, image string) bool {

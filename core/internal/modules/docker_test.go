@@ -14,7 +14,7 @@ import (
 
 type fakeDocker struct {
 	mu         sync.Mutex
-	networks   map[string]bool
+	networks   map[string]string // network -> driver
 	connected  map[string][]string // network -> container IDs
 	pulled     []string
 	containers map[string]*fakeContainer
@@ -37,15 +37,15 @@ type fakeContainer struct {
 
 func newFakeDocker() *fakeDocker {
 	return &fakeDocker{
-		networks:   map[string]bool{"proxynet": true},
-		connected:  map[string][]string{},
+		networks:  map[string]string{"proxynet": "bridge", "br0.30": "macvlan"},
+		connected: map[string][]string{},
 		containers: map[string]*fakeContainer{
 			"core-self": {
 				ID:       "core-self",
 				Name:     "/HomeCore",
 				Labels:   map[string]string{},
 				State:    "running",
-				Networks: map[string][]string{"proxynet": {"HomeCore"}},
+				Networks: map[string][]string{"proxynet": {"HomeCore"}, "br0.30": {}},
 			},
 			"unmanaged-1": {
 				ID:     "unmanaged-1",
@@ -71,18 +71,21 @@ func (f *fakeDocker) handler() http.Handler {
 
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
 			name := strings.TrimPrefix(p, "/networks/")
-			if f.networks[name] {
+			if drv, ok := f.networks[name]; ok {
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"Name":"` + name + `"}`))
+				_, _ = w.Write([]byte(`{"Name":"` + name + `","Driver":"` + drv + `"}`))
 			} else {
 				w.WriteHeader(http.StatusNotFound)
 			}
 			return
 
 		case r.Method == http.MethodPost && p == "/networks/create":
-			var req struct{ Name string }
+			var req struct{ Name, Driver string }
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			f.networks[req.Name] = true
+			if req.Driver == "" {
+				req.Driver = "bridge"
+			}
+			f.networks[req.Name] = req.Driver
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"Id":"net-1"}`))
 			return
@@ -340,7 +343,15 @@ func TestSiblingModuleLifecycleAndSecurity(t *testing.T) {
 		t.Fatalf("missing security hardening on module container: %+v", mailC)
 	}
 	if !slices.Contains(fd.connected["proxynet"], mailC.ID) {
-		t.Fatalf("expected mail container connected to extra network proxynet")
+		t.Fatalf("expected mail container connected to extra bridge network proxynet")
+	}
+	if slices.Contains(fd.connected["br0.30"], mailC.ID) {
+		t.Fatalf("sibling module must NEVER be attached to macvlan VLAN br0.30")
+	}
+	// Explicit HOMECORE_DOCKER_NETWORK should keep modules strictly on that single network.
+	primaryOnly, extras, err := mgr.docker.EnsureCoreNetwork(t.Context(), "homecore-net")
+	if err != nil || primaryOnly != "homecore-net" || len(extras) != 0 {
+		t.Fatalf("explicit network must not attach extras: primary=%q extras=%v err=%v", primaryOnly, extras, err)
 	}
 	hasMaster := slices.ContainsFunc(mailC.Env, func(s string) bool { return strings.HasPrefix(s, "HOMECORE_MASTER_KEY=") })
 	hasInternal := slices.ContainsFunc(mailC.Env, func(s string) bool { return strings.HasPrefix(s, "HOMECORE_INTERNAL_SECRET=") })
