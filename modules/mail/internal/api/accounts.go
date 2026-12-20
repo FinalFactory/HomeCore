@@ -17,6 +17,7 @@ var validColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 type accountInput struct {
 	Label        string `json:"label"`
+	AccountGroup string `json:"account_group"`
 	EmailAddress string `json:"email_address"`
 	Color        string `json:"color"`
 	Provider     string `json:"provider"`
@@ -44,11 +45,12 @@ func (req *accountInput) normalize(ctx context.Context, db interface {
 	req.ProviderID = strings.TrimSpace(req.ProviderID)
 	req.Username = strings.TrimSpace(req.Username)
 	req.Label = strings.TrimSpace(req.Label)
+	req.AccountGroup = strings.TrimSpace(req.AccountGroup)
 	req.IMAPHost = strings.TrimSpace(req.IMAPHost)
 	req.SMTPHost = strings.TrimSpace(req.SMTPHost)
 	sender, err := mail.ParseAddress(req.EmailAddress)
-	if err != nil || sender.Address != req.EmailAddress || strings.ContainsAny(req.Label, "\r\n") {
-		return errValidation("invalid account address or label")
+	if err != nil || sender.Address != req.EmailAddress || strings.ContainsAny(req.Label, "\r\n") || strings.ContainsAny(req.AccountGroup, "\r\n") || len(req.AccountGroup) > 80 {
+		return errValidation("invalid account address, name or group")
 	}
 
 	usernameMode := "email"
@@ -166,11 +168,11 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	id := uuid.NewString()
 	_, err = s.db.Exec(r.Context(), `
 		INSERT INTO mail_accounts (
-			id, label, email_address, color, provider, provider_id,
+			id, label, account_group, email_address, color, provider, provider_id,
 			imap_host, imap_port, smtp_host, smtp_port,
 			username, password_enc, sync_mode, enabled
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE)
-	`, id, req.Label, req.EmailAddress, req.Color, req.Provider, nullProvider(req.ProviderID),
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,TRUE)
+	`, id, req.Label, req.AccountGroup, req.EmailAddress, req.Color, req.Provider, nullProvider(req.ProviderID),
 		req.IMAPHost, req.IMAPPort, req.SMTPHost, req.SMTPPort,
 		req.Username, enc, req.SyncMode)
 	if err != nil {
@@ -185,12 +187,13 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Label      *string `json:"label"`
-		Color      *string `json:"color"`
-		ProviderID *string `json:"provider_id"`
-		SyncMode   *string `json:"sync_mode"`
-		Username   *string `json:"username"`
-		Password   string  `json:"password"`
+		Label        *string `json:"label"`
+		AccountGroup *string `json:"account_group"`
+		Color        *string `json:"color"`
+		ProviderID   *string `json:"provider_id"`
+		SyncMode     *string `json:"sync_mode"`
+		Username     *string `json:"username"`
+		Password     string  `json:"password"`
 	}
 	if err := sdk.DecodeJSON(w, r, 1<<20, &in); err != nil {
 		writeErr(w, 400, "invalid json")
@@ -206,13 +209,16 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		err := tx.QueryRow(ctx, `SELECT label,email_address,color,provider,coalesce(provider_id,''),imap_host,imap_port,smtp_host,smtp_port,username,password_enc,sync_mode
- FROM mail_accounts WHERE id=$1 FOR UPDATE`, id).Scan(&req.Label, &req.EmailAddress, &req.Color, &req.Provider, &req.ProviderID, &req.IMAPHost, &req.IMAPPort, &req.SMTPHost, &req.SMTPPort, &req.Username, &enc, &req.SyncMode)
+		err := tx.QueryRow(ctx, `SELECT label,account_group,email_address,color,provider,coalesce(provider_id,''),imap_host,imap_port,smtp_host,smtp_port,username,password_enc,sync_mode
+ FROM mail_accounts WHERE id=$1 FOR UPDATE`, id).Scan(&req.Label, &req.AccountGroup, &req.EmailAddress, &req.Color, &req.Provider, &req.ProviderID, &req.IMAPHost, &req.IMAPPort, &req.SMTPHost, &req.SMTPPort, &req.Username, &enc, &req.SyncMode)
 		if err != nil {
 			return err
 		}
 		if in.Label != nil {
 			req.Label = *in.Label
+		}
+		if in.AccountGroup != nil {
+			req.AccountGroup = *in.AccountGroup
 		}
 		if in.Color != nil {
 			req.Color = *in.Color
@@ -240,9 +246,9 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		_, err = tx.Exec(ctx, `UPDATE mail_accounts SET label=$2,color=$3,provider=$4,provider_id=$5,
- imap_host=$6,imap_port=$7,smtp_host=$8,smtp_port=$9,username=$10,password_enc=$11,sync_mode=$12
- WHERE id=$1`, id, req.Label, req.Color, req.Provider, nullProvider(req.ProviderID), req.IMAPHost, req.IMAPPort, req.SMTPHost, req.SMTPPort, req.Username, enc, req.SyncMode)
+		_, err = tx.Exec(ctx, `UPDATE mail_accounts SET label=$2,account_group=$3,color=$4,provider=$5,provider_id=$6,
+ imap_host=$7,imap_port=$8,smtp_host=$9,smtp_port=$10,username=$11,password_enc=$12,sync_mode=$13
+ WHERE id=$1`, id, req.Label, req.AccountGroup, req.Color, req.Provider, nullProvider(req.ProviderID), req.IMAPHost, req.IMAPPort, req.SMTPHost, req.SMTPPort, req.Username, enc, req.SyncMode)
 		return err
 	})
 	if err != nil {

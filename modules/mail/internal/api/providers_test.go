@@ -188,3 +188,110 @@ func TestMailProvidersAndTemplateAccounts(t *testing.T) {
 		t.Fatal("linked account unexpectedly deleted when provider was deleted")
 	}
 }
+
+func TestAccountGroupsAndMultiAccountMessageFilter(t *testing.T) {
+	s, request := testServer(t)
+	call := func(method, path string, body any, status int) []byte {
+		t.Helper()
+		return request(method, path, body, status).Body.Bytes()
+	}
+
+	// Reject invalid account_group (> 80 chars).
+	call(http.MethodPost, "/accounts", map[string]any{
+		"provider_id":   "gmail",
+		"email_address": "bad@example.org",
+		"password":      "pw",
+		"account_group": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}, http.StatusBadRequest)
+
+	createAcct := func(email, label, group string) string {
+		t.Helper()
+		var out struct {
+			ID string `json:"id"`
+		}
+		raw := call(http.MethodPost, "/accounts", map[string]any{
+			"provider_id":   "gmail",
+			"email_address": email,
+			"password":      "pw",
+			"label":         label,
+			"account_group": group,
+		}, http.StatusCreated)
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.ID
+	}
+
+	idA := createAcct("alice@example.org", "Work", "Work")
+	idB := createAcct("billing@example.org", "Work", "Work")
+	idC := createAcct("me@personal.example", "Personal", "Home")
+
+	// List returns account_group.
+	var accResp struct {
+		Accounts []accountDTO `json:"accounts"`
+	}
+	if err := json.Unmarshal(call(http.MethodGet, "/accounts", nil, http.StatusOK), &accResp); err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]string{}
+	for _, a := range accResp.Accounts {
+		groups[a.ID] = a.AccountGroup
+	}
+	if groups[idA] != "Work" || groups[idB] != "Work" || groups[idC] != "Home" {
+		t.Fatalf("unexpected account groups: %+v", groups)
+	}
+
+	// Seed one inbox message per account.
+	seedMsg := func(msgID, acctID, subject string) {
+		t.Helper()
+		_, err := s.db.Exec(t.Context(), `
+			INSERT INTO mail_messages (id, account_id, folder, from_addr, to_addrs, subject, snippet, received_at)
+			VALUES ($1, $2, 'INBOX', 'sender@example.net', ARRAY['to@example.org'], $3, 'hello', NOW())
+		`, msgID, acctID, subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedMsg("msg-a", idA, "Alpha")
+	seedMsg("msg-b", idB, "Beta")
+	seedMsg("msg-c", idC, "Gamma")
+
+	// Multi-account filter returns only messages belonging to the requested group IDs.
+	var msgResp struct {
+		Messages []struct {
+			ID        string `json:"id"`
+			AccountID string `json:"account_id"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(call(http.MethodGet, "/messages?view=inbox&account_ids="+idA+","+idB, nil, http.StatusOK), &msgResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(msgResp.Messages) != 2 {
+		t.Fatalf("expected 2 group messages, got %d: %+v", len(msgResp.Messages), msgResp.Messages)
+	}
+	for _, m := range msgResp.Messages {
+		if m.AccountID != idA && m.AccountID != idB {
+			t.Fatalf("unexpected message in group filter: %+v", m)
+		}
+	}
+
+	// Updating and clearing account_group via PUT /accounts/{id} works.
+	call(http.MethodPut, "/accounts/"+idB, map[string]any{
+		"account_group": "Finance",
+	}, http.StatusOK)
+	call(http.MethodPut, "/accounts/"+idC, map[string]any{
+		"account_group": "",
+	}, http.StatusOK)
+
+	accResp.Accounts = nil
+	if err := json.Unmarshal(call(http.MethodGet, "/accounts", nil, http.StatusOK), &accResp); err != nil {
+		t.Fatal(err)
+	}
+	groups = map[string]string{}
+	for _, a := range accResp.Accounts {
+		groups[a.ID] = a.AccountGroup
+	}
+	if groups[idB] != "Finance" || groups[idC] != "" {
+		t.Fatalf("account_group update/clear failed: %+v", groups)
+	}
+}

@@ -83,6 +83,7 @@ type accountDTO struct {
 	SupportsBcc  bool       `json:"supports_bcc"`
 	ID           string     `json:"id"`
 	Label        string     `json:"label"`
+	AccountGroup string     `json:"account_group"`
 	EmailAddress string     `json:"email_address"`
 	Color        string     `json:"color"`
 	Provider     string     `json:"provider"`
@@ -101,7 +102,7 @@ type accountDTO struct {
 
 func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.Query(r.Context(), `
-		SELECT a.id, a.label, a.email_address, a.color, a.provider, a.provider_id,
+		SELECT a.id, a.label, a.account_group, a.email_address, a.color, a.provider, a.provider_id,
 		       a.imap_host, a.imap_port, a.smtp_host, a.smtp_port,
 		       a.username, a.sync_mode, a.enabled, a.last_sync_at, a.last_error,
 		       COALESCE((SELECT COUNT(*) FROM mail_messages m WHERE m.account_id = a.id AND m.folder='INBOX' AND m.is_read = FALSE AND m.is_deleted = FALSE AND m.is_archived = FALSE), 0)
@@ -115,7 +116,7 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	out := make([]accountDTO, 0)
 	for rows.Next() {
 		a := accountDTO{SupportsBcc: true}
-		if err := rows.Scan(&a.ID, &a.Label, &a.EmailAddress, &a.Color, &a.Provider, &a.ProviderID,
+		if err := rows.Scan(&a.ID, &a.Label, &a.AccountGroup, &a.EmailAddress, &a.Color, &a.Provider, &a.ProviderID,
 			&a.IMAPHost, &a.IMAPPort, &a.SMTPHost, &a.SMTPPort,
 			&a.Username, &a.SyncMode, &a.Enabled, &a.LastSyncAt, &a.LastError, &a.UnreadCount); err == nil {
 			out = append(out, a)
@@ -175,6 +176,7 @@ type messageSummary struct {
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	accountID := strings.TrimSpace(r.URL.Query().Get("account_id"))
+	accountIDsRaw := strings.TrimSpace(r.URL.Query().Get("account_ids"))
 	view := strings.TrimSpace(r.URL.Query().Get("view")) // inbox | starred | archived | sent | trash | all
 	limit := 50
 	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 && l <= 200 {
@@ -203,6 +205,18 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "m.account_id = $"+strconv.Itoa(argIdx))
 		args = append(args, accountID)
 		argIdx++
+	} else if accountIDsRaw != "" {
+		ids := make([]string, 0)
+		for _, part := range strings.Split(accountIDsRaw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				ids = append(ids, p)
+			}
+		}
+		if len(ids) > 0 {
+			where = append(where, "m.account_id = ANY($"+strconv.Itoa(argIdx)+"::text[])")
+			args = append(args, ids)
+			argIdx++
+		}
 	}
 	if q != "" {
 		// pg_trgm accelerated ILIKE substring search ("Holz" -> "Holzleiste")

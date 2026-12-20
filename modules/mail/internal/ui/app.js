@@ -40,6 +40,7 @@ let accounts = [],
   editingProviderId = null,
   selectProviderAfterSave = false,
   filter = "",
+  filterGroup = null,
   view = "inbox",
   selected,
   version = 0,
@@ -349,7 +350,17 @@ const emptyRow = (glyph, title, hint) =>
   `<div class="empty"><span class="ico">${icon(glyph)}</span><h2>${title}</h2><p>${hint}</p></div>`;
 
 const DRAFT_PROVIDER_KEY = "homecore.mail.addAccount.provider_id";
-const DRAFT_LABEL_KEY = "homecore.mail.addAccount.label";
+const DRAFT_GROUP_KEY = "homecore.mail.addAccount.account_group";
+const ACCOUNT_SORT_KEY = "homecore.mail.accountSort";
+const COLLAPSED_GROUPS_KEY = "homecore.mail.collapsedGroups";
+const SORT_MODES = new Set([
+  "group",
+  "domain",
+  "provider",
+  "alpha",
+  "unread",
+  "added",
+]);
 const loadDraft = (key) => {
   try {
     return localStorage.getItem(key) || "";
@@ -363,7 +374,153 @@ const saveDraft = (key, value) => {
     else localStorage.removeItem(key);
   } catch {}
 };
-let draftLabelRestored = false;
+const loadCollapsedGroups = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) || "[]");
+    return new Set(Array.isArray(raw) ? raw : []);
+  } catch {
+    return new Set();
+  }
+};
+const saveCollapsedGroups = () => {
+  try {
+    localStorage.setItem(
+      COLLAPSED_GROUPS_KEY,
+      JSON.stringify([...collapsedGroups]),
+    );
+  } catch {}
+};
+let draftGroupRestored = false;
+let accountSortPref = SORT_MODES.has(loadDraft(ACCOUNT_SORT_KEY))
+  ? loadDraft(ACCOUNT_SORT_KEY)
+  : "";
+const collapsedGroups = loadCollapsedGroups();
+const accountSortSelect = $("#accountSort");
+
+function effectiveAccountSort() {
+  if (accountSortPref) return accountSortPref;
+  return accounts.some((a) => (a.account_group || "").trim())
+    ? "group"
+    : "alpha";
+}
+function emailDomain(addr) {
+  const i = String(addr || "").lastIndexOf("@");
+  return i >= 0 ? addr.slice(i + 1).toLowerCase() : "";
+}
+function emailLocalPart(addr) {
+  const i = String(addr || "").lastIndexOf("@");
+  return i > 0 ? addr.slice(0, i) : addr || "";
+}
+function duplicateLabelSet() {
+  const counts = new Map();
+  for (const a of accounts) {
+    const key = (a.label || "").trim().toLowerCase();
+    if (key) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const dups = new Set();
+  for (const [key, n] of counts) if (n > 1) dups.add(key);
+  return dups;
+}
+// Show the explicit display name when unique, or fall back to email (or local
+// part inside a domain group) when several accounts share the same label.
+function accountDisplayName(a, { inDomainGroup = false, dups = duplicateLabelSet() } = {}) {
+  const label = (a?.label || "").trim();
+  const group = (a?.account_group || "").trim();
+  const key = label.toLowerCase();
+  const email = a?.email_address || "";
+  const generic =
+    !label ||
+    dups.has(key) ||
+    (group && key === group.toLowerCase());
+  if (!generic) {
+    if (inDomainGroup && key === email.toLowerCase()) {
+      return emailLocalPart(email) || label;
+    }
+    return label;
+  }
+  return inDomainGroup ? emailLocalPart(email) || email || label : email || label;
+}
+function compareAccounts(a, b, mode, dups) {
+  if (mode === "unread") {
+    if (b.unread_count !== a.unread_count) return b.unread_count - a.unread_count;
+  }
+  const na = accountDisplayName(a, { dups });
+  const nb = accountDisplayName(b, { dups });
+  const cmp = na.localeCompare(nb, undefined, { sensitivity: "base" });
+  if (cmp !== 0) return cmp;
+  return (a.email_address || "").localeCompare(b.email_address || "", undefined, {
+    sensitivity: "base",
+  });
+}
+function buildAccountBuckets(mode, dups) {
+  const grouped = mode === "group" || mode === "domain" || mode === "provider";
+  if (!grouped) {
+    const list =
+      mode === "added"
+        ? [...accounts]
+        : [...accounts].sort((a, b) => compareAccounts(a, b, mode, dups));
+    return { grouped: false, items: list, buckets: [] };
+  }
+  if (mode === "group" && !accounts.some((a) => (a.account_group || "").trim())) {
+    return {
+      grouped: false,
+      items: [...accounts].sort((a, b) => compareAccounts(a, b, "alpha", dups)),
+      buckets: [],
+    };
+  }
+  const map = new Map();
+  for (const a of accounts) {
+    let label = "";
+    let fallback = false;
+    if (mode === "group") {
+      label = (a.account_group || "").trim();
+      if (!label) {
+        label = "Ungrouped";
+        fallback = true;
+      }
+    } else if (mode === "domain") {
+      label = emailDomain(a.email_address);
+      if (!label) {
+        label = "Other";
+        fallback = true;
+      }
+    } else if (mode === "provider") {
+      label = (a.provider || "").trim();
+      if (!label) {
+        label = "Custom";
+        fallback = true;
+      }
+    }
+    const key = `${mode}:${fallback ? "\u0000" : ""}${label.toLowerCase()}`;
+    if (!map.has(key)) {
+      map.set(key, { key, label, fallback, accounts: [] });
+    }
+    map.get(key).accounts.push(a);
+  }
+  const buckets = [...map.values()].sort((a, b) => {
+    if (a.fallback !== b.fallback) return a.fallback ? 1 : -1;
+    return a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
+  });
+  for (const bucket of buckets) {
+    bucket.accounts.sort((a, b) => compareAccounts(a, b, "alpha", dups));
+    bucket.ids = bucket.accounts.map((a) => a.id);
+    bucket.unread_count = bucket.accounts.reduce(
+      (n, a) => n + a.unread_count,
+      0,
+    );
+  }
+  return { grouped: true, items: [], buckets };
+}
+function renderGroupSuggestions() {
+  const list = $("#groupSuggestions");
+  if (!list) return;
+  const groups = [
+    ...new Set(
+      accounts.map((a) => (a.account_group || "").trim()).filter(Boolean),
+    ),
+  ].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  list.replaceChildren(...groups.map((g) => new Option(g, g)));
+}
 
 function renderProviders(preferID) {
   if (!settings) return;
@@ -375,10 +532,10 @@ function renderProviders(preferID) {
   } else if (providers.length) {
     select.value = providers[0].id;
   }
-  if (!draftLabelRestored) {
-    draftLabelRestored = true;
-    if (!account.elements.label.value) {
-      account.elements.label.value = loadDraft(DRAFT_LABEL_KEY);
+  if (!draftGroupRestored) {
+    draftGroupRestored = true;
+    if (!account.elements.account_group.value) {
+      account.elements.account_group.value = loadDraft(DRAFT_GROUP_KEY);
     }
   }
   $("#providers").innerHTML =
@@ -509,11 +666,16 @@ providerForm.onsubmit = run(async () => {
 });
 
 const count = (n) => `<small class="count${n ? "" : " zero"}">${n || 0}</small>`;
+function activeFilterAccounts() {
+  if (filter) return accounts.filter((a) => a.id === filter);
+  if (filterGroup?.ids?.length) {
+    const idSet = new Set(filterGroup.ids);
+    return accounts.filter((a) => idSet.has(a.id));
+  }
+  return accounts;
+}
 function unreadTotal() {
-  return (filter ? accounts.filter((a) => a.id === filter) : accounts).reduce(
-    (n, a) => n + a.unread_count,
-    0,
-  );
+  return activeFilterAccounts().reduce((n, a) => n + a.unread_count, 0);
 }
 function renderFolders() {
   const unread = unreadTotal();
@@ -523,24 +685,31 @@ function renderFolders() {
   ).join("");
 }
 function renderAccounts() {
+  const dups = duplicateLabelSet();
+  renderGroupSuggestions();
   if (settings) {
     $("#accountCount").textContent = accounts.length
       ? plural(accounts.length, "account") + " syncing into the unified inbox."
       : "";
     $("#accounts").innerHTML =
       accounts
-        .map(
-          (a) => `<div class="item">
- <span class="avatar" style="--c:${color(a.color)}">${esc(initials(a.label))}</span>
+        .map((a) => {
+          const shown = accountDisplayName(a, { dups });
+          const subEmail =
+            shown.toLowerCase() !== (a.email_address || "").toLowerCase()
+              ? `<small>${esc(a.email_address)}</small>`
+              : "";
+          return `<div class="item">
+ <span class="avatar" style="--c:${color(a.color)}">${esc(initials(shown))}</span>
  <div class="grow">
-  <div class="title"><strong>${esc(a.label)}</strong><span class="badge">${esc(a.provider)}</span></div>
-  <small>${esc(a.email_address)}</small>
+  <div class="title"><strong>${esc(shown)}</strong>${a.account_group ? `<span class="badge tone-accent">${esc(a.account_group)}</span>` : ""}<span class="badge">${esc(a.provider)}</span></div>
+  ${subEmail}
   <small>${esc(a.imap_host)}:${a.imap_port} · SMTP ${esc(a.smtp_host)}:${a.smtp_port} · ${esc(SYNC_LABELS[a.sync_mode] || a.sync_mode)} · Last sync · ${a.last_sync_at ? esc(stamp(a.last_sync_at)) : "Never"}</small>
   ${a.last_error ? `<p class="error">${esc(a.last_error)}</p>` : ""}
  </div>
  <div class="actions"><button type="button" class="sm ghost" data-edit-account="${esc(a.id)}">Edit</button><button type="button" class="sm ghost" data-sync="${esc(a.id)}">Sync now</button><button type="button" class="sm ghost danger" data-delete="${esc(a.id)}">Delete account</button></div>
-</div>`,
-        )
+</div>`;
+        })
         .join("") ||
       emptyRow(
         "mail",
@@ -549,22 +718,63 @@ function renderAccounts() {
       );
     return;
   }
-  const all = {
-    id: "",
-    label: "All accounts",
-    unread_count: accounts.reduce((n, a) => n + a.unread_count, 0),
+  const mode = effectiveAccountSort();
+  if (accountSortSelect && accountSortSelect.value !== mode) {
+    accountSortSelect.value = mode;
+  }
+  const { grouped, items, buckets } = buildAccountBuckets(mode, dups);
+  if (filter && !accounts.some((a) => a.id === filter)) {
+    filter = "";
+  }
+  if (filterGroup) {
+    const match = grouped
+      ? buckets.find((b) => b.key === filterGroup.key)
+      : null;
+    filterGroup = match
+      ? { key: match.key, label: match.label, ids: match.ids }
+      : null;
+  }
+  const allUnread = accounts.reduce((n, a) => n + a.unread_count, 0);
+  const allBtn = `<button type="button" data-id="" aria-pressed="${!filter && !filterGroup}" title="All accounts">${icon("layers")}<span class="name">All accounts</span>${count(allUnread)}</button>`;
+  const acctBtn = (a, inDomainGroup = false) => {
+    const shown = accountDisplayName(a, { inDomainGroup, dups });
+    const tip =
+      a.label && a.label.toLowerCase() !== (a.email_address || "").toLowerCase()
+        ? `${a.label} · ${a.email_address}`
+        : a.email_address || shown;
+    return `<button type="button" data-id="${esc(a.id)}" aria-pressed="${filter === a.id}" title="${esc(tip)}"><span class="acct" style="--c:${color(a.color)}">${esc(initials(shown)[0])}</span><span class="name">${esc(shown)}</span>${count(a.unread_count)}</button>`;
   };
-  $("#filters").innerHTML = [all, ...accounts]
-    .map(
-      (a) =>
-        `<button type="button" data-id="${esc(a.id)}" aria-pressed="${filter === a.id}" title="${esc(a.email_address || a.label)}">${a.id ? `<span class="acct" style="--c:${color(a.color)}">${esc(initials(a.label)[0])}</span>` : icon("layers")}<span class="name">${esc(a.label)}</span>${count(a.unread_count)}</button>`,
-    )
-    .join("");
+  let html = allBtn;
+  if (grouped) {
+    html += buckets
+      .map((b) => {
+        const open = !collapsedGroups.has(b.key);
+        const active = filterGroup?.key === b.key;
+        return `<div class="acctGroup">
+  <div class="groupRow">
+    <button type="button" class="groupToggle" data-toggle-group="${esc(b.key)}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} ${esc(b.label)}" title="${open ? "Collapse" : "Expand"}">${icon("chevron")}</button>
+    <button type="button" class="groupSelect" data-group="${esc(b.key)}" aria-pressed="${active}" title="Show all mail in ${esc(b.label)} (${b.accounts.length})"><span class="name">${esc(b.label)}</span>${count(b.unread_count)}</button>
+  </div>
+  <div class="groupItems"${open ? "" : " hidden"}>${b.accounts.map((a) => acctBtn(a, mode === "domain")).join("")}</div>
+</div>`;
+      })
+      .join("");
+  } else {
+    html += items.map((a) => acctBtn(a, false)).join("");
+  }
+  $("#filters").innerHTML = html;
   renderFolders();
   $("#compose").disabled = !accounts.length;
   if (composer.open) return;
   send.elements.account_id.replaceChildren(
-    ...accounts.map((a) => new Option(a.label + " · " + a.email_address, a.id)),
+    ...accounts.map((a) => {
+      const shown = accountDisplayName(a, { dups });
+      const text =
+        shown.toLowerCase() === (a.email_address || "").toLowerCase()
+          ? a.email_address
+          : shown + " · " + a.email_address;
+      return new Option(text, a.id);
+    }),
   );
 }
 $("#accounts").onclick = run(async (e) => {
@@ -592,19 +802,20 @@ account.elements.provider_id.onchange = () => {
   saveDraft(DRAFT_PROVIDER_KEY, account.elements.provider_id.value);
   syncAccountProviderUI();
 };
-account.elements.label.oninput = () => {
-  saveDraft(DRAFT_LABEL_KEY, account.elements.label.value);
+account.elements.account_group.oninput = () => {
+  saveDraft(DRAFT_GROUP_KEY, account.elements.account_group.value.trim());
 };
 account.onsubmit = run(async () => {
   const keepProvider = account.elements.provider_id.value;
-  const keepLabel = account.elements.label.value;
+  const keepGroup = account.elements.account_group.value.trim();
   const data = fields(account);
+  data.account_group = keepGroup;
   await api("accounts", "POST", data);
   saveDraft(DRAFT_PROVIDER_KEY, keepProvider);
-  saveDraft(DRAFT_LABEL_KEY, keepLabel);
+  saveDraft(DRAFT_GROUP_KEY, keepGroup);
   account.reset();
   account.elements.provider_id.value = keepProvider;
-  account.elements.label.value = keepLabel;
+  account.elements.account_group.value = keepGroup;
   account.elements.color.value =
     PALETTE[(accounts.length + 1) % PALETTE.length];
   syncAccountProviderUI();
@@ -621,6 +832,7 @@ function editConnection(a) {
   editForm.dataset.id = a.id;
   $("#accountAddress").textContent = a.email_address;
   f.label.value = a.label;
+  f.account_group.value = a.account_group || "";
   f.color.value = color(a.color);
   f.sync_mode.replaceChildren(
     ...Object.entries(SYNC_LABELS).map(([v, label]) => new Option(label, v)),
@@ -893,12 +1105,13 @@ function highlight(text) {
   }
   return result + esc(text.slice(offset));
 }
-// The receiving account, in its own hue: its label, or the address it came to.
+// The receiving account, in its own hue: its unique display name, or the address it came to.
 function accountPill(m) {
   if (m.folder === "SENT") return "";
-  const label = accounts.find((a) => a.id === m.account_id)?.label;
-  const named = label && label !== m.account_email;
-  return `<span class="pill" style="--c:${color(m.account_color)}" title="To: ${esc(m.account_email)}"><i></i><span>${esc(named ? label : "To: " + m.account_email)}</span></span>`;
+  const acct = accounts.find((a) => a.id === m.account_id);
+  const shown = acct ? accountDisplayName(acct) : "";
+  const named = shown && shown.toLowerCase() !== (m.account_email || "").toLowerCase();
+  return `<span class="pill" style="--c:${color(m.account_color)}" title="To: ${esc(m.account_email)}"><i></i><span>${esc(named ? shown : "To: " + m.account_email)}</span></span>`;
 }
 function listHead() {
   const q = search.value.trim();
@@ -906,7 +1119,10 @@ function listHead() {
   const total = messages.length + (hasMore ? "+ " : " ");
   const unread = view === "inbox" && !q ? unreadTotal() : 0;
   const where = FOLDERS.find(([id]) => id === view)[1];
-  const who = accounts.find((a) => a.id === filter)?.label || "All accounts";
+  const activeAcct = filter ? accounts.find((a) => a.id === filter) : null;
+  const who = activeAcct
+    ? accountDisplayName(activeAcct)
+    : filterGroup?.label || "All accounts";
   $("#listHead").innerHTML = q
     ? `<span>${total}${one ? "match" : "matches"} for “${esc(q)}”</span><small>${esc(where)}</small>`
     : `<strong>${esc(where)}</strong><span>· ${esc(who)}</span><small>${unread ? unread + " unread" : accounts.length ? total + (one ? "message" : "messages") : ""}</small>`;
@@ -956,6 +1172,9 @@ async function loadMessages(append = false) {
     account_id: filter,
     offset: append ? messages.length : 0,
   });
+  if (!filter && filterGroup?.ids?.length) {
+    query.set("account_ids", filterGroup.ids.join(","));
+  }
   const data = await api("messages?" + query);
   if (seq !== version) return;
   messages = append ? messages.concat(data.messages) : data.messages;
@@ -1292,10 +1511,46 @@ document.addEventListener("keydown", (event) => {
   }
 });
 $("#help").onclick = () => $("#shortcuts").showModal();
+if (accountSortSelect) {
+  accountSortSelect.onchange = run(async () => {
+    const next = accountSortSelect.value;
+    accountSortPref = SORT_MODES.has(next) ? next : "";
+    saveDraft(ACCOUNT_SORT_KEY, accountSortPref);
+    const hadGroup = Boolean(filterGroup);
+    filterGroup = null;
+    renderAccounts();
+    if (hadGroup) {
+      clearReader();
+      await loadMessages();
+    }
+  });
+}
 $("#filters").onclick = run(async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
+  if (b.dataset.toggleGroup) {
+    const key = b.dataset.toggleGroup;
+    if (collapsedGroups.has(key)) collapsedGroups.delete(key);
+    else collapsedGroups.add(key);
+    saveCollapsedGroups();
+    renderAccounts();
+    return;
+  }
+  if (b.dataset.group) {
+    const mode = effectiveAccountSort();
+    const { buckets } = buildAccountBuckets(mode, duplicateLabelSet());
+    const match = buckets.find((g) => g.key === b.dataset.group);
+    if (!match) return;
+    filter = "";
+    filterGroup = { key: match.key, label: match.label, ids: match.ids };
+    clearReader();
+    renderAccounts();
+    await loadMessages();
+    return;
+  }
+  if (!("id" in b.dataset)) return;
   filter = b.dataset.id;
+  filterGroup = null;
   clearReader();
   renderAccounts();
   await loadMessages();

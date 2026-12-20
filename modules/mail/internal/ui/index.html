@@ -178,6 +178,9 @@
           d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
         />
       </symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24">
+        <path d="m6 9 6 6 6-6" />
+      </symbol>
     </svg>
 
     <div role="status" id="notice" hidden></div>
@@ -190,7 +193,21 @@
           </button>
           <h3 class="label">Folders</h3>
           <nav id="folders" aria-label="Folders"></nav>
-          <h3 class="label">Accounts</h3>
+          <div class="railHead">
+            <h3 class="label">Accounts</h3>
+            <select
+              id="accountSort"
+              aria-label="Sort or group accounts"
+              title="Sort or group accounts"
+            >
+              <option value="group">By group</option>
+              <option value="domain">By domain</option>
+              <option value="provider">By provider</option>
+              <option value="alpha">A–Z</option>
+              <option value="unread">Unread first</option>
+              <option value="added">Added order</option>
+            </select>
+          </div>
           <nav id="filters" aria-label="Accounts"></nav>
         </aside>
         <div id="messages">
@@ -326,9 +343,12 @@
                   >Provider<select name="provider_id" required></select
                 ></label>
                 <label
-                  >Account label<input
-                    name="label"
-                    placeholder="Defaults to email address"
+                  >Group (optional)<input
+                    name="account_group"
+                    list="groupSuggestions"
+                    maxlength="80"
+                    autocomplete="off"
+                    placeholder="e.g. Personal, Work, Store"
                 /></label>
               </div>
               <div id="providerSummary" class="provider-summary" hidden></div>
@@ -349,12 +369,18 @@
                     required
                 /></label>
               </div>
+              <label id="usernameRow" hidden
+                >Login username<input
+                  name="username"
+                  autocomplete="off"
+                  placeholder="Account login username"
+              /></label>
               <div class="pair">
-                <label id="usernameRow" hidden
-                  >Login username<input
-                    name="username"
+                <label
+                  >Display name (optional)<input
+                    name="label"
                     autocomplete="off"
-                    placeholder="Account login username"
+                    placeholder="Defaults to email address"
                 /></label>
                 <label class="color-field"
                   >Badge color<input name="color" type="color" value="#3b82f6"
@@ -365,6 +391,7 @@
               </div>
             </div>
           </form>
+          <datalist id="groupSuggestions"></datalist>
 
           <section class="card">
             <div class="cardHead">
@@ -443,14 +470,23 @@
         <div class="dBody">
           <div class="pair">
             <label
-              >Account label<input
+              >Display name<input
                 name="label"
+                autocomplete="off"
                 placeholder="Defaults to email address"
             /></label>
             <label class="color-field"
               >Badge color<input type="color" name="color"
             /></label>
           </div>
+          <label
+            >Group (optional)<input
+              name="account_group"
+              list="groupSuggestions"
+              maxlength="80"
+              autocomplete="off"
+              placeholder="e.g. Personal, Work, Store"
+          /></label>
           <div class="pair">
             <label>Provider<select name="provider_id"></select></label>
             <label>Sync mode<select name="sync_mode"></select></label>

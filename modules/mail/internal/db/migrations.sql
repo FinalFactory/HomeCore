@@ -142,3 +142,6 @@ ALTER TABLE mail_accounts
 UPDATE mail_accounts
 SET provider_id = 'gmail'
 WHERE provider_id IS NULL AND (provider = 'gmail' OR lower(imap_host) = 'imap.gmail.com');
+
+ALTER TABLE mail_accounts
+    ADD COLUMN IF NOT EXISTS account_group TEXT NOT NULL DEFAULT '';

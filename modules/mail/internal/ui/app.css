@@ -584,6 +584,88 @@ main {
   margin: 0;
   padding: 16px var(--space-2) 6px;
 }
+.railHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 16px var(--space-2) 6px;
+}
+.railHead .label {
+  padding: 0;
+}
+#accountSort {
+  width: auto;
+  min-width: 0;
+  max-width: 112px;
+  min-height: 22px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+#accountSort:hover,
+#accountSort:focus-visible {
+  color: var(--text);
+  background: var(--surface-hover);
+  border-color: var(--border);
+}
+.acctGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 6px;
+}
+.groupRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+#rail nav button.groupToggle {
+  flex: none;
+  width: 22px;
+  min-height: 26px;
+  padding: 0;
+  justify-content: center;
+  color: var(--text-subtle);
+}
+#rail nav button.groupToggle svg.i {
+  width: 13px;
+  height: 13px;
+  transition: transform 0.14s ease;
+}
+#rail nav button.groupToggle[aria-expanded="false"] svg.i {
+  transform: rotate(-90deg);
+}
+#rail nav button.groupSelect {
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 var(--space-1);
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+#rail nav button.groupSelect[aria-pressed="true"] {
+  --fg: var(--accent);
+}
+.groupItems {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.groupItems[hidden] {
+  display: none;
+}
+#rail nav .groupItems button {
+  padding-left: 20px;
+}
 #rail nav {
   display: flex;
   flex-direction: column;
@@ -1820,6 +1902,21 @@ main.narrow {
     font-size: 0;
     background: var(--border);
   }
+  .railHead {
+    padding: 0;
+  }
+  #accountSort,
+  .groupRow {
+    display: none;
+  }
+  .acctGroup,
+  .groupItems,
+  .groupItems[hidden] {
+    display: contents;
+  }
+  #rail nav .groupItems button {
+    padding-left: 0;
+  }
   #rail nav button {
     width: 40px;
     min-height: 36px;
@@ -1891,6 +1988,22 @@ main.narrow {
     overflow: hidden;
     font-size: 0;
     background: var(--border);
+  }
+  .railHead {
+    flex: none;
+    padding: 0;
+  }
+  #accountSort,
+  .groupRow {
+    display: none;
+  }
+  .acctGroup,
+  .groupItems,
+  .groupItems[hidden] {
+    display: contents;
+  }
+  #rail nav .groupItems button {
+    padding-left: 9px;
   }
   #rail nav {
     flex-direction: row;
