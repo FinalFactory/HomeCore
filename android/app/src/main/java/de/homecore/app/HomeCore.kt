@@ -6,6 +6,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.SharedPreferences
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import androidx.core.content.edit
@@ -36,6 +37,15 @@ class HomeCore : Application() {
     val session = MutableStateFlow<Session?>(null)
     val pushEnabled = MutableStateFlow(false)
 
+    private fun resetEncryptedStorage() {
+        stored = null
+        runCatching { deleteSharedPreferences("session") }
+        runCatching {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         runCatching {
@@ -45,39 +55,50 @@ class HomeCore : Application() {
                     requireNotNull(prefs.getString("user", null)), requireNotNull(prefs.getString("key", null)))
             }
         }.onFailure {
+            Log.w("HomeCore", "Encrypted session store reset on startup", it)
             // A restored keyset may no longer be readable by this device's Keystore.
             session.value = null
             pushEnabled.value = false
-            stored = null
-            runCatching { deleteSharedPreferences("session") }
-            runCatching {
-                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                    .deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
-            }
+            resetEncryptedStorage()
             runCatching { CookieManager.getInstance().removeAllCookies(null) }
         }
     }
 
     suspend fun login(url: String, username: String, password: String, device: String) {
         val origin = serverOrigin(url)
-        saveSession(origin, HomeCoreApi(origin).login(username.trim(), password, device.trim()))
+        val result = HomeCoreApi(origin).login(username.trim(), password, device.trim())
+        saveSession(origin, result)
     }
 
     suspend fun pair(url: String, code: String, device: String) {
         val origin = serverOrigin(url)
-        saveSession(origin, HomeCoreApi(origin).pair(requireNotNull(Pairing.normalize(code)), device.trim()))
+        val result = HomeCoreApi(origin).pair(requireNotNull(Pairing.normalize(code)), device.trim())
+        saveSession(origin, result)
     }
 
-    private fun saveSession(origin: okhttp3.HttpUrl, result: JsonObject) {
-        val token = requireNotNull(result.string("token")?.takeIf { it.matches(Regex("[A-Za-z0-9._~+/=-]+")) })
-        val user = requireNotNull(result.obj("user")?.string("id"))
+    private suspend fun saveSession(origin: okhttp3.HttpUrl, result: JsonObject) {
+        val token = result.string("token")?.takeIf { it.matches(Regex("[A-Za-z0-9._~+/=-]+")) }
+            ?: error("Server response missing valid session token")
+        val user = result.obj("user")?.string("id")?.takeIf { it.isNotBlank() }
+            ?: error("Server response missing user id")
         val key = UUID.randomUUID().toString()
-        prefs.edit {
-            putBoolean("push", pushEnabled.value)
-            putString("url", origin.toString())
-            putString("token", token)
-            putString("user", user)
-            putString("key", key)
+        withContext(Dispatchers.IO) {
+            fun write() {
+                prefs.edit(commit = true) {
+                    putBoolean("push", pushEnabled.value)
+                    putString("url", origin.toString())
+                    putString("token", token)
+                    putString("user", user)
+                    putString("key", key)
+                }
+            }
+            try {
+                write()
+            } catch (first: Exception) {
+                Log.w("HomeCore", "Retrying session save after Keystore reset", first)
+                resetEncryptedStorage()
+                write()
+            }
         }
         session.value = Session(this, origin.toString(), token, user, key)
     }
