@@ -11,7 +11,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
-import org.jsoup.safety.Safelist
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
 val wire = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
@@ -179,15 +180,162 @@ class HomeCoreApi(
             put("body_plain", body)
             if (reply != null) put("in_reply_to", reply)
         })
+
+    suspend fun remoteImages(urls: List<String>): Map<String, String> {
+        val clean = urls.map(String::trim).filter(String::isNotEmpty).distinct().take(60)
+        if (clean.isEmpty()) return emptyMap()
+        val result = call("$MAIL/remote-images", buildJsonObject {
+            put("urls", wire.encodeToJsonElement(clean))
+        })
+        val map = result.obj("images") ?: return emptyMap()
+        return buildMap {
+            for ((k, v) in map) {
+                val uri = (v as? JsonPrimitive)?.contentOrNull
+                if (uri != null && isSafeDataImageUri(uri)) put(k, uri)
+            }
+        }
+    }
 }
 
 data class Recipients(val to: List<String>, val cc: List<String> = emptyList(), val bcc: List<String> = emptyList())
 
-// Only structural markup survives. No attributes, URLs, external resources or author styles.
-private val readerTags = Safelist.none().addTags(
-    "p", "div", "span", "br", "hr", "strong", "b", "em", "i", "u", "s", "blockquote", "pre", "code",
-    "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "tbody", "thead", "tr", "td", "th", "a"
+private val dropSubtreeTags = setOf(
+    "script", "noscript", "iframe", "frame", "frameset", "object", "embed", "applet",
+    "base", "meta", "link", "title", "audio", "video", "source", "track", "canvas",
+    "svg", "math", "template", "portal", "input", "select", "option", "optgroup", "textarea",
 )
+private val allowedEmailTags = setOf(
+    "a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "big", "blockquote", "br",
+    "caption", "center", "cite", "code", "col", "colgroup", "dd", "del", "details", "dfn", "dir",
+    "div", "dl", "dt", "em", "figcaption", "figure", "font", "footer", "h1", "h2", "h3", "h4",
+    "h5", "h6", "header", "hr", "i", "img", "ins", "kbd", "li", "main", "mark", "nav", "ol",
+    "p", "picture", "pre", "q", "s", "samp", "section", "small", "span", "strike", "strong",
+    "style", "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "time",
+    "tr", "tt", "u", "ul", "var", "wbr",
+)
+private val allowedGlobalAttrs = setOf(
+    "id", "class", "title", "dir", "lang", "role", "align", "valign", "bgcolor", "background",
+    "width", "height", "style",
+)
+private val allowedTagAttrs = mapOf(
+    "a" to setOf("href", "name"),
+    "img" to setOf("src", "alt", "border", "hspace", "vspace"),
+    "table" to setOf("border", "cellpadding", "cellspacing", "rules", "frame", "summary"),
+    "td" to setOf("colspan", "rowspan", "headers", "scope", "nowrap"),
+    "th" to setOf("colspan", "rowspan", "headers", "scope", "nowrap"),
+    "col" to setOf("span"),
+    "colgroup" to setOf("span"),
+    "font" to setOf("color", "face", "size"),
+    "ol" to setOf("start", "type", "reversed"),
+    "ul" to setOf("type"),
+    "li" to setOf("value", "type"),
+    "hr" to setOf("noshade", "size", "color"),
+    "details" to setOf("open"),
+)
+private val dataImageRegex = Regex(
+    """^data:image/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=\s]+$""",
+    RegexOption.IGNORE_CASE,
+)
+private val cssCommentRegex = Regex("""/\*.*?\*/""", setOf(RegexOption.DOT_MATCHES_ALL))
+private val cssImportRegex = Regex("""@import\b[^;]*;?""", RegexOption.IGNORE_CASE)
+private val cssCharsetRegex = Regex("""@charset\b[^;]*;?""", RegexOption.IGNORE_CASE)
+private val cssDangerRegex = Regex("""(?:expression\s*\(|behavior\s*:|-moz-binding\s*:|-webkit-binding\s*:|javascript\s*:|vbscript\s*:)""", RegexOption.IGNORE_CASE)
+private val cssFixedRegex = Regex("""\bposition\s*:\s*fixed\b""", RegexOption.IGNORE_CASE)
+private val cssCloseStyleRegex = Regex("""</style""", RegexOption.IGNORE_CASE)
+internal val cssUrlRegex = Regex("""url\(\s*['"]?([^)'"]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
+
+internal fun isSafeDataImageUri(raw: String): Boolean = dataImageRegex.matches(raw.trim())
+
+internal fun isSafeLinkUri(raw: String): Boolean {
+    val s = raw.trim()
+    if (s.isEmpty()) return false
+    if (s.startsWith("#")) return true
+    val lower = s.lowercase()
+    return lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:")
+}
+
+internal fun isSafeImageUri(raw: String): Boolean {
+    val s = raw.trim()
+    if (s.isEmpty()) return false
+    if (isSafeDataImageUri(s)) return true
+    val lower = s.lowercase()
+    return lower.startsWith("http://") || lower.startsWith("https://")
+}
+
+private fun sanitizeCss(css: String, inline: Boolean): String {
+    if (css.isBlank()) return ""
+    var out = cssCommentRegex.replace(css, "")
+    out = cssCloseStyleRegex.replace(out, "")
+    out = cssImportRegex.replace(out, "")
+    out = cssCharsetRegex.replace(out, "")
+    out = cssFixedRegex.replace(out, "position:static")
+    if (cssDangerRegex.containsMatchIn(out)) {
+        out = if (inline) {
+            out.split(';').map(String::trim).filter { it.isNotEmpty() && !cssDangerRegex.containsMatchIn(it) }.joinToString("; ")
+        } else {
+            cssDangerRegex.replace(out, "invalid:")
+        }
+    }
+    out = cssUrlRegex.replace(out) { m ->
+        val rawUrl = m.groupValues[1].trim()
+        if (isSafeImageUri(rawUrl)) """url("${rawUrl.replace("\"", "%22")}")""" else "none"
+    }
+    return out.trim()
+}
+
+fun sanitizeEmailHtml(rawHtml: String): String {
+    if (rawHtml.isBlank()) return ""
+    val doc: Document = Jsoup.parse(rawHtml.take(2_000_000))
+    doc.outputSettings().prettyPrint(false)
+
+    val styles = mutableListOf<String>()
+    for (st in doc.head().select("style")) {
+        val cleaned = sanitizeCss(st.data(), inline = false)
+        if (cleaned.isNotEmpty()) styles.add(cleaned)
+    }
+
+    val body = doc.body()
+    fun cleanTree(parent: Element) {
+        for (child in parent.children().toList()) {
+            val tag = child.normalName()
+            if (tag in dropSubtreeTags) {
+                child.remove()
+                continue
+            }
+            if (tag == "style") {
+                val cleaned = sanitizeCss(child.data(), inline = false)
+                if (cleaned.isEmpty()) child.remove() else child.text(cleaned)
+                continue
+            }
+            cleanTree(child)
+            if (tag !in allowedEmailTags) {
+                child.unwrap()
+                continue
+            }
+            val perTag = allowedTagAttrs[tag].orEmpty()
+            for (attr in child.attributes().asList().toList()) {
+                val key = attr.key.lowercase()
+                if (key.startsWith("on") || (key !in allowedGlobalAttrs && key !in perTag)) {
+                    child.removeAttr(attr.key)
+                    continue
+                }
+                val value = attr.value.trim()
+                when (key) {
+                    "style" -> {
+                        val cleaned = sanitizeCss(value, inline = true)
+                        if (cleaned.isEmpty()) child.removeAttr(attr.key) else child.attr(attr.key, cleaned)
+                    }
+                    "href" -> if (!isSafeLinkUri(value)) child.removeAttr(attr.key) else child.attr(attr.key, value)
+                    "src", "background" -> if (!isSafeImageUri(value)) child.removeAttr(attr.key) else child.attr(attr.key, value)
+                }
+            }
+        }
+    }
+    cleanTree(body)
+
+    val headStyles = styles.joinToString("") { "<style>$it</style>" }
+    return (headStyles + body.html()).trim()
+}
 
 fun parseDetail(id: String, result: JsonObject, cachedDeleted: Boolean = false): Pair<MailEntity, MailBody> {
     val decoded = wire.decodeFromJsonElement<MailEntity>(result)
@@ -195,10 +343,14 @@ fun parseDetail(id: String, result: JsonObject, cachedDeleted: Boolean = false):
     val message = if (cachedDeleted && "is_deleted" !in result) decoded.copy(deleted = true) else decoded
     require(message.id == id)
     val html = result.string("body_html")?.takeIf { it.isNotBlank() }?.let {
-        Jsoup.clean(it.take(400_000), readerTags).takeIf(String::isNotBlank)
+        sanitizeEmailHtml(it).takeIf(String::isNotBlank)
     }
     val plain = result.string("body_plain").orEmpty().ifBlank {
-        html?.let { Jsoup.parseBodyFragment(it).body().wholeText() }.orEmpty()
+        html?.let {
+            val frag = Jsoup.parseBodyFragment(it)
+            frag.select("style").remove()
+            frag.body().wholeText().trim()
+        }.orEmpty()
     }
     val auth = result.obj("auth_results")?.let { fields ->
         listOf("spf", "dkim", "dmarc").joinToString(" · ") {

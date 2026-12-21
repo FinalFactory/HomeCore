@@ -433,7 +433,17 @@ function Workspace({ user }: { user: User }) {
         backoff = 1000;
         setLive(true);
       };
-      ws.onmessage = (e) => updates.receive(e.data);
+      ws.onmessage = (e) => {
+        updates.receive(e.data);
+        try {
+          const event = JSON.parse(e.data)?.event;
+          if (typeof event === 'string') {
+            window.dispatchEvent(new CustomEvent('homecore:ws-event', { detail: event }));
+          }
+        } catch {
+          /* ignore non-JSON frames */
+        }
+      };
       ws.onclose = () => {
         if (!stopped) {
           setLive(false);

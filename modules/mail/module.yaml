@@ -1,6 +1,6 @@
 id: core.mail
 name: Mail Hub
-version: 0.2.4
+version: 0.2.5
 description: Unified multi-account IMAP IDLE + direct SMTP mail module with PostgreSQL pg_trgm substring search and Tier-1 rules.
 
 runtime:

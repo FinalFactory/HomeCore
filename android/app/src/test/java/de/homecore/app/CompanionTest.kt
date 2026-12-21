@@ -57,7 +57,7 @@ class CompanionTest {
 
     @Test fun detailParsesFlagsAttachmentsAndInsightAndDropsActiveContent() {
         val (message, body) = parseDetail("m1", json("""{$raw,"is_starred":true,"is_deleted":true,
-            "folder":"SENT","labels":["receipts"],"body_html":"<style>bad</style><b onclick='bad'>Hello</b><script>bad</script><img src='https://invalid'><iframe src='bad'></iframe>",
+            "folder":"SENT","labels":["receipts"],"body_html":"<style>@import url('https://evil.invalid/a.css'); .box{color:#111;position:fixed}</style><b onclick='bad' style='font-family:Arial'>Hello</b><script>bad</script><img src='https://cdn.example.org/pic.png' onerror='bad'><a href='https://example.org'>Link</a><a href='javascript:alert(1)'>BadLink</a><iframe src='bad'></iframe>",
             "attachments":[{"id":"f1","filename":"Bill.pdf","content_type":"application/pdf","size_bytes":4100},
                 {"id":"../unsafe"},{"id":"f2","size_bytes":-1}],
             "enrichment":{"summary":"Package","category":"shipping","labels":["order"],
@@ -66,8 +66,19 @@ class CompanionTest {
         assertTrue(message.starred && message.deleted)
         assertEquals("SENT", message.folder)
         assertEquals(listOf("receipts"), message.labels)
-        assertEquals("Hello", body.plain.trim())
-        assertEquals("<b>Hello</b>", body.html)
+        assertEquals("HelloLinkBadLink", body.plain.trim())
+        val cleaned = requireNotNull(body.html)
+        assertTrue(cleaned.contains("<style>"))
+        assertTrue(cleaned.contains("font-family:Arial"))
+        assertTrue(cleaned.contains("position:static"))
+        assertTrue(cleaned.contains("https://cdn.example.org/pic.png"))
+        assertTrue(cleaned.contains("""href="https://example.org""""))
+        assertFalse(cleaned.contains("<script"))
+        assertFalse(cleaned.contains("<iframe"))
+        assertFalse(cleaned.contains("onclick"))
+        assertFalse(cleaned.contains("onerror"))
+        assertFalse(cleaned.contains("@import"))
+        assertFalse(cleaned.contains("javascript:"))
         assertEquals(Attachment("f1", "Bill.pdf", "application/pdf", 4100), body.attachments.single())
         val converters = MailConverters()
         assertEquals(body.attachments, converters.parseAttachments(converters.attachments(body.attachments)))

@@ -19,6 +19,8 @@ class CompanionApiTest {
         val data = when {
             request.url.encodedPath.endsWith("/messages") -> """{"messages":[]}"""
             request.url.encodedPath.endsWith("/attachments/f1") -> "attachment data"
+            request.url.encodedPath.endsWith("/remote-images") ->
+                """{"images":{"https://cdn.example.org/a.png":"data:image/png;base64,iVBORw0KGgo=","https://evil.example/bad":"data:text/html;base64,PHNjcmlwdD4="}}"""
             request.url.encodedPath.endsWith("/exchange") -> """{"user":{"id":"a"},"token":"fixture"}"""
             else -> "{}"
         }
@@ -91,5 +93,14 @@ class CompanionApiTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test fun remoteImagesProxiesSafeRasterDataUrisOnly() = runBlocking {
+        val loaded = api.remoteImages(listOf("https://cdn.example.org/a.png", "https://evil.example/bad"))
+        val request = calls.single()
+        assertEquals("POST", request.method)
+        assertEquals("/m/core.mail/remote-images", request.url.encodedPath)
+        assertEquals("Bearer fixture", request.header("Authorization"))
+        assertEquals(mapOf("https://cdn.example.org/a.png" to "data:image/png;base64,iVBORw0KGgo="), loaded)
     }
 }

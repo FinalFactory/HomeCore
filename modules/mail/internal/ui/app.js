@@ -1856,5 +1856,60 @@ if (settings) {
   $("#inbox").hidden = false;
   renderFolders();
   clearReader();
+
+  // Live inbox updates: refresh immediately on Core WebSocket mail.* events
+  // forwarded by ModuleFrame, plus a visibility-aware fallback poll.
+  let liveTimer = 0;
+  let liveBusy = false;
+  async function liveRefresh() {
+    if (
+      liveBusy ||
+      document.hidden ||
+      composer.open ||
+      opening ||
+      search.value.trim() ||
+      messages.length > 50
+    ) {
+      return;
+    }
+    liveBusy = true;
+    try {
+      const listEl = $("#list");
+      const scrollTop = listEl ? listEl.scrollTop : 0;
+      const aData = await api("accounts");
+      accounts = aData.accounts || [];
+      renderAccounts();
+      await loadMessages();
+      if (listEl) listEl.scrollTop = scrollTop;
+    } catch {
+      /* ignore transient background refresh errors */
+    } finally {
+      liveBusy = false;
+    }
+  }
+  const scheduleLiveRefresh = () => {
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(liveRefresh, 350);
+  };
+  window.addEventListener("message", (event) => {
+    if (
+      event.source !== window.parent ||
+      event.origin !== window.location.origin ||
+      event.data?.type !== "homecore:event"
+    ) {
+      return;
+    }
+    if (
+      typeof event.data.event === "string" &&
+      event.data.event.startsWith("mail.")
+    ) {
+      scheduleLiveRefresh();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) scheduleLiveRefresh();
+  });
+  window.addEventListener("focus", scheduleLiveRefresh);
+  setInterval(liveRefresh, 15000);
 }
 run(() => refresh())();

@@ -122,7 +122,7 @@ fun MailDetailScreen(session: Session, id: String, accounts: List<Account>, back
             FilterChip(rich, { rich = true }, label = { Text("HTML") })
             FilterChip(!rich, { rich = false }, label = { Text("Plain") })
         }
-        if (rich && html != null) MailHtml(html)
+        if (rich && html != null) MailHtml(session, id, html)
         else SelectionContainer { Text(plain, style = HomeCoreType.reading, color = c.textBody) }
         compose?.let { mode ->
             ComposeSheet(session, accounts, message.accountId, message, detail, mode) { compose = null }

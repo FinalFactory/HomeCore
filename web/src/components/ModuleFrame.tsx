@@ -38,7 +38,14 @@ export function ModuleFrame({ src, title, healthy = true, retry, manage }: Props
       if (event.source !== frame.current?.contentWindow || event.origin !== window.location.origin) return;
       if (event.data?.type === 'homecore:request-skin') sendSkin();
     };
+    const onWsEvent = (event: Event) => {
+      const name = (event as CustomEvent<string>).detail;
+      if (typeof name === 'string') {
+        frame.current?.contentWindow?.postMessage({ type: 'homecore:event', event: name }, window.location.origin);
+      }
+    };
     window.addEventListener('message', onMessage);
+    window.addEventListener('homecore:ws-event', onWsEvent);
     // applySkin writes the tokens and layout attributes onto <html>.
     let scheduled = 0;
     const observer = new MutationObserver(() => {
@@ -48,6 +55,7 @@ export function ModuleFrame({ src, title, healthy = true, retry, manage }: Props
     observer.observe(document.documentElement, { attributes: true });
     return () => {
       window.removeEventListener('message', onMessage);
+      window.removeEventListener('homecore:ws-event', onWsEvent);
       observer.disconnect();
       cancelAnimationFrame(scheduled);
     };
