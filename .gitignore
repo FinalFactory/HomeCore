@@ -16,6 +16,8 @@ deploy/docker-compose.private.yml
 data/
 *.db
 *.sqlite
+*.jks
+*.keystore
 
 # OS & Editors
 .DS_Store
