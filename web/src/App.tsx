@@ -8,6 +8,7 @@ import { Hit, ModuleIcon, Notice, Queue, Segmented, Sheet, useAction, useResourc
 import { HomeDashboard } from './components/HomeDashboard';
 import { Landscape } from './components/Landscape';
 import { ModuleFrame } from './components/ModuleFrame';
+import { AssistantDrawer } from './components/AssistantDrawer';
 import { SettingsPage } from './components/SettingsPage';
 
 export default function App() {
@@ -600,6 +601,7 @@ function Workspace({ user }: { user: User }) {
         </button>
         <nav aria-label="Main">{navItems}</nav>
         <div className="tools end">
+          <AssistantDrawer key={user.id} admin={admin} settings={() => navigate({ page: 'settings', section: 'assistant' })} />
           <button className="find act-secondary" aria-label="Search HomeCore" onClick={() => setPopup('search')}>
             <Search />
             <span>Search</span>

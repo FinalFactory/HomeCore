@@ -90,14 +90,15 @@ func (s *Server) handleServiceToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ModuleID string `json:"module_id"`
-		Audience string `json:"audience"`
+		ModuleID string   `json:"module_id"`
+		Scopes   []string `json:"scopes"`
+		Audience string   `json:"audience"`
 	}
 	if sdk.DecodeJSON(w, r, apiLimit, &req) != nil {
 		writeErr(w, 400, "invalid json")
 		return
 	}
-	token, err := s.modMgr.ServiceToken(req.ModuleID, req.Audience)
+	token, err := s.modMgr.ServiceToken(req.ModuleID, req.Audience, req.Scopes...)
 	if errors.Is(err, modules.ErrInvalid) {
 		writeErr(w, 403, "service permission denied")
 		return

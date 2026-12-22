@@ -13,11 +13,13 @@ import (
 )
 
 var (
-	ErrDockerUnavailable = errors.New("docker engine unavailable")
-	ErrNotContainer      = errors.New("module runtime is not a managed container")
-	ErrNotInstalled      = errors.New("module container is not installed")
-	ErrCoreIncompatible  = errors.New("core version incompatible")
-	safeEnvKeyPattern    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
+	ErrRetentionProtected = errors.New("accounting vault protected: confirm SHA-256 of verified Z3 export")
+	z3Digest              = regexp.MustCompile("^[a-fA-F0-9]{64}$")
+	ErrDockerUnavailable  = errors.New("docker engine unavailable")
+	ErrNotContainer       = errors.New("module runtime is not a managed container")
+	ErrNotInstalled       = errors.New("module container is not installed")
+	ErrCoreIncompatible   = errors.New("core version incompatible")
+	safeEnvKeyPattern     = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
 )
 
 type InstallOptions struct {
@@ -40,6 +42,7 @@ var reservedEnvKeys = map[string]bool{
 	"HOMECORE_MASTER_KEY":      true,
 	"HOMECORE_INTERNAL_SECRET": true,
 	"HOMECORE_MODULE_ID":       true,
+	"FINANCE_URL":              true,
 	"MAIL_URL":                 true,
 }
 
@@ -56,7 +59,9 @@ func allowedUserEnvKeys(moduleID string) map[string]bool {
 		}
 	case "core.tailscale":
 		return map[string]bool{"TAILSCALE_AUTH_KEY": true}
-	case "core.calendar":
+	case "core.finance":
+		return map[string]bool{"OLLAMA_URL": true, "OLLAMA_MODEL": true, "FINANCE_SYNC_INTERVAL_HOURS": true, "FINANCE_OLLAMA_ENABLED": true}
+	case "core.calendar", "core.accounting":
 		return map[string]bool{}
 	default:
 		return nil // non-core modules allow safe non-reserved uppercase env keys
@@ -146,20 +151,31 @@ func (m *Manager) buildModuleEnv(rec *ModuleRecord, userEnv map[string]string) (
 		envMap["DATABASE_URL"] = opts.DatabaseURL
 	}
 
+	if rec.ID == "core.llm-sorter" || rec.ID == "core.finance" {
+		envMap["OLLAMA_URL"] = firstNonEmpty(opts.DefaultOllamaURL, "http://host.docker.internal:11434")
+		envMap["OLLAMA_MODEL"] = firstNonEmpty(opts.DefaultOllamaModel, "qwen3.5:4b")
+	}
 	switch rec.ID {
-	case "core.mail":
+	case "core.mail", "core.finance":
 		if opts.MasterKeyHex != "" {
 			envMap["HOMECORE_MASTER_KEY"] = opts.MasterKeyHex
 		}
-		envMap["MAIL_INITIAL_SYNC_DAYS"] = "30"
-	case "core.llm-sorter":
+		if rec.ID == "core.finance" {
+			envMap["FINANCE_DATA_DIR"] = "/data/finance"
+		} else {
+			envMap["MAIL_INITIAL_SYNC_DAYS"] = "30"
+		}
+	case "core.llm-sorter", "core.accounting":
 		if opts.InternalSecret != "" {
 			envMap["HOMECORE_INTERNAL_SECRET"] = opts.InternalSecret
 		}
 		envMap["MAIL_URL"] = "http://mail:8081"
-		envMap["OLLAMA_URL"] = firstNonEmpty(opts.DefaultOllamaURL, "http://host.docker.internal:11434")
-		envMap["OLLAMA_MODEL"] = firstNonEmpty(opts.DefaultOllamaModel, "qwen3.5:4b")
-		envMap["OPENAI_BASE_URL"] = "https://api.openai.com"
+		if rec.ID == "core.accounting" {
+			envMap["FINANCE_URL"] = "http://finance:8085"
+			envMap["ACCOUNTING_VAULT_DIR"] = "/data/accounting-vault"
+		} else {
+			envMap["OPENAI_BASE_URL"] = "https://api.openai.com"
+		}
 	case "core.tailscale":
 		envMap["TS_STATE_DIR"] = "/data/tailscale"
 		if opts.TailscaleAuthKey != "" {
@@ -200,6 +216,10 @@ func (m *Manager) buildModuleBinds(rec *ModuleRecord) []string {
 	switch rec.ID {
 	case "core.mail":
 		mountTarget = "/data/mail-blobs"
+	case "core.finance":
+		mountTarget = "/data/finance"
+	case "core.accounting":
+		mountTarget = "/data/accounting-vault"
 	case "core.tailscale":
 		mountTarget = "/data/tailscale"
 	default:
@@ -462,6 +482,14 @@ func (m *Manager) UpdateModule(ctx context.Context, id, imageOverride string) (*
 }
 
 func (m *Manager) UninstallModule(ctx context.Context, id string, purgeData bool) (*ModuleRecord, error) {
+	return m.UninstallModuleWithConfirm(ctx, id, purgeData, "")
+}
+
+// An operator must download and verify the Z3 export before confirming a vault purge.
+func (m *Manager) UninstallModuleWithConfirm(ctx context.Context, id string, purgeData bool, confirm string) (*ModuleRecord, error) {
+	if id == "core.accounting" && purgeData && !z3Digest.MatchString(confirm) {
+		return nil, ErrRetentionProtected
+	}
 	if !m.docker.Available() {
 		return nil, fmt.Errorf("%w: %s", ErrDockerUnavailable, m.docker.Error())
 	}

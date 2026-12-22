@@ -259,7 +259,7 @@ func (p *PublicKeyProvider) Refresh(ctx context.Context) (ed25519.PublicKey, err
 // RequireModuleEd25519 wraps module HTTP routes (except /healthz) to enforce Core-signed Ed25519 tokens.
 func RequireModuleEd25519(keys *PublicKeyProvider, expectedAudience string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" && r.Header.Get(HeaderModuleToken) == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -286,6 +286,22 @@ func RequireModuleEd25519(keys *PublicKeyProvider, expectedAudience string, next
 		}
 		ctx := context.WithValue(r.Context(), claimsCtxKey{}, claims)
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// ServiceRoutes restricts signed service callers to explicit method, route and scope triples.
+// Mount it inside RequireModuleEd25519 so user sessions retain the normal module UI.
+func ServiceRoutes(mux *http.ServeMux, scopes map[string]string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if claims := ClaimsFromContext(r.Context()); claims != nil && claims.ModuleID != "core" {
+			_, pattern := mux.Handler(r)
+			scope := scopes[pattern]
+			if scope == "" || !strings.HasPrefix(pattern, r.Method+" ") || !slices.Contains(claims.API, scope) {
+				http.Error(w, "insufficient permission", http.StatusForbidden)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
 	})
 }
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,22 +25,38 @@ func (m *Manager) IssueTokenFor(rec *ModuleRecord, u *auth.User) (string, error)
 	})
 }
 
-// The shared service secret authenticates only this integration. Never let a
-// caller select another module's identity or acquire unrelated permissions.
-func (m *Manager) ServiceToken(id, audience string) (string, error) {
+func ValidScope(audience, scope string) bool {
+	name, ok := strings.CutPrefix(scope, strings.TrimPrefix(audience, "core.")+":")
+	return ok && name != "" && !strings.ContainsAny(name, "* \t\n\r")
+}
+
+func (m *Manager) ServiceToken(id, audience string, scopes ...string) (string, error) {
 	caller, target := m.Get(id), m.Get(audience)
-	if id != "core.llm-sorter" || audience != "core.mail" || caller == nil || caller.Status != "active" || target == nil || target.Status != "active" {
+	if caller == nil || caller.Status != "active" || target == nil || target.Status != "active" || id == "core" || id == "core.assistant" {
 		return "", ErrInvalid
 	}
-	approved := sdk.ModuleClaims{API: caller.ApprovedPermissions.API}
-	if !approved.HasAPI("mail:read_body") {
+	if len(scopes) == 0 && id == "core.llm-sorter" && audience == "core.mail" {
+		scopes = []string{"mail:read_body"}
+	}
+	if len(scopes) == 0 {
+		return "", ErrInvalid
+	}
+	for _, scope := range scopes {
+		if !ValidScope(audience, scope) || !slices.Contains(caller.ApprovedPermissions.API, scope) {
+			return "", ErrInvalid
+		}
+	}
+	now := time.Now().Unix()
+	return sdk.IssueModuleTokenEd25519(m.privKey, sdk.ModuleClaims{ModuleID: id, Audience: audience, API: scopes, IssuedAt: now, ExpiresAt: now + 600})
+}
+
+func (m *Manager) AssistantToolToken(u *auth.User, audience, scope string) (string, error) {
+	target := m.Get(audience)
+	if u == nil || u.ID == "" || target == nil || target.Status != "active" || !ValidScope(audience, scope) {
 		return "", ErrInvalid
 	}
 	now := time.Now().Unix()
-	return sdk.IssueModuleTokenEd25519(m.privKey, sdk.ModuleClaims{
-		ModuleID: id, Audience: audience, API: []string{"mail:read_body"},
-		IssuedAt: now, ExpiresAt: now + int64(10*time.Minute/time.Second),
-	})
+	return sdk.IssueModuleTokenEd25519(m.privKey, sdk.ModuleClaims{ModuleID: "core.assistant", Audience: audience, Subject: u.ID, Role: u.Role, API: []string{scope}, IssuedAt: now, ExpiresAt: now + 60})
 }
 
 func proxyError(w http.ResponseWriter, status int, message string) {
@@ -100,7 +117,12 @@ func (m *Manager) ProxyHandler() http.Handler {
 			proxyError(w, 502, "invalid module endpoint")
 			return
 		}
-		token, err := m.IssueTokenFor(rec, auth.UserFromContext(r.Context()))
+		u := auth.UserFromContext(r.Context())
+		if strings.HasPrefix(path, "assistant/execute/") || id == "core.accounting" && strings.HasPrefix(path, "pseudonyms/resolve") && (u == nil || u.Role != "admin") {
+			proxyError(w, http.StatusForbidden, "insufficient permission")
+			return
+		}
+		token, err := m.IssueTokenFor(rec, u)
 		if err != nil {
 			proxyError(w, 500, "failed to mint module token")
 			return

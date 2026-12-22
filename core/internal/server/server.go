@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/homecore/homecore/core/internal/assistant"
 	"github.com/homecore/homecore/core/internal/auth"
 	"github.com/homecore/homecore/core/internal/bus"
 	"github.com/homecore/homecore/core/internal/config"
@@ -26,6 +27,7 @@ import (
 )
 
 type Server struct {
+	assistant  *assistant.Service
 	cfg        config.Config
 	logins     loginLimiter
 	challenges *auth.ChallengeStore
@@ -44,6 +46,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, v *vault.Vault, b *bus.Bus, modM
 	authSvc := auth.NewService(pool)
 	return &Server{
 		cfg:        cfg,
+		assistant:  assistant.New(pool, v, modMgr, b.Conn),
 		started:    time.Now(),
 		challenges: auth.NewChallengeStore(),
 		db:         pool,
@@ -82,6 +85,7 @@ func (s *Server) Routes() http.Handler {
 
 	// Authenticated Core API
 	authed := http.NewServeMux()
+	s.assistantRoutes(authed)
 	authed.HandleFunc("GET /api/auth/me", s.handleMe)
 	authed.HandleFunc("GET /api/auth/passkeys", s.handleListPasskeys)
 	authed.HandleFunc("POST /api/auth/passkeys/register/begin", s.handleAddPasskeyBegin)
@@ -341,7 +345,7 @@ func writeModuleLifecycleErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, modules.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, modules.ErrChanged), errors.Is(err, modules.ErrCoreIncompatible):
+	case errors.Is(err, modules.ErrRetentionProtected), errors.Is(err, modules.ErrChanged), errors.Is(err, modules.ErrCoreIncompatible):
 		writeErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, modules.ErrDockerUnavailable):
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
@@ -477,7 +481,11 @@ func (s *Server) handleUpdateAllModules(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleUninstallModule(w http.ResponseWriter, r *http.Request) {
 	purge := r.URL.Query().Get("purge_data") == "true"
-	rec, err := s.modMgr.UninstallModule(r.Context(), r.PathValue("id"), purge)
+	confirm := r.Header.Get("X-HomeCore-Accounting-Purge-Confirm")
+	if confirm == "" {
+		confirm = r.URL.Query().Get("z3_export_sha256")
+	}
+	rec, err := s.modMgr.UninstallModuleWithConfirm(r.Context(), r.PathValue("id"), purge, confirm)
 	if err != nil {
 		writeModuleLifecycleErr(w, err)
 		return

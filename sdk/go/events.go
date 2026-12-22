@@ -6,15 +6,24 @@ import (
 )
 
 const (
-	StreamName              = "HOMECORE"
-	SubjectMailReceived     = "mail.received"
-	SubjectMailUpdated      = "mail.updated"
-	SubjectMailEnriched     = "mail.enriched"
-	SubjectMailSuspicious   = "mail.suspicious_prompt"
-	SubjectNotifyPush       = "notify.push"
-	SubjectApprovalCreated  = "approvals.created"
-	SubjectApprovalResolved = "approvals.resolved"
-	SubjectModuleLifecycle  = "module.lifecycle"
+	SubjectFinanceTxIngested        = "finance.tx.ingested"
+	SubjectFinanceTxUpdated         = "finance.tx.updated"
+	SubjectFinanceTxBusinessFlagged = "finance.tx.business_flagged"
+	SubjectFinanceSyncTanRequired   = "finance.sync.tan_required"
+	SubjectFinanceSyncError         = "finance.sync.error"
+	SubjectAccountingBookingPosted  = "accounting.booking.posted"
+	SubjectAccountingAuditAlert     = "accounting.audit.alert"
+	SubjectAccountingInvoiceIssued  = "accounting.invoice.issued"
+	SubjectAssistantConsentRequired = "assistant.consent_required"
+	StreamName                      = "HOMECORE"
+	SubjectMailReceived             = "mail.received"
+	SubjectMailUpdated              = "mail.updated"
+	SubjectMailEnriched             = "mail.enriched"
+	SubjectMailSuspicious           = "mail.suspicious_prompt"
+	SubjectNotifyPush               = "notify.push"
+	SubjectApprovalCreated          = "approvals.created"
+	SubjectApprovalResolved         = "approvals.resolved"
+	SubjectModuleLifecycle          = "module.lifecycle"
 )
 
 // Envelope wraps every HomeCore NATS JetStream event with provenance.
@@ -38,6 +47,43 @@ func NewEnvelope(id, eventType, source string, payload any) ([]byte, error) {
 		Timestamp: time.Now().UTC(),
 		Payload:   raw,
 	})
+}
+
+type FinanceTxEvent struct {
+	TransactionID      string `json:"transaction_id"`
+	AccountID          string `json:"account_id"`
+	AccountScope       string `json:"account_scope"`
+	BookingDate        string `json:"booking_date"`
+	AmountCents        int64  `json:"amount_cents"`
+	Currency           string `json:"currency"`
+	BusinessRelevance  string `json:"business_relevance"`
+	LinkedTransferTxID string `json:"linked_transfer_tx_id"`
+	Status             string `json:"status"`
+}
+
+type AccountingBookingEvent struct {
+	BookingID     string `json:"booking_id"`
+	TransactionID string `json:"transaction_id"`
+	BookingDate   string `json:"booking_date"`
+	AmountCents   int64  `json:"amount_cents"`
+	Currency      string `json:"currency"`
+	Status        string `json:"status"`
+}
+
+type AccountingAuditAlertEvent struct {
+	AlertID   string `json:"alert_id"`
+	BookingID string `json:"booking_id"`
+	RuleID    string `json:"rule_id"`
+	Severity  string `json:"severity"`
+	Message   string `json:"message"`
+}
+
+type AccountingInvoiceEvent struct {
+	InvoiceID     string `json:"invoice_id"`
+	InvoiceNumber string `json:"invoice_number"`
+	IssueDate     string `json:"issue_date"`
+	AmountCents   int64  `json:"amount_cents"`
+	Currency      string `json:"currency"`
 }
 
 type MailReceivedEvent struct {

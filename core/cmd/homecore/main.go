@@ -60,6 +60,7 @@ func main() {
 		TailscaleAuthKey:   cfg.TailscaleAuthKey,
 	})
 	if err := modMgr.DiscoverLocalManifests(ctx, cfg.ModulesDir, map[string]string{
+		"core.finance": cfg.FinanceURL, "core.accounting": cfg.AccountingURL,
 		"core.mail": cfg.MailURL, "core.calendar": cfg.CalendarURL,
 		"core.llm-sorter": cfg.LLMURL, "core.tailscale": cfg.TailscaleURL,
 	}); err != nil {

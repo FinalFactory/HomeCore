@@ -38,6 +38,7 @@ func NewHub(authSvc *auth.Service, nc *nats.Conn, allowOrigin func(*http.Request
 	if nc != nil {
 		for _, subj := range []string{
 			sdk.SubjectNotifyPush,
+			sdk.SubjectAssistantConsentRequired,
 			sdk.SubjectMailReceived,
 			sdk.SubjectMailUpdated,
 			sdk.SubjectApprovalResolved,
@@ -59,13 +60,16 @@ func NewHub(authSvc *auth.Service, nc *nats.Conn, allowOrigin func(*http.Request
 
 func (h *Hub) Broadcast(eventType string, rawPayload []byte) {
 	var userID string
-	if eventType == sdk.SubjectNotifyPush {
+	if eventType == sdk.SubjectNotifyPush || eventType == sdk.SubjectAssistantConsentRequired {
 		var env sdk.Envelope
 		var push sdk.PushNotificationEvent
 		if json.Unmarshal(rawPayload, &env) != nil || env.Type != eventType || json.Unmarshal(env.Payload, &push) != nil {
 			return
 		}
 		userID = push.UserID
+		if eventType == sdk.SubjectAssistantConsentRequired && userID == "" {
+			return
+		}
 	}
 	frame, err := json.Marshal(map[string]any{
 		"event":     eventType,

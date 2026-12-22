@@ -1,8 +1,10 @@
 package bus
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	sdk "github.com/homecore/homecore/sdk/go"
@@ -51,11 +53,12 @@ func StartEmbedded(host string, port int, storeDir string) (*Bus, error) {
 	}
 
 	// Ensure durable HOMECORE stream exists.
-	_, err = js.StreamInfo(sdk.StreamName)
-	if err != nil {
+	subjects := []string{"finance.>", "accounting.>", "assistant.>"}
+	info, err := js.StreamInfo(sdk.StreamName)
+	if errors.Is(err, nats.ErrStreamNotFound) {
 		_, err = js.AddStream(&nats.StreamConfig{
 			Name: sdk.StreamName,
-			Subjects: []string{
+			Subjects: append(subjects,
 				"mail.>",
 				"notify.>",
 				"approvals.>",
@@ -64,16 +67,26 @@ func StartEmbedded(host string, port int, storeDir string) (*Bus, error) {
 				"cloud.>",
 				"zeroaggro.>",
 				"hausbuch.>",
-			},
+			),
 			Storage:   nats.FileStorage,
 			Retention: nats.LimitsPolicy,
 			MaxAge:    7 * 24 * time.Hour,
 		})
-		if err != nil {
-			nc.Close()
-			srv.Shutdown()
-			return nil, fmt.Errorf("create jetstream stream: %w", err)
+	} else if err == nil {
+		cfg := info.Config
+		for _, subject := range subjects {
+			if !slices.Contains(cfg.Subjects, subject) && !slices.Contains(cfg.Subjects, ">") {
+				cfg.Subjects = append(cfg.Subjects, subject)
+			}
 		}
+		if len(cfg.Subjects) != len(info.Config.Subjects) {
+			_, err = js.UpdateStream(&cfg)
+		}
+	}
+	if err != nil {
+		nc.Close()
+		srv.Shutdown()
+		return nil, fmt.Errorf("configure jetstream stream: %w", err)
 	}
 
 	return &Bus{Server: srv, Conn: nc, JS: js}, nil

@@ -3,9 +3,9 @@ import type { EgressRule, ModuleConfig, ModuleRecord, NavEntry, SearchResult } f
 // --- Routing ---------------------------------------------------------------
 // Core owns four kinds of page. Everything a module shows lives in a frame.
 
-export const coreSections = ['account', 'appearance', 'users', 'modules', 'system'] as const;
+export const coreSections = ['account', 'appearance', 'users', 'modules', 'assistant', 'system'] as const;
 export type CoreSection = (typeof coreSections)[number];
-export const adminSections: readonly CoreSection[] = ['users', 'modules', 'system'];
+export const adminSections: readonly CoreSection[] = ['users', 'modules', 'assistant', 'system'];
 
 export type Route =
   | { page: 'home' }

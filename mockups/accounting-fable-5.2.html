@@ -1,0 +1,1593 @@
+<!doctype html>
+<html lang="de" data-form="desktop" data-skin="forest-dusk" data-scheme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeCore · Accounting — Desktop-Mockup (Fable 5.2)</title>
+<style>
+/* ==========================================================================
+   core.accounting — UI mockup (Spec 02 §7)
+   Colour comes only from HomeCore's semantic tokens (sdk/go/moduleui/base.css
+   plus the derived tokens Core posts to a module frame, see web/src/skin.ts).
+   The four blocks below stand in for that skin message so the switcher works
+   offline. The one exception is .paper: it is the rendered invoice PDF, so it
+   stays paper-white in every scheme.
+   ========================================================================== */
+:root {
+  color-scheme: dark;
+  /* Forest Dusk · dark (base.css defaults) */
+  --surface-base: #0c1316; --surface-bar: #101a1e; --surface-panel: #162125;
+  --surface-raised: #1b292e; --surface-hover: #213338; --surface-selected: #20372f;
+  --border: #384b50; --border-strong: #637d7d;
+  --text: #eef3f1; --text-strong: #ffffff; --text-muted: #a5b7b1;
+  --accent: #55d39a; --on-accent: #000000; --positive: #55d39a;
+  --warning: #f5c469; --danger: #ff8c8c; --info: #7ec8ff; --ai: #c7a6ff;
+  --tint-fill: 13%; --tint-border: 34%; --shadow: #00000077; --scrim: #03090baf;
+  /* derived exactly as Core does for a skinned frame */
+  --success: var(--positive); --link: var(--info);
+  --text-body: var(--text); --text-subtle: var(--text-muted);
+  --accent-wash: color-mix(in srgb, var(--accent) 14%, var(--surface-panel));
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --type-caption: 12px; --type-meta: 13px; --type-body: 14px; --type-reading: 15px;
+  --type-title-sm: 16px; --type-title: 18px; --type-title-lg: 20px; --type-headline: 22px;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px;
+  --radius-xs: 5px; --radius-sm: 8px; --radius: 12px; --radius-lg: 16px; --radius-pill: 999px;
+  --control: 38px; --fast: 150ms;
+}
+:root[data-scheme="light"] {
+  color-scheme: light;
+  --surface-base: #eef2ed; --surface-bar: #f7f9f6; --surface-panel: #ffffff;
+  --surface-raised: #f2f5f1; --surface-hover: #e6ede7; --surface-selected: #d9ede1;
+  --border: #c3d0c8; --border-strong: #71877e;
+  --text: #1a352e; --text-strong: #0d241e; --text-muted: #425c54;
+  --accent: #0d6b4f; --on-accent: #ffffff; --positive: #0d6b4f;
+  --warning: #8c5206; --danger: #a62b2b; --info: #165c96; --ai: #593b9c;
+  --tint-fill: 9%; --tint-border: 30%; --shadow: #192e2826; --scrim: #14292270;
+}
+/* Classic Workbench · dark (skins/classic-split/skin.yaml): compact density, subtle radius */
+:root[data-skin="classic-split"] {
+  --surface-base: #0b0e12; --surface-bar: #11151b; --surface-panel: #161b22;
+  --surface-raised: #1d242e; --surface-hover: #252e3a; --surface-selected: #262119;
+  --border: #303946; --border-strong: #59687c;
+  --text: #e9ecf0; --text-strong: #ffffff; --text-muted: #9ca7b8;
+  --accent: #ff9a55; --on-accent: #000000; --positive: #47d694;
+  --warning: #f2c94c; --danger: #ff7b82; --info: #6db3ff; --ai: #b79cff;
+  --space-2: 6px; --space-3: 9px; --space-4: 12px; --space-5: 16px; --space-6: 20px;
+  --control: 32px; --type-reading: 14px; --type-body: 13px;
+  --radius: 5px; --radius-xs: 3px; --radius-sm: 4px; --radius-lg: 6px;
+}
+/* Classic Workbench · light — PROVISIONAL: skin.yaml ships no light scheme yet
+   (Core falls back to dark). Values here are a proposal, not the shipped skin. */
+:root[data-skin="classic-split"][data-scheme="light"] {
+  --surface-base: #eceff3; --surface-bar: #f6f7f9; --surface-panel: #ffffff;
+  --surface-raised: #f0f2f5; --surface-hover: #e3e7ed; --surface-selected: #fbeadb;
+  --border: #c5ccd6; --border-strong: #6f7c8c;
+  --text: #1d2630; --text-strong: #10161d; --text-muted: #4a5666;
+  --accent: #b04a0c; --on-accent: #ffffff; --positive: #0f7a4d;
+  --warning: #8a5a00; --danger: #b3261e; --info: #1a5fb4; --ai: #5b3db0;
+}
+
+/* ---------- primitives ---------- */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--surface-base); color: var(--text);
+  font: var(--type-body)/1.45 var(--font-sans); font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased; text-size-adjust: 100%; overflow-wrap: anywhere;
+}
+h1, h2, h3, p, pre, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+h1, h2, h3 { font-weight: 600; line-height: 1.25; color: var(--text-strong); }
+h1 { font-size: var(--type-title); letter-spacing: -.02em; }
+h2 { font-size: var(--type-title-sm); letter-spacing: -.01em; }
+h3 { font-size: var(--type-reading); }
+b, strong { font-weight: 600; }
+small, .muted { color: var(--text-muted); font-size: var(--type-meta); font-weight: 400; line-height: 1.4; }
+.label { font-size: var(--type-caption); letter-spacing: .07em; font-weight: 600; text-transform: uppercase; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+.mono { font-family: var(--font-mono); }
+.nw { white-space: nowrap; }
+.grow { flex: 1; min-width: 0; }
+.row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.between { justify-content: space-between; }
+.stack { display: grid; gap: var(--space-3); min-width: 0; }
+.right { text-align: right; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+code { font-family: var(--font-mono); font-size: .93em; color: var(--text-strong); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border); background-clip: content-box; border: 3px solid transparent; border-radius: 999px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+button {
+  --bg: transparent; --fg: var(--text); --bd: var(--border-strong); --bgh: var(--surface-hover);
+  font: inherit; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: var(--control); padding: 0 14px; border: 1px solid var(--bd); border-radius: var(--radius-sm);
+  background: var(--bg); color: var(--fg); cursor: pointer; white-space: nowrap;
+  transition: background var(--fast), border-color var(--fast), color var(--fast), box-shadow var(--fast);
+}
+button:enabled:hover { background: var(--bgh); }
+button:enabled:active { transform: translateY(1px); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.primary { --bg: var(--accent); --fg: var(--on-accent); --bd: transparent; --bgh: var(--accent); }
+.primary:enabled:hover { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg) 55%, transparent); }
+.ghost, .icon, .link { --bd: transparent; }
+.sm { min-height: 30px; padding: 0 10px; font-size: var(--type-meta); gap: 6px; }
+.sm svg.i { width: 14px; height: 14px; }
+.icon { --fg: var(--text-muted); width: 32px; height: 32px; min-height: 0; padding: 0; flex: none; }
+.link { --fg: var(--accent); min-height: 24px; padding: 0 2px; font-size: inherit; font-weight: 600; white-space: normal; text-align: left; }
+button.danger { --fg: var(--danger); --bd: color-mix(in srgb, var(--danger) 45%, transparent); --bgh: color-mix(in srgb, var(--danger) 13%, transparent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+input, select, textarea {
+  font: inherit; color: var(--text); background: var(--surface-base); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm); min-height: var(--control); padding: 0 11px; width: 100%; min-width: 0;
+}
+textarea { padding: 9px 11px; min-height: 76px; resize: vertical; line-height: 1.5; display: block; }
+input:read-only { background: var(--surface-raised); border-style: dashed; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: -1px; border-color: var(--accent); }
+.f { display: grid; gap: 5px; font-size: var(--type-meta); font-weight: 550; color: var(--text-muted); min-width: 0; align-content: start; }
+.f > span { display: flex; align-items: center; gap: 6px; min-height: 18px; }
+.af { font: 600 10px/1 var(--font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); background: var(--accent-wash); padding: 3px 5px; border-radius: var(--radius-xs); }
+.f.auto input { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+input.sw {
+  appearance: none; -webkit-appearance: none; width: 42px; min-width: 42px; height: 24px; min-height: 24px; padding: 0; flex: none;
+  border-radius: var(--radius-pill); background: var(--surface-base); position: relative; cursor: pointer; transition: background var(--fast), border-color var(--fast);
+}
+input.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-muted); transition: transform var(--fast), background var(--fast); }
+input.sw:checked { background: var(--accent); border-color: var(--accent); }
+input.sw:checked::after { transform: translateX(18px); background: var(--on-accent); }
+input[type="radio"] { width: 16px; min-height: 16px; height: 16px; padding: 0; accent-color: var(--accent); flex: none; }
+
+.pill {
+  --c: var(--text-muted); display: inline-flex; align-items: center; gap: 5px; font-size: var(--type-caption); font-weight: 600; line-height: 1.2;
+  padding: 3px 9px; border-radius: var(--radius-pill); color: var(--c); white-space: nowrap;
+  background: color-mix(in srgb, var(--c) var(--tint-fill), transparent); border: 1px solid color-mix(in srgb, var(--c) var(--tint-border), transparent);
+}
+.pill svg.i { width: 12px; height: 12px; }
+.pill.lg { font-size: var(--type-body); padding: 6px 12px; }
+.pill.lg svg.i { width: 15px; height: 15px; }
+button.pill { min-height: 0; cursor: pointer; }
+button.pill:enabled:hover { background: color-mix(in srgb, var(--c) 22%, transparent); }
+.t-ok { --c: var(--success); } .t-warn { --c: var(--warning); } .t-bad { --c: var(--danger); }
+.t-info { --c: var(--info); } .t-ai { --c: var(--ai); } .t-acc { --c: var(--accent); }
+.kz {
+  font: 600 var(--type-caption)/1.2 var(--font-mono); padding: 3px 7px; border-radius: var(--radius-xs); color: var(--info); white-space: nowrap;
+  background: color-mix(in srgb, var(--info) var(--tint-fill), transparent); border: 1px solid color-mix(in srgb, var(--info) var(--tint-border), transparent);
+}
+.seg { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-base); }
+.seg button { min-height: 26px; padding: 0 10px; border: 0; font-size: var(--type-caption); --fg: var(--text-muted); border-radius: calc(var(--radius-sm) - 2px); }
+.seg button[aria-pressed="true"] { --bg: var(--accent-wash); --fg: var(--accent); --bgh: var(--accent-wash); }
+.seg.big button { min-height: calc(var(--control) - 6px); font-size: var(--type-meta); padding: 0 12px; }
+.card { background: var(--surface-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-5); min-width: 0; }
+.panel { background: var(--surface-panel); border: 1px solid var(--border); border-radius: var(--radius); min-width: 0; overflow: hidden; }
+.ph { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); background: var(--surface-bar); }
+.pb { padding: var(--space-4); }
+.callout {
+  --c: var(--info); display: flex; gap: 10px; padding: 11px 13px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--c) var(--tint-fill), transparent); border: 1px solid color-mix(in srgb, var(--c) var(--tint-border), transparent);
+}
+.callout > svg.i { color: var(--c); margin-top: 2px; }
+.callout b { color: var(--text-strong); }
+.callout p { color: var(--text-body); font-size: var(--type-meta); margin-top: 2px; }
+.g { display: grid; gap: var(--space-4); grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.s4 { grid-column: span 4; } .s5 { grid-column: span 5; } .s6 { grid-column: span 6; } .s7 { grid-column: span 7; } .s8 { grid-column: span 8; } .s12 { grid-column: 1 / -1; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: var(--space-3); }
+.amt { font-family: var(--font-mono); font-weight: 600; white-space: nowrap; color: var(--text-strong); }
+.amt.pos { color: var(--success); }
+.big { font-size: 26px; font-weight: 650; letter-spacing: -.02em; color: var(--text-strong); line-height: 1.15; white-space: nowrap; }
+
+/* ---------- module frame ---------- */
+.chrome { display: none; }
+.mockbar {
+  position: sticky; top: 0; z-index: 21; min-height: 38px; display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap;
+  padding: 4px clamp(12px, 2vw, 28px); background: var(--surface-base); border-bottom: 1px dashed var(--border-strong); font-size: var(--type-caption); color: var(--text-muted);
+}
+.mockbar .mk { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
+.mockbar .sl { display: inline-flex; align-items: center; gap: 6px; }
+.mockbar .sl > small { font-size: var(--type-caption); }
+.find.crit { background: color-mix(in srgb, var(--danger) 7%, transparent); }
+.mhead {
+  position: sticky; top: 38px; z-index: 20; display: flex; align-items: center; gap: var(--space-4);
+  padding: 0 clamp(12px, 2vw, 28px); background: var(--surface-bar); border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 9px 0; }
+.brand .logo { width: 34px; height: 34px; border-radius: var(--radius-sm); display: grid; place-items: center; background: var(--accent-wash); color: var(--accent); flex: none; }
+.brand .logo svg.i { width: 18px; height: 18px; }
+.brand small { display: block; font-size: var(--type-caption); }
+.tabs { display: flex; gap: 2px; align-self: stretch; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: none; }
+.tabs button { border: 0; border-radius: 0; min-height: 52px; padding: 0 13px; --fg: var(--text-muted); font-weight: 550; box-shadow: inset 0 -2px 0 transparent; }
+.tabs button[aria-selected="true"] { --fg: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.cnt { font: 600 11px/1 var(--font-sans); min-width: 18px; padding: 3px 5px; border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); text-align: center; }
+.hstat { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+@media (max-width: 1560px) { .hstat .opt { display: none; } }
+main { max-width: 1440px; margin: 0 auto; padding: var(--space-5) clamp(12px, 2vw, 28px) var(--space-6); }
+.vh { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.vh h2 { font-size: var(--type-headline); letter-spacing: -.02em; }
+.legal { max-width: 1440px; margin: 0 auto; padding: 0 clamp(12px, 2vw, 28px) 28px; display: flex; gap: 8px; color: var(--text-muted); font-size: var(--type-caption); line-height: 1.5; }
+.legal svg.i { width: 14px; height: 14px; margin-top: 2px; }
+
+/* ---------- overview ---------- */
+.meterhead { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-4); flex-wrap: wrap; margin-top: var(--space-5); }
+.meter { margin-top: var(--space-4); padding-top: 22px; }
+.mtrack { position: relative; height: 16px; border-radius: var(--radius-pill); background: var(--surface-base); border: 1px solid var(--border); }
+.mfill { position: absolute; top: 2px; bottom: 2px; border-radius: var(--radius-pill); background: var(--c, var(--accent)); }
+.mtick { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--border-strong); }
+.mtick.hard { width: 2px; background: var(--danger); }
+.mnow { position: absolute; top: -24px; transform: translateX(-50%); font: 600 var(--type-caption)/1 var(--font-mono); color: var(--c, var(--warning)); white-space: nowrap; }
+.mnow::after { content: ""; position: absolute; left: 50%; top: 15px; width: 2px; height: 26px; margin-left: -1px; background: currentColor; border-radius: 2px; }
+.mscale { position: relative; height: 34px; margin-top: 8px; font-size: var(--type-caption); color: var(--text-muted); }
+.mscale span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; text-align: center; line-height: 1.3; }
+.mscale span b { display: block; color: var(--text-strong); font-family: var(--font-mono); }
+.mscale span:first-child { transform: none; text-align: left; }
+.mscale span:last-child { transform: translateX(-100%); text-align: right; }
+.steps { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: var(--space-2); }
+.kpis { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
+.kpi { display: grid; gap: 4px; align-content: start; }
+.kpi .big { font-size: 24px; }
+.aicard { border-color: color-mix(in srgb, var(--ai) var(--tint-border), var(--border)); display: grid; gap: var(--space-3); align-content: start; }
+.aicard .primary { min-height: calc(var(--control) + 8px); width: 100%; font-size: var(--type-reading); }
+.cols3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cols3 > div { min-width: 0; border-left: 1px solid var(--border); }
+.cols3 > div:first-child { border-left: 0; }
+.colh { display: flex; align-items: center; gap: 8px; padding: var(--space-3) var(--space-4); }
+.li {
+  display: flex; align-items: flex-start; justify-content: flex-start; gap: 10px; width: 100%; text-align: left; white-space: normal;
+  padding: 10px var(--space-4); min-height: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; font-weight: 400;
+}
+.li.on { background: var(--surface-selected); box-shadow: inset 3px 0 0 var(--accent); }
+.li b { display: block; color: var(--text-strong); }
+.li small { display: block; }
+.li.dim b, .li.dim .amt { text-decoration: line-through; color: var(--text-muted); }
+.lic { --c: var(--info); width: 30px; height: 30px; border-radius: var(--radius-sm); display: grid; place-items: center; flex: none; color: var(--c); background: color-mix(in srgb, var(--c) var(--tint-fill), transparent); }
+.tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px; }
+.find { display: flex; gap: 10px; padding: 11px var(--space-4); border-top: 1px solid var(--border); }
+.find .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); margin-top: 6px; flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 22%, transparent); }
+.find p { font-size: var(--type-meta); color: var(--text-body); margin-top: 2px; }
+.statrow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); margin-top: var(--space-5); }
+.stat { padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); display: grid; gap: 3px; }
+.stat b { font: 600 var(--type-title)/1.2 var(--font-mono); color: var(--text-strong); white-space: nowrap; }
+.stat > small { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.stat .sumrow b { font-size: var(--type-body); }
+
+/* ---------- bookings ---------- */
+.split { display: grid; grid-template-columns: minmax(300px, 390px) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.grp { padding: 8px var(--space-4); background: var(--surface-bar); border-top: 1px solid var(--border); }
+.panel .grp:first-child, .panel .ph + .li, .panel .ph + .grp { border-top: 0; }
+.back { display: none; }
+.fg { display: grid; gap: var(--space-3); grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.c2 { grid-column: span 2; } .c3 { grid-column: span 3; } .c4 { grid-column: span 4; } .c6 { grid-column: 1 / -1; }
+.strip { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-raised); font-size: var(--type-meta); }
+.strip svg.i { color: var(--c, var(--accent)); }
+.rc { --c: var(--warning); border: 1px solid color-mix(in srgb, var(--c) var(--tint-border), transparent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--c) var(--tint-fill), transparent); padding: var(--space-3); display: grid; gap: var(--space-3); }
+.rc.neutral { --c: var(--info); }
+.rch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-strong); }
+.rch > svg.i { color: var(--c); }
+.eq { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 8px; align-items: center; }
+.eqb { background: var(--surface-panel); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 9px 10px; display: grid; gap: 3px; min-width: 0; }
+.eqb small { font-size: var(--type-caption); }
+.eqb b { font: 600 var(--type-title)/1.2 var(--font-mono); color: var(--text-strong); white-space: nowrap; }
+.eqb.off b { color: var(--text-muted); }
+.eqb.res { border-color: var(--c); }
+.eqb.res b { color: var(--c); }
+.eqb i { font-style: normal; font-size: var(--type-caption); color: var(--text-muted); }
+.op { font: 600 18px/1 var(--font-mono); color: var(--text-muted); }
+.tog { display: flex; align-items: flex-start; gap: 12px; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); }
+.tog p { font-size: var(--type-meta); color: var(--text-muted); margin-top: 2px; }
+.kv { display: grid; grid-template-columns: minmax(120px, auto) minmax(0, 1fr); gap: 6px 16px; font-size: var(--type-meta); }
+.kv dt { color: var(--text-muted); } .kv dd { margin: 0; color: var(--text-strong); }
+.sumrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: var(--type-meta); }
+.sumrow:first-child { border-top: 0; }
+.actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+
+/* ---------- reports ---------- */
+.subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: var(--space-4); }
+.subtabs button { --bd: var(--border); --fg: var(--text-muted); font-weight: 550; }
+.subtabs button[aria-selected="true"] { --bg: var(--accent-wash); --fg: var(--accent); --bd: var(--accent); --bgh: var(--accent-wash); }
+.kzsec { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px var(--space-4); background: var(--surface-bar); border-top: 1px solid var(--border); }
+.panel > .kzsec:first-child, .ph + .kzsec { border-top: 0; }
+.kzrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 7px var(--space-4); border-top: 1px solid var(--border); }
+.kzrow.sub .kzmain { padding-left: 22px; }
+.kzrow.sum { background: var(--surface-raised); }
+.kzrow.sum .kzl { font-weight: 600; color: var(--text-strong); }
+.kzrow.off .kzv, .kzrow.off .kzl { color: var(--text-muted); }
+.kzmain { border: 0; min-height: 36px; padding: 2px 0; justify-content: flex-start; text-align: left; white-space: normal; font-weight: 450; gap: 10px; --bgh: transparent; }
+.kzmain .chev { color: var(--text-muted); transition: transform var(--fast); }
+.kzmain[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.kzmain:disabled { opacity: 1; cursor: default; }
+.kzmain:disabled .chev { visibility: hidden; }
+.kzl small { display: block; }
+.kzcells { display: flex; align-items: center; gap: var(--space-4); }
+.kzcell { display: flex; align-items: center; gap: 8px; }
+.kzcell > small { font-size: var(--type-caption); white-space: nowrap; }
+.kzv { font: 600 var(--type-reading)/1.2 var(--font-mono); min-width: 100px; text-align: right; white-space: nowrap; color: var(--text-strong); }
+.copy { min-width: 104px; }
+.copy.ok { --fg: var(--success); --bd: color-mix(in srgb, var(--success) 50%, transparent); }
+.kzbreak { padding: 6px var(--space-4) 12px 52px; background: var(--surface-bar); border-top: 1px solid var(--border); }
+.kzbreak .sumrow { font-size: var(--type-meta); }
+table { width: 100%; border-collapse: collapse; font-size: var(--type-meta); }
+th { text-align: left; font-size: var(--type-caption); letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); font-weight: 600; padding: 9px var(--space-3); background: var(--surface-bar); border-bottom: 1px solid var(--border); white-space: nowrap; }
+td { padding: 10px var(--space-3); border-top: 1px solid var(--border); vertical-align: middle; }
+tr:first-child td { border-top: 0; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+td.n { color: var(--text-strong); font-family: var(--font-mono); }
+tr.hl td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.panel:has(> table) { overflow-x: auto; }
+.locked { display: grid; justify-items: center; gap: var(--space-3); text-align: center; padding: 40px var(--space-4); }
+.locked .lic { width: 46px; height: 46px; --c: var(--text-muted); }
+.locked p { max-width: 520px; color: var(--text-muted); }
+.bar { height: 6px; border-radius: 999px; background: var(--surface-base); border: 1px solid var(--border); overflow: hidden; min-width: 70px; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+
+/* ---------- invoices ---------- */
+.flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--type-caption); color: var(--text-muted); }
+.flow span { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: var(--radius-pill); border: 1px solid var(--border); font-weight: 600; }
+.flow span.on { color: var(--accent); border-color: var(--accent); background: var(--accent-wash); }
+.flow span.done { color: var(--text); }
+.pvwrap { background: var(--surface-base); border-top: 1px solid var(--border); padding: var(--space-5); }
+.paper {
+  --paper: #ffffff; --ink: #1b2528; --ink2: #5b696d; --rule: #d3dadc; /* the PDF itself: scheme-independent by design */
+  container-type: inline-size; max-width: 620px; margin: 0 auto; background: var(--paper); color: var(--ink); border-radius: 3px; box-shadow: 0 8px 28px var(--shadow); position: relative; overflow: hidden;
+}
+.pg { font-size: 9px; font-size: clamp(6px, 1.95cqw, 12px); padding: 6em 6.5em 5em; line-height: 1.5; min-height: 141cqw; display: flex; flex-direction: column; gap: 2.2em; }
+.pg small { color: var(--ink2); font-size: .85em; }
+.pg h3 { color: var(--ink); font-size: 1.7em; letter-spacing: -.01em; }
+.pg .two { display: flex; justify-content: space-between; gap: 2em; }
+.pg table { font-size: 1em; }
+.pg th { background: none; color: var(--ink2); border-bottom: 1px solid var(--ink); padding: .5em .4em; font-size: .8em; }
+.pg td { border-top: 1px solid var(--rule); padding: .6em .4em; color: var(--ink); }
+.pg td.n { color: var(--ink); }
+.pg .tot { margin-left: auto; width: 55%; }
+.pg .tot div { display: flex; justify-content: space-between; padding: .35em .4em; }
+.pg .tot div:last-child { border-top: 1.5px solid var(--ink); font-weight: 700; font-size: 1.15em; }
+.pg .note { border-left: 3px solid var(--ink); padding: .5em .9em; background: #f1f4f4; }
+.pg .foot { margin-top: auto; border-top: 1px solid var(--rule); padding-top: 1em; display: flex; justify-content: space-between; gap: 1.5em; color: var(--ink2); font-size: .8em; }
+.wm { position: absolute; inset: 0; display: grid; place-items: center; font: 800 15cqw/1 var(--font-sans); letter-spacing: .08em; color: #1b252814; transform: rotate(-28deg); pointer-events: none; }
+pre.code { font: 12px/1.6 var(--font-mono); background: var(--surface-base); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); overflow-x: auto; white-space: pre; overflow-wrap: normal; color: var(--text-body); }
+pre.code .tg { color: var(--info); } pre.code .at { color: var(--ai); } pre.code .cm { color: var(--text-muted); }
+
+/* ---------- settings / vault ---------- */
+.regsw { display: flex; align-items: flex-start; gap: 14px; padding: var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); cursor: pointer; }
+.regsw input { width: 22px; min-width: 22px; height: 22px; min-height: 22px; padding: 0; margin-top: 1px; accent-color: var(--accent); cursor: pointer; }
+.regsw b { color: var(--text-strong); font-size: var(--type-reading); }
+.tlbar { display: flex; height: 26px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--border); margin-top: var(--space-4); }
+.tlbar div { --c: var(--accent); background: color-mix(in srgb, var(--c) 30%, var(--surface-panel)); color: var(--text-strong); font-size: var(--type-caption); font-weight: 600; display: flex; align-items: center; padding: 0 8px; white-space: nowrap; overflow: hidden; border-left: 2px solid var(--c); }
+.tlbar div.plan { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 26%, var(--surface-panel)) 0 8px, var(--surface-panel) 8px 14px); }
+.tlyears { display: flex; font: var(--type-caption) var(--font-mono); color: var(--text-muted); margin-top: 4px; }
+.tlyears span { border-left: 1px solid var(--border); padding-left: 5px; }
+.tl { display: grid; margin-top: var(--space-3); }
+.tl li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border); font-size: var(--type-meta); }
+.mor { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--space-3); }
+.morc { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); display: grid; gap: 10px; background: var(--surface-raised); align-content: start; }
+.morc .seg { width: 100%; } .morc .seg button { flex: 1; }
+.hash { font: var(--type-caption)/1.4 var(--font-mono); color: var(--text-muted); word-break: break-all; }
+.lockrow { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px var(--space-4); border-top: 1px solid var(--border); }
+.lockrow .lic { width: 28px; height: 28px; }
+.tree { font: var(--type-caption)/1.75 var(--font-mono); color: var(--text-body); background: var(--surface-base); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); white-space: pre; overflow-x: auto; overflow-wrap: normal; }
+.tree .ok { color: var(--success); } .tree .wait { color: var(--text-muted); }
+.doc { display: grid; gap: var(--space-3); font-size: var(--type-meta); }
+.doc h3 { margin-top: var(--space-2); }
+.doc p, .doc li { color: var(--text-body); }
+ul.doc, .doc ul { list-style: disc; padding-left: 18px; }
+ul.doc { gap: 6px; }
+
+/* ---------- overlays ---------- */
+.scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
+.sheet {
+  position: fixed; z-index: 41; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(94%, 600px); max-height: calc(100% - 32px);
+  display: flex; flex-direction: column; background: var(--surface-panel); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: 0 16px 64px var(--shadow); overflow: hidden;
+}
+.sheet.drawer { top: 0; right: 0; bottom: 0; left: auto; transform: none; width: min(100%, 500px); max-height: none; border-radius: 0; border-width: 0 0 0 1px; }
+.sheet.wide { width: min(94%, 760px); }
+.sh { display: flex; align-items: center; gap: 10px; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); background: var(--surface-bar); }
+.sb { padding: var(--space-4); overflow-y: auto; display: grid; gap: var(--space-4); align-content: start; }
+.sf { display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); background: var(--surface-bar); }
+#toast { position: fixed; z-index: 60; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); background: var(--surface-raised); color: var(--text-strong); border: 1px solid var(--success); border-radius: var(--radius); padding: 10px 16px; box-shadow: 0 8px 26px var(--shadow); font-weight: 550; }
+#toast svg.i { color: var(--success); }
+.cn { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; position: relative; padding-bottom: 14px; }
+.cn::before { content: ""; position: absolute; left: 13px; top: 30px; bottom: 0; width: 2px; background: var(--border); }
+.cn:last-child::before { display: none; }
+.cdot { --c: var(--text-muted); width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: var(--c); background: color-mix(in srgb, var(--c) var(--tint-fill), var(--surface-panel)); border: 1px solid color-mix(in srgb, var(--c) var(--tint-border), transparent); }
+.cdot svg.i { width: 14px; height: 14px; }
+.cbox { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--surface-raised); display: grid; gap: 6px; min-width: 0; }
+.diff { font: var(--type-caption)/1.6 var(--font-mono); background: var(--surface-base); border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 6px 9px; }
+.diff del { color: var(--danger); text-decoration: line-through; } .diff ins { color: var(--success); text-decoration: none; }
+.msg { max-width: 88%; padding: 10px 13px; border-radius: var(--radius); background: var(--surface-raised); border: 1px solid var(--border); }
+.msg.me { margin-left: auto; background: var(--accent-wash); border-color: color-mix(in srgb, var(--accent) var(--tint-border), transparent); }
+.consent { border: 1px solid color-mix(in srgb, var(--ai) 45%, transparent); border-radius: var(--radius); padding: var(--space-3); display: grid; gap: var(--space-3); background: color-mix(in srgb, var(--ai) 7%, var(--surface-panel)); }
+.hold { position: relative; overflow: hidden; width: 100%; min-height: calc(var(--control) + 8px); --bg: var(--surface-raised); --bd: var(--ai); --bgh: var(--surface-raised); touch-action: none; user-select: none; -webkit-user-select: none; }
+.hold::before { content: ""; position: absolute; inset: 0; width: 0; background: color-mix(in srgb, var(--ai) 38%, transparent); }
+.hold.go::before { width: 100%; transition: width 1.3s linear; }
+.hold > * { position: relative; }
+.spin { animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- desktop, narrower window ---------- */
+@media (max-width: 1180px) {
+  .hstat .opt { display: none; }
+  .g > .s8, .g > .s4, .g > .s7, .g > .s5 { grid-column: 1 / -1; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------- mobile form (phone / Android WebView) ---------- */
+:root[data-form="mobile"] { --control: 42px; }
+[data-form="mobile"] .mockbar { position: static; gap: 6px; padding: 5px 10px; justify-content: space-between; }
+[data-form="mobile"] .mockbar .mk, [data-form="mobile"] .mockbar .sl > small, [data-form="mobile"] .dk { display: none; }
+[data-form="mobile"] .mhead { top: 0; flex-wrap: wrap; gap: 0 10px; padding: 0 12px; }
+[data-form="mobile"] .brand { padding: 7px 0 3px; flex: 1; min-width: 0; }
+[data-form="mobile"] .brand .logo { width: 28px; height: 28px; }
+[data-form="mobile"] .brand small { display: none; }
+[data-form="mobile"] .hstat .opt { display: none; }
+[data-form="mobile"] .tabs { order: 3; flex: 0 0 calc(100% + 24px); margin: 0 -12px; padding: 0 6px; overflow-x: auto; scrollbar-width: none; }
+[data-form="mobile"] .tabs::-webkit-scrollbar { display: none; }
+[data-form="mobile"] .tabs button { min-height: 42px; padding: 0 10px; font-size: var(--type-meta); flex: none; }
+[data-form="mobile"] main { padding: 12px 12px 20px; }
+[data-form="mobile"] .legal { padding: 0 12px 24px; }
+[data-form="mobile"] .vh { margin-bottom: 12px; }
+[data-form="mobile"] .vh h2 { font-size: var(--type-title-lg); }
+[data-form="mobile"] .g { gap: 12px; }
+[data-form="mobile"] .g > * { grid-column: 1 / -1; }
+[data-form="mobile"] .card { padding: 14px; }
+[data-form="mobile"] .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+[data-form="mobile"] .kpi .big { font-size: 19px; }
+[data-form="mobile"] .big { font-size: 22px; }
+[data-form="mobile"] .cols3 { grid-template-columns: 1fr; }
+[data-form="mobile"] .cols3 > div { border-left: 0; border-top: 1px solid var(--border); }
+[data-form="mobile"] .cols3 > div:first-child { border-top: 0; }
+[data-form="mobile"] .statrow { grid-template-columns: 1fr; }
+[data-form="mobile"] .meterhead { gap: var(--space-3); }
+[data-form="mobile"] .meterhead .right { text-align: left; }
+[data-form="mobile"] .meterhead .right .label { justify-content: flex-start !important; }
+[data-form="mobile"] .split { display: block; }
+[data-form="mobile"] .split > .detail, [data-form="mobile"] .split.show-detail > .list { display: none; }
+[data-form="mobile"] .split.show-detail > .detail { display: block; }
+[data-form="mobile"] .back { display: inline-flex; }
+[data-form="mobile"] .fg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+[data-form="mobile"] .c2, [data-form="mobile"] .c3 { grid-column: span 1; }
+[data-form="mobile"] .c4, [data-form="mobile"] .c6, [data-form="mobile"] .fg .m6, [data-form="mobile"] .fg label:has(select) { grid-column: 1 / -1; }
+[data-form="mobile"] .eq { gap: 4px; }
+[data-form="mobile"] .eqb { padding: 7px 6px; }
+[data-form="mobile"] .eqb b { font-size: var(--type-body); }
+[data-form="mobile"] .actions > button { flex: 1 1 auto; }
+[data-form="mobile"] .subtabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -12px 12px; padding: 0 12px; scrollbar-width: none; }
+[data-form="mobile"] .subtabs::-webkit-scrollbar { display: none; }
+[data-form="mobile"] .subtabs button { flex: none; }
+[data-form="mobile"] .kzrow { grid-template-columns: 1fr; gap: 4px; padding: 9px 12px; }
+[data-form="mobile"] .kzcells { justify-content: space-between; gap: 8px; padding-left: 26px; flex-wrap: wrap; }
+[data-form="mobile"] .kzcell { flex: 1; justify-content: space-between; }
+[data-form="mobile"] .kzv { min-width: 0; text-align: left; }
+[data-form="mobile"] .copy { min-width: 0; }
+[data-form="mobile"] .kzbreak { padding-left: 38px; }
+[data-form="mobile"] .kzsec, [data-form="mobile"] .ph, [data-form="mobile"] .colh, [data-form="mobile"] .li, [data-form="mobile"] .grp, [data-form="mobile"] .find, [data-form="mobile"] .lockrow { padding-left: 12px; padding-right: 12px; }
+[data-form="mobile"] .pb { padding: 12px; }
+[data-form="mobile"] .ph > div.grow { flex-basis: 100%; }
+[data-form="mobile"] .ph > .back + div.grow { flex-basis: calc(100% - 52px); }
+[data-form="mobile"] .strip { flex-wrap: wrap; }
+[data-form="mobile"] .strip > .grow { flex-basis: calc(100% - 28px); }
+[data-form="mobile"] .callout { flex-wrap: wrap; }
+[data-form="mobile"] .callout > div { flex-basis: calc(100% - 28px); }
+[data-form="mobile"] table.cards thead { display: none; }
+[data-form="mobile"] table.cards, [data-form="mobile"] table.cards tbody, [data-form="mobile"] table.cards tr { display: block; }
+[data-form="mobile"] table.cards tr { padding: 10px 12px; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+[data-form="mobile"] table.cards tr:first-child { border-top: 0; }
+[data-form="mobile"] table.cards td { border: 0; padding: 0; text-align: left; display: block; background: none; }
+[data-form="mobile"] table.cards tr.hl { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+[data-form="mobile"] table.cards td::before { content: attr(data-l); display: block; margin-bottom: 2px; font: 600 11px/1.3 var(--font-sans); letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
+[data-form="mobile"] table.cards td.w { grid-column: 1 / -1; }
+[data-form="mobile"] .pvwrap { padding: 12px; }
+[data-form="mobile"] .sheet, [data-form="mobile"] .sheet.drawer {
+  top: auto; right: 0; bottom: 0; left: 0; transform: none; width: auto; max-height: 92%;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0; border-width: 1px 0 0;
+}
+[data-form="mobile"] .sf > button { flex: 1 1 auto; }
+[data-form="mobile"] .kv { grid-template-columns: minmax(96px, auto) minmax(0, 1fr); }
+[data-form="mobile"] .icon { width: 40px; height: 40px; }
+
+/* ---------- mobile file on a wide screen: 390 × 844 device preview ---------- */
+@media (min-width: 521px) {
+  [data-frame] body { background: var(--surface-bar); }
+  [data-frame] .stage { display: flex; justify-content: center; padding: 28px 12px; }
+  [data-frame] .device {
+    width: 390px; height: 844px; flex: none; display: flex; flex-direction: column; overflow: hidden; background: var(--surface-base);
+    transform: translateZ(0); /* containing block for fixed sheets and toasts */
+    border-radius: 40px; box-shadow: 0 0 0 9px var(--surface-raised), 0 0 0 10px var(--border-strong), 0 30px 80px var(--shadow);
+  }
+  [data-frame] .screen { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  [data-frame] .chrome { display: flex; flex: none; }
+  .chrome.statusbar { justify-content: space-between; padding: 12px 26px 4px; font-size: var(--type-caption); font-weight: 600; color: var(--text-strong); }
+  .chrome.appbar { align-items: center; gap: 10px; padding: 6px 14px 8px; }
+  .chrome.appbar span { color: var(--accent); font-weight: 600; }
+  .chrome.appbar b { font-size: var(--type-title); color: var(--text-strong); }
+  .chrome.appnav { background: var(--surface-bar); border-top: 1px solid var(--border); padding: 8px 0 18px; }
+  .chrome.appnav div { flex: 1; display: grid; justify-items: center; gap: 3px; font-size: var(--type-caption); color: var(--text-muted); }
+  .chrome.appnav div.on { color: var(--accent); }
+  .chrome.appnav div.on svg.i { background: var(--accent-wash); border-radius: 999px; width: 52px; height: 26px; padding: 4px 17px; }
+  .chrome.appnav svg.i { width: 20px; height: 20px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 1ms !important; } }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="device">
+    <div class="chrome statusbar"><span>09:41</span><span>HomeCore · 5G · 86 %</span></div>
+    <div class="chrome appbar"><span>‹ Modules</span><b>Accounting</b></div>
+    <div class="screen" id="screen">
+      <div class="mockbar" id="mockbar"></div>
+      <header class="mhead" id="mhead"></header>
+      <main id="view"></main>
+      <footer class="legal" id="legal"></footer>
+    </div>
+    <div class="chrome appnav" id="appnav"></div>
+    <div id="ov"></div>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+</div>
+<script>
+'use strict';
+/* ==========================================================================
+   Mock data + rendering. All money is integer cents (Spec 02 trap 8).
+   Deep link: #view=home|book|reports|inv|settings&skin=…&scheme=…&regime=ku|regel&tab=…
+   ========================================================================== */
+const P = {
+  landmark: 'M3 22h18M6 18v-7M10 18v-7M14 18v-7M18 18v-7M12 2l8 5H4z',
+  dash: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z',
+  table: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM3 9h18M3 15h18M9 9v12',
+  file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5',
+  shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4',
+  sparkles: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
+  copy: 'M9 9h11a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1',
+  check: 'M20 6 9 17l-5-5',
+  'chev-r': 'm9 18 6-6-6-6', 'chev-l': 'm15 18-6-6 6-6',
+  alert: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01',
+  info: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-4M12 8h.01',
+  lock: 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4',
+  unlock: 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 9.9-1',
+  download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  send: 'm22 2-7 20-4-9-9-4zM22 2 11 13',
+  mail: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6',
+  x: 'M18 6 6 18M6 6l12 12',
+  bank: 'M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 10h20',
+  history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2',
+  plus: 'M12 5v14M5 12h14',
+  refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  archive: 'M2 4h20v5H2zM4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M10 13h4',
+  link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
+  undo: 'M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 8',
+  code: 'm16 18 6-6-6-6M8 6l-6 6 6 6',
+  calendar: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18',
+  arrow: 'M5 12h14M12 5l7 7-7 7',
+  zap: 'M13 2 3 14h9l-1 8 10-12h-9z',
+  store: 'M3 9l1-5h16l1 5M4 9v11h16V9M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M9 20v-6h6v6',
+  loader: 'M21 12a9 9 0 1 1-6.2-8.6',
+};
+const i = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const $ = s => document.querySelector(s);
+const root = document.documentElement;
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = c => { const n = Math.abs(Math.round(c)); return (c < 0 ? '−' : '') + String(Math.floor(n / 100)).replace(/\B(?=(\d{3})+$)/g, '.') + ',' + String(n % 100).padStart(2, '0'); };
+const eur = c => num(c) + '\u00a0€';
+const plain = c => (c < 0 ? '-' : '') + Math.floor(Math.abs(c) / 100) + ',' + String(Math.abs(c) % 100).padStart(2, '0');
+const vat19 = net => Math.round(net * 19 / 100); // kaufmännisch, integer cents
+const kz = k => `<span class="kz">Kz ${k}</span>`;
+const pill = (t, tone = '', ic = '') => `<span class="pill ${tone}">${ic ? i(ic) : ''}${t}</span>`;
+const pad4 = n => String(n).padStart(4, '0');
+const isM = () => root.dataset.form === 'mobile';
+const R = () => S.regime === 'regel';
+
+/* Compact SHA-256 so the Festschreibung chain below is a real hash chain. */
+function sha256(str) {
+  const K = [], H = []; const fr = x => ((x - Math.floor(x)) * 4294967296) | 0;
+  for (let p = 2, n = 0; n < 64; p++) { let prime = true; for (let d = 2; d * d <= p; d++) if (p % d === 0) { prime = false; break; } if (prime) { if (n < 8) H[n] = fr(Math.sqrt(p)); K[n++] = fr(Math.cbrt(p)); } }
+  const b = unescape(encodeURIComponent(str)), l = b.length, N = (((l + 8) >> 6) + 1) * 16, w = new Array(N).fill(0);
+  for (let j = 0; j < l; j++) w[j >> 2] |= b.charCodeAt(j) << (24 - (j % 4) * 8);
+  w[l >> 2] |= 0x80 << (24 - (l % 4) * 8); w[N - 1] = l * 8;
+  const rr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let o = 0; o < N; o += 16) {
+    const W = w.slice(o, o + 16); let [a, b2, c, d, e, f, g, h] = H;
+    for (let t = 0; t < 64; t++) {
+      if (t >= 16) { const x = W[t - 15], y = W[t - 2]; W[t] = (W[t - 16] + (rr(x, 7) ^ rr(x, 18) ^ (x >>> 3)) + W[t - 7] + (rr(y, 17) ^ rr(y, 19) ^ (y >>> 10))) | 0; }
+      const t1 = (h + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + W[t]) | 0, t2 = ((rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & b2) ^ (a & c) ^ (b2 & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b2; b2 = a; a = (t1 + t2) | 0;
+    }
+    [a, b2, c, d, e, f, g, h].forEach((v, k) => { H[k] = (H[k] + v) | 0; });
+  }
+  return H.map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+/* ---------- business + reference data ---------- */
+const TODAY = '22.12.2026', TODAY_ISO = '2026-12-22';
+const BIZ = { name: 'Lindenwerk Games', owner: 'Mara Linden', street: 'Lindenallee 7', city: '04109 Leipzig', stnr: '232/245/01234', ust: 'DE318204417', iban: 'DE•• •••• •••• •••• 4417 00' };
+const NAV = [['home', 'Übersicht', 'Übersicht', 'dash'], ['book', 'Buchungen & Belege', 'Buchungen', 'inbox'], ['reports', 'Steuerberichte', 'Berichte', 'table'], ['inv', 'Ausgangsrechnungen', 'Rechnungen', 'file'], ['settings', 'Einstellungen & GoBD', 'GoBD', 'shield']];
+const GU = 8731240, LIM_PREV = 2500000, LIM_HARD = 10000000; // Gesamtumsatz § 19 (steuerbar), limits JStG 2024
+const CATS = {
+  edv: ['Laufende EDV-Kosten', '228'], fremd: ['Bezogene Fremdleistungen', '110'], berat: ['Rechts- und Steuerberatung, Buchführung', '194'],
+  tele: ['Aufwendungen für Telekommunikation', '280'], werb: ['Werbekosten', '224'], arbm: ['Arbeitsmittel', '229'],
+  uebr: ['Übrige unbeschränkt abziehbare Betriebsausgaben', '183'], erl: ['Betriebseinnahmen', null], priv: ['Privatentnahme (nicht in der EÜR)', null],
+};
+const catKz = c => c === 'erl' ? (R() ? '112' : '111') : CATS[c][1];
+const kzOf = c => catKz(c) ? kz(catKz(c)) : pill('nicht in der EÜR');
+const bkKz = b => b.rule === 'mor' ? kz(R() ? '103' : '111') : kzOf(b.kzc); // Netto Wholesale an die Plattform
+const RULES = [
+  ['ku_19', 'Kleinunternehmer § 19 UStG – keine USt, kein Vorsteuerabzug'],
+  ['ust_19', '19 % Umsatzsteuer / Vorsteuer'],
+  ['ust_7', '7 % Umsatzsteuer / Vorsteuer'],
+  ['ust_0_export', '0 % – steuerfrei / Ausfuhr'],
+  ['rc_13b_eu_in', '§ 13b Reverse Charge – Leistung aus der EU (Kz 46/47)'],
+  ['rc_13b_noneu_in', '§ 13b Reverse Charge – Leistung aus dem Drittland (Kz 84/85)'],
+  ['non_taxable_private', 'Nicht steuerbar – Privateinlage / -entnahme'],
+];
+const INBOX = [
+  { id: 'd1', src: 'mail', fmt: 'ZUGFeRD', fmtNote: 'Factur-X · PDF/A-3 · EN 16931 (CII)', einv: true, fields: 11, party: 'OVHcloud SAS', pseudo: 'VENDOR_0031', cc: 'FR', rc: 'eu',
+    no: 'FR-58210934', inv: '18.12.2026', svc: '01.12.–31.12.2026', pay: '19.12.2026', net: 8900, vat: 0, cat: 'edv', vcat: 'AE', doc: 'DOC_2026_0412',
+    desc: 'Dedicated Server Advance-2 · Dezember 2026', match: 'Geschäftskonto ··4417 · 19.12.2026 · −89,00 €' },
+  { id: 'd2', src: 'mail', fmt: 'XRechnung', fmtNote: 'XRechnung 3.0 · UBL 2.1 XML', einv: true, fields: 12, party: 'Hetzner Online GmbH', pseudo: 'VENDOR_0019', cc: 'DE',
+    no: 'R0024891123', inv: '15.12.2026', svc: '01.12.–31.12.2026', pay: '15.12.2026', net: 3490, vat: 663, cat: 'edv', vcat: 'S', doc: 'DOC_2026_0410',
+    desc: 'Cloud Server CPX31 · Dezember 2026', match: 'Geschäftskonto ··4417 · 15.12.2026 · −41,53 €' },
+  { id: 'd3', src: 'mail', fmt: 'PDF', fmtNote: 'PDF ohne strukturierte Rechnungsdaten', einv: false, party: 'Adobe Systems Software Ireland Ltd.', pseudo: 'VENDOR_0008', cc: 'IE', rc: 'eu',
+    no: 'IEE2026128841', inv: '22.12.2026', svc: '01.01.–31.01.2027', pay: '22.12.2026', net: 5622, vat: 0, cat: 'edv', ten: true, doc: 'DOC_2026_0414',
+    desc: 'Creative Cloud All Apps · Januar 2027', match: 'Geschäftskonto ··4417 · 22.12.2026 · −56,22 €' },
+  { id: 'd4', src: 'mail', fmt: 'ZUGFeRD', fmtNote: 'ZUGFeRD 2.3 · PDF/A-3 · EN 16931 (CII)', einv: true, fields: 12, party: 'Steuerkanzlei Aldinger', pseudo: 'VENDOR_0003', cc: 'DE',
+    no: '2026-1187', inv: '17.12.2026', svc: '17.12.2026', pay: null, net: 100000, vat: 19000, cat: 'berat', vcat: 'S', doc: 'DOC_2026_0411',
+    desc: 'Laufende Buchführungsprüfung Q4 2026', match: null },
+  { id: 't1', src: 'bank', party: 'GitHub, Inc.', pseudo: 'VENDOR_0012', cc: 'US', rc: 'noneu', no: '', inv: '', svc: '18.12.2026', pay: '18.12.2026', net: 1942, vat: 0, cat: 'edv', nodoc: true,
+    desc: 'GitHub Team · 5 Seats', fx: 'USD 21,00 · Kurs 1,0814', match: 'Geschäftskonto ··4417 · 18.12.2026 · −19,42 €' },
+  { id: 't2', src: 'bank', party: 'Stripe Payments Europe Ltd.', pseudo: 'VENDOR_0002', cc: 'IE', dir: 'in', no: 'po_1Qf8…k2', inv: '', svc: '12.12.–18.12.2026', pay: '19.12.2026', net: 132490, fee: 4030, payout: 128460, cat: 'erl', mor: 'stripe',
+    desc: 'Stripe-Auszahlung · 38 Direktverkäufe', match: 'Geschäftskonto ··4417 · 19.12.2026 · +1.284,60 €' },
+  { id: 't3', src: 'bank', party: 'Übertrag Privatkonto', pseudo: 'PRIVATE_IBAN_01', cc: 'DE', priv: true, no: '', inv: '', svc: '20.12.2026', pay: '20.12.2026', net: 80000, vat: 0, cat: 'priv',
+    desc: 'Privatentnahme Dezember', match: 'Geschäftskonto ··4417 · 20.12.2026 · −800,00 €' },
+];
+const JOURNAL = [
+  { seq: 848, date: '16.12.2026', party: 'Brückner Interactive GmbH', desc: 'Zahlungseingang RE-2026-0011', amt: 720000, kzc: 'erl', rule: 'std', doc: 'DOC_2026_0409 · ZUGFeRD (eigene Rechnung)' },
+  { seq: 847, date: '15.12.2026', party: 'Amazon Web Services EMEA SARL', desc: 'AWS · November 2026', amt: -10412, kzc: 'edv', rule: 'rc_13b_eu_in', doc: 'DOC_2026_0408 · PDF' },
+  { seq: 846, date: '12.12.2026', party: 'Unity Technologies ApS', desc: 'Asset Store Auszahlung · November', amt: 130415, kzc: 'erl', rule: 'mor', doc: 'DOC_2026_0407 · CSV-Abrechnung' },
+  { seq: 844, date: '10.12.2026', party: 'Telekom Deutschland GmbH', desc: 'Glasfaser Business · Dezember', amt: -5999, kzc: 'tele', rule: 'std', doc: 'DOC_2026_0405 · ZUGFeRD' },
+  { seq: 841, date: '04.12.2026', party: 'OpenAI Ireland Ltd.', desc: 'API-Nutzung · November', amt: -5840, kzc: 'edv', rule: 'std', doc: 'DOC_2026_0402 · PDF', warn: 'f1' },
+  { seq: 828, date: '03.11.2026', party: 'Hetzner Online GmbH', desc: 'Cloud Server CPX31 · November', amt: -4153, kzc: 'edv', rule: 'std', doc: 'DOC_2026_0371 · XRechnung',
+    chain: [
+      { seq: 812, type: 'posted', at: '03.11.2026 09:12', amt: -4315 },
+      { seq: 827, type: 'reversal', rev: 812, at: '06.11.2026 16:40', amt: 4315, reason: 'Zahlendreher: 43,15 € statt 41,53 € erfasst.' },
+      { seq: 828, type: 'replacement', sup: 812, at: '06.11.2026 16:40', amt: -4153, diff: [['gross_cents', '4315', '4153'], ['net_cents', '4315', '4153']] },
+    ] },
+  { seq: 805, date: '28.10.2026', party: 'Valve Corporation', desc: 'Steam Auszahlung · September', amt: 81240, kzc: 'erl', rule: 'mor', doc: 'DOC_2026_0358 · PDF-Abrechnung' },
+];
+const ASSETS = [
+  { n: 'MacBook Pro 16″ M4 Max', d: '14.03.2026', net: 268824, gross: 319900, m: 'digital', life: 12, kz: '130', note: 'Computerhardware · Nutzungsdauer 1 Jahr (BMF)' },
+  { n: 'ZBrush Dauerlizenz', d: '09.02.2026', net: 90000, gross: 107100, m: 'digital', life: 12, kz: '131', note: 'Software · Nutzungsdauer 1 Jahr (BMF)' },
+  { n: 'Wacom Cintiq 16', d: '21.05.2026', net: 79000, gross: 94010, m: 'gwg', kz: '132', hl: true, note: 'Netto 790 € ≤ 800 € → GWG, obwohl brutto über 800 €' },
+  { n: 'Dell UltraSharp U2724D', d: '11.01.2026', net: 49496, gross: 58900, m: 'gwg', kz: '132', note: 'GWG-Sofortabzug' },
+  { n: 'Bürostuhl Aeron', d: '02.06.2026', net: 130000, gross: 154700, m: 'linear', life: 156, months: 7, kz: '130', note: 'Büromöbel · 13 Jahre · 7/12 in 2026' },
+  { n: 'Audio-Interface & Mikrofone', d: '18.08.2025', net: 120000, gross: 142800, m: 'linear', life: 84, months: 12, prior: 5, kz: '130', ku: true, note: '7 Jahre · 2025 als Kleinunternehmer angeschafft (Basis bleibt brutto)' },
+];
+const afa = a => { const base = (R() && !a.ku) ? a.net : a.gross, y = a.m === 'linear' ? Math.round(base / a.life * a.months) : base, prior = a.prior ? Math.round(base / a.life * a.prior) : 0; return { base, y, rest: base - prior - y }; };
+const afaSum = k => () => ASSETS.filter(a => a.kz === k).reduce((s, a) => s + afa(a).y, 0);
+/* Anlage EÜR. ku / re = value per regime; a row without a value in the active regime is not shown.
+   Kennzahlen + labels stand in for mappings/euer_2026.json (Spec 02 trap 12) and must be checked against the official form. */
+const EUER = [
+  { sec: 'Betriebseinnahmen', rows: [
+    { kz: '111', l: 'Betriebseinnahmen als umsatzsteuerlicher Kleinunternehmer', ku: 11141895, n: 84, items: [
+      { t: 'Brückner Interactive GmbH · 6 Rechnungen', a: 5760000 }, { t: 'Studio Halbmond UG · 3 Rechnungen', a: 1380000 }, { t: 'Stripe · Direktverkauf brutto · 52 Auszahlungen', a: 1591240 },
+      { t: 'Unity Technologies ApS (DK) · 12 Auszahlungen', a: 1428615, tag: 'nicht steuerbar' }, { t: 'Valve Corporation (US) · 11 Auszahlungen', a: 982040, tag: 'nicht steuerbar' }] },
+    { kz: '119', l: 'davon nicht steuerbare Umsätze sowie Umsätze nach § 19 Abs. 3 Satz 1 Nr. 1 und 2 UStG', ku: 2410655, sub: true, n: 23, items: [
+      { t: 'Unity Technologies ApS (DK) · Netto Wholesale', a: 1428615 }, { t: 'Valve Corporation (US) · Netto Wholesale', a: 982040 }] },
+    { kz: '112', l: 'Umsatzsteuerpflichtige Betriebseinnahmen', re: 8731240, n: 61, items: [
+      { t: 'Brückner Interactive GmbH · 6 Rechnungen', a: 5760000 }, { t: 'Studio Halbmond UG · 3 Rechnungen', a: 1380000 }, { t: 'Stripe · Direktverkauf netto · 52 Auszahlungen', a: 1591240 }] },
+    { kz: '103', l: 'Umsatzsteuerfreie, nicht umsatzsteuerbare Betriebseinnahmen sowie Betriebseinnahmen, für die der Leistungsempfänger die Umsatzsteuer nach § 13b UStG schuldet', re: 2410655, n: 23, items: [
+      { t: 'Unity Technologies ApS (DK) · UStVA Kz 21 + ZM', a: 1428615 }, { t: 'Valve Corporation (US) · UStVA Kz 45', a: 982040 }] },
+    { kz: '140', l: 'Vereinnahmte Umsatzsteuer sowie Umsatzsteuer auf unentgeltliche Wertabgaben', re: 1658936, n: 61 },
+  ] },
+  { sec: 'Betriebsausgaben', rows: [
+    { kz: '110', l: 'Bezogene Fremdleistungen', ku: 945000, re: 945000, n: 9 },
+    { kz: '228', l: 'Laufende EDV-Kosten (z. B. Beratung, Wartung, Reparatur)', ku: 431862, re: 424568, n: 58, items: [
+      { t: 'Amazon Web Services EMEA SARL (LU) · 12', a: 121440, tag: '§ 13b EU' }, { t: 'Adobe Systems Software Ireland Ltd. (IE) · 12', a: 67464, tag: '§ 13b EU' },
+      { t: 'OpenAI Ireland Ltd. (IE) · 11', a: 64240, tag: '§ 13b EU' }, { t: 'JetBrains s.r.o. (CZ) · 1', a: 24900, tag: '§ 13b EU' },
+      { t: 'GitHub, Inc. (US) · 11', a: 21362, tag: '§ 13b Drittland' }, { t: 'Hetzner Online GmbH (DE) · 11', a: 45683, re: 38389 }, { t: 'Weitere · 7 Anbieter', a: 86773 }] },
+    { kz: '280', l: 'Aufwendungen für Telekommunikation (z. B. Telefon, Internet)', ku: 71988, re: 60494, n: 12 },
+    { kz: '281', l: 'Fortbildungskosten (ohne Reisekosten)', ku: 64000, re: 64000, n: 3 },
+    { kz: '194', l: 'Rechts- und Steuerberatung, Buchführung', ku: 119000, re: 100000, n: 1 },
+    { kz: '223', l: 'Beiträge, Gebühren, Abgaben und Versicherungen (ohne solche für Gebäude und Kraftfahrzeuge)', ku: 84230, re: 84230, n: 7 },
+    { kz: '224', l: 'Werbekosten (z. B. Inserate, Werbespots, Plakate)', ku: 127540, re: 107176, n: 11 },
+    { kz: '229', l: 'Arbeitsmittel (z. B. Bürobedarf, Porto, Fachliteratur)', ku: 38615, re: 32450, n: 14 },
+    { kz: '183', l: 'Übrige unbeschränkt abziehbare Betriebsausgaben', ku: 113309, re: 102140, n: 31, items: [
+      { t: 'Stripe · Zahlungsgebühren (getrennt vom Erlös gebucht)', a: 47737 }, { t: 'Kontoführung, Domains, Sonstiges', a: 65572, re: 54403 }] },
+    { kz: '185', l: 'Gezahlte Vorsteuerbeträge', re: 192776, n: 96 },
+    { kz: '186', l: 'An das Finanzamt gezahlte und ggf. verrechnete Umsatzsteuer', ku: 41218, re: 1120645, n: 3, kuItems: [
+      { t: '§ 13b-USt Q1 2026', a: 12804 }, { t: '§ 13b-USt Q2 2026', a: 13916 }, { t: '§ 13b-USt Q3 2026', a: 14498 }] },
+  ] },
+  { sec: 'Absetzung für Abnutzung (AfA) und GWG', rows: [
+    { kz: '130', l: 'AfA auf bewegliche Wirtschaftsgüter (z. B. Maschinen, Kfz)', calc: afaSum('130'), n: 3, afa: true },
+    { kz: '131', l: 'AfA auf immaterielle Wirtschaftsgüter (z. B. erworbene Software)', calc: afaSum('131'), n: 1, afa: true },
+    { kz: '132', l: 'Aufwendungen für geringwertige Wirtschaftsgüter nach § 6 Abs. 2 EStG', calc: afaSum('132'), n: 2, afa: true },
+  ] },
+];
+const OSS = [['FR', 'Frankreich', 192000, 20, 41], ['NL', 'Niederlande', 141000, 21, 33], ['AT', 'Österreich', 138500, 20, 29], ['PL', 'Polen', 89000, 23, 24], ['ES', 'Spanien', 73500, 21, 17], ['IT', 'Italien', 50000, 22, 12]];
+const ZMQ = [['Q1 2026', 321840, 'übermittelt 07.04.2026'], ['Q2 2026', 354010, 'übermittelt 06.07.2026'], ['Q3 2026', 361520, 'übermittelt 05.10.2026'], ['Q4 2026', 391245, 'offen · Frist 25.01.2027']];
+const CUST = {
+  c1: { n: 'Brückner Interactive GmbH', a: ['Hafenstraße 12', '20457 Hamburg'], cc: 'DE', eu: true, vat: 'DE294417702', mail: 'buchhaltung@brueckner-interactive.example' },
+  c2: { n: 'Studio Halbmond UG (haftungsbeschränkt)', a: ['Karl-Heine-Straße 48', '04229 Leipzig'], cc: 'DE', eu: true, vat: 'DE331905526', mail: 'rechnung@studio-halbmond.example' },
+  c3: { n: 'Pixelbruk AB', a: ['Kungsgatan 21', '411 19 Göteborg', 'Schweden'], cc: 'SE', eu: true, vat: 'SE559284417101', mail: 'ap@pixelbruk.example' },
+  c4: { n: 'Northlake Studios Inc.', a: ['1420 5th Avenue, Suite 900', 'Seattle, WA 98101', 'USA'], cc: 'US', eu: false, vat: null, mail: 'payables@northlake.example' },
+};
+const mkInv = (n, cust, date, net, st, x = {}) => ({ id: 'i' + n, no: 'RE-2026-' + pad4(n), cust, date, svc: date, net, st, lines: [{ t: st === 'storno' ? 'Storno: Auftragsentwicklung' : 'Auftragsentwicklung laut Rahmenvertrag', q: 1, u: 'pausch.', p: net }], ...x });
+const MOR = [
+  { id: 'unity', name: 'Unity Asset Store', ent: 'Unity Technologies ApS', cc: 'DK', eu: true, vat: 'DK33710011', w8: null },
+  { id: 'steam', name: 'Steam', ent: 'Valve Corporation', cc: 'US', eu: false, vat: null, w8: 'W-8BEN gültig bis 03/2027' },
+  { id: 'paddle', name: 'Paddle', ent: 'Paddle.com Market Ltd.', cc: 'GB', eu: false, vat: 'GB204447011', w8: null },
+  { id: 'stripe', name: 'Stripe', ent: 'Stripe Payments Europe Ltd.', cc: 'IE', eu: true, vat: 'IE3206488LH', w8: null, proc: true },
+];
+const lockPayload = (l, tamper) => l.key + '|' + l.n + '|' + l.docs + (tamper && l.key === '2026-Q1' ? '|booking 0412: 119,00 → 19,00' : '');
+function chainHashes(locks, tamper) { let prev = '0'.repeat(64); return locks.map(l => (prev = sha256(prev + '|' + lockPayload(l, tamper)))); }
+
+/* ---------- state ---------- */
+const S = {
+  view: 'home', regime: 'ku', regelFrom: '01.01.2026', sched: null, skin: 'forest-dusk', scheme: 'dark',
+  period: 'Q4 2026', names: false, audit: 0, done: {}, posted: {},
+  bkTab: 'inbox', bkSel: 'd1', jSel: 848, detail: false, chainView: false, form: {}, journal: JOURNAL, seq: 848,
+  repTab: 'euer', kzOpen: { e111: true }, copied: {},
+  invSel: 'draft', invPrev: 'pdf', nextNo: 13,
+  invoices: [
+    { id: 'draft', no: null, cust: 'c1', date: TODAY, svc: '18.12.2026', net: 540000, st: 'draft', lines: [{ t: 'Gameplay-Programmierung · Meilenstein 5 (Dezember 2026)', q: 60, u: 'Std.', p: 8500 }, { t: 'Build-Pipeline & CI-Wartung', q: 1, u: 'pausch.', p: 30000 }] },
+    mkInv(12, 'c1', '15.12.2026', 680000, 'issued', { sent: '15.12.2026 11:02', due: '29.12.2026' }),
+    mkInv(11, 'c1', '02.12.2026', 720000, 'paid', { sent: '02.12.2026 09:15', paid: '16.12.2026 · Buchung #848' }),
+    mkInv(10, 'c1', '03.11.2026', 960000, 'paid', { sent: '03.11.2026 10:40', paid: '17.11.2026 · Buchung #819' }),
+    mkInv(9, 'c2', '14.10.2026', 300000, 'paid', { sent: '14.10.2026 14:22', paid: '23.10.2026 · Buchung #801' }),
+    mkInv(8, 'c2', '22.09.2026', -240000, 'storno', { cancels: 'RE-2026-0007', sent: '22.09.2026 16:05' }),
+    mkInv(7, 'c2', '18.09.2026', 240000, 'cancelled', { by: 'RE-2026-0008', sent: '18.09.2026 12:30' }),
+    mkInv(6, 'c1', '01.09.2026', 960000, 'paid', { sent: '01.09.2026 09:02', paid: '14.09.2026 · Buchung #744' }),
+    mkInv(5, 'c2', '06.07.2026', 600000, 'paid', { sent: '06.07.2026 11:48', paid: '20.07.2026 · Buchung #668' }),
+    mkInv(4, 'c1', '02.06.2026', 960000, 'paid', { sent: '02.06.2026 08:55', paid: '15.06.2026 · Buchung #621' }),
+    mkInv(3, 'c1', '01.04.2026', 960000, 'paid', { sent: '01.04.2026 10:10', paid: '13.04.2026 · Buchung #548' }),
+    mkInv(2, 'c2', '16.02.2026', 480000, 'paid', { sent: '16.02.2026 15:31', paid: '27.02.2026 · Buchung #502' }),
+    mkInv(1, 'c1', '12.01.2026', 1200000, 'paid', { sent: '12.01.2026 09:44', paid: '26.01.2026 · Buchung #471' }),
+  ],
+  mor: { unity: 'net', steam: 'net', paddle: 'net', stripe: 'gross' },
+  locks: [
+    { key: '2024', type: 'Jahr · EÜR', n: 142, docs: 98, at: '11.02.2025' }, { key: '2025', type: 'Jahr · EÜR', n: 318, docs: 241, at: '14.02.2026' },
+    { key: '2026-Q1', type: 'Quartal', n: 96, docs: 71, at: '08.04.2026' }, { key: '2026-Q2', type: 'Quartal', n: 104, docs: 78, at: '07.07.2026' },
+  ],
+  tamper: false, ver: null, verAt: 'heute 10:20', chain: 'ok', z3: null, z3year: '2026',
+  modal: null, drawer: null,
+};
+S.locks.forEach((l, k) => { l.hash = chainHashes(S.locks)[k]; });
+
+/* ---------- derived models ---------- */
+const inbox = () => INBOX.filter(x => !S.posted[x.id]);
+const gross = it => it.dir === 'in' ? it.payout : -(it.net + (it.vat || 0));
+function euerModel() {
+  const r = R(), v = x => x.calc ? x.calc() : (r ? x.re : x.ku);
+  const secs = EUER.map(s => ({ sec: s.sec, rows: s.rows.filter(x => v(x) !== undefined).map(x => ({ ...x, v: v(x) })) }));
+  const sum = s => s.rows.filter(x => !x.sub).reduce((a, x) => a + x.v, 0);
+  return { secs, inc: sum(secs[0]), exp: sum(secs[1]) + sum(secs[2]), afa: sum(secs[2]) };
+}
+function ustva() { // Q4 2026
+  const r = R(), eu = [74260, vat19(74260)], ne = [18600, vat19(18600)];
+  const o = { eu, ne, k81: [2185000, vat19(2185000)], k21: 391245, k45: 264010, k66: r ? 61248 : 0, k67: r ? eu[1] + ne[1] : 0 };
+  o.pay = (r ? o.k81[1] : 0) + eu[1] + ne[1] - o.k66 - o.k67;
+  return o;
+}
+function findings() {
+  const r = R(), nm = (p, n) => S.names ? n : p;
+  const all = [
+    { id: 'f1', sev: 'bad', ai: false, code: 'REVERSE_CHARGE_13B_SUSPECT', t: '§ 13b Reverse Charge nicht gebucht', go: 'j841',
+      x: `OpenAI Ireland Ltd. · 58,40 € ohne USt. Sie schulden 19 % = <b class="nw">11,10 €</b> (Kz 46/47)${r ? ' und ziehen sie als Vorsteuer wieder ab (Kz 67) – ohne Buchung fehlen beide Zeilen.' : ' – als Kleinunternehmer ohne Vorsteuerabzug.'}` },
+    { id: 'f2', sev: 'warn', code: 'TEN_DAY_RULE_CHECK', t: 'Adobe-Abo: 10-Tage-Regel prüfen', go: 'd3', x: 'Zahlung am 22.12.2026 für Januar 2027 – wirtschaftlich EÜR-Jahr 2027.' },
+    r ? { id: 'f3r', sev: 'info', code: 'OSS_THRESHOLD_10K', t: 'EU-OSS-Schwelle bei 68,4 %', go: 'oss', x: '6.840,00 € von 10.000 € B2C-Umsatz in andere EU-Staaten.' }
+      : { id: 'f3', sev: 'warn', code: 'KU_THRESHOLD_100K', t: 'Umsatzgrenze: 85-%-Stufe überschritten', go: 'top', x: `87,3 % von 100.000 €. Noch ${eur(LIM_HARD - GU)} bis zur sofortigen Umsatzsteuerpflicht.` },
+    { id: 'f4', sev: 'warn', code: 'MISSING_RECEIPT', t: 'Beleg fehlt: GitHub 19,42 €', go: 't1', x: 'Ausgabe ohne Beleg – Rechnung hochladen oder Eigenbeleg erstellen.' },
+    { id: 'f5', sev: 'ai', ai: true, code: 'DUPLICATE_INVOICE', t: `Mögliches Duplikat bei ${nm('VENDOR_0019', 'Hetzner Online GmbH')}`, go: 'j828', x: 'Drei Belege über 41,53 € innerhalb von 31 Tagen – Abo oder Doppelbuchung?' },
+  ];
+  if (S.audit === 2) all.push(
+    { id: 'f6', sev: 'ai', ai: true, fresh: true, code: 'MOR_PROFILE_CHECK', t: `${nm('VENDOR_0007', 'Valve Corporation')}: W-8BEN läuft 03/2027 ab`, go: 'mor', x: 'Profil „Netto Wholesale“ plausibel. Formular vor Ablauf erneuern, sonst 30 % US-Quellensteuer.' },
+    { id: 'f7', sev: 'ai', ai: true, fresh: true, code: 'GWG_THRESHOLD_CHECK', t: `${nm('VENDOR_0027', 'Cyberport SE')}: Hardware 1.049,00 € als Sofortaufwand`, go: 'afa', x: 'Über 800 € netto – als Anlagegut mit AfA (Computerhardware: 1 Jahr) erfassen.' });
+  return all.filter(f => !S.done[f.id] && !S.posted[f.go]);
+}
+
+/* ---------- frame ---------- */
+function seg(k, opts, cur, cls = '') {
+  return `<span class="seg ${cls}" role="group">${opts.map(([v, l]) => `<button data-act="set" data-k="${k}" data-v="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</span>`;
+}
+function renderTop() {
+  const m = isM(), cnt = inbox().length, r = R();
+  $('#mockbar').innerHTML = `<span class="mk">${i('eye')}Mockup-Steuerung</span>
+    <div class="sl"><small>Skin</small>${seg('skin', [['forest-dusk', m ? 'Forest' : 'Forest Dusk'], ['classic-split', m ? 'Classic' : 'Classic Workbench']], S.skin)}</div>
+    <div class="sl"><small>Schema</small>${seg('scheme', [['dark', i('moon') + '<span class="dk">Dunkel</span>'], ['light', i('sun') + '<span class="dk">Hell</span>']], S.scheme)}</div>
+    <div class="sl"><small>Regime-Vorschau</small>${seg('regime', [['ku', '§ 19'], ['regel', 'Regel']], S.regime)}</div>
+    ${S.skin === 'classic-split' && S.scheme === 'light' ? `<span class="pill t-warn dk" title="skins/classic-split/skin.yaml enthält noch kein Light-Schema">${i('info')}Hell-Schema provisorisch</span>` : ''}`;
+  $('#mhead').innerHTML = `<div class="brand"><span class="logo">${i('landmark')}</span><div><h1>Accounting</h1><small>${BIZ.name} · EÜR 2026</small></div></div>
+    <nav class="tabs" role="tablist" aria-label="Bereiche">${NAV.map(([v, l, s, ic]) => `<button role="tab" data-act="go" data-v="${v}" aria-selected="${S.view === v}">${i(ic)}<span>${m ? s : l}</span>${v === 'book' && cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`).join('')}</nav>
+    <div class="hstat"><button class="pill ${r ? 't-info' : 't-acc'}" data-act="go" data-v="settings" title="Steuerregime in den Einstellungen ändern">${r ? 'Regelbesteuerung' : (m ? '§ 19 UStG' : 'Kleinunternehmer § 19 UStG')}</button>
+    <span class="pill opt ${S.chain === 'ok' ? 't-ok' : 't-bad'}">${i(S.chain === 'ok' ? 'shield' : 'alert')}${S.chain === 'ok' ? 'SHA-256-Kette intakt' : 'Kette gebrochen'}</span></div>`;
+  $('#legal').innerHTML = `${i('info')}<span>Open-Source-Buchhaltungsmodul, bereitgestellt „wie besehen“ – ohne Gewähr, ohne Steuerberatung und ohne IDW-PS-880- oder GoBD-Softwarezertifikat. Für Buchungen, Steuererklärungen, Backups und eine aktuelle Verfahrensdokumentation bleibt der Unternehmer verantwortlich. <button class="link" data-act="modal" data-v="disclaimer">Volltext</button></span>`;
+  $('#appnav').innerHTML = [['mail', 'Mail'], ['check', 'Approvals'], ['dash', 'Modules']].map(([ic, l], k) => `<div class="${k === 2 ? 'on' : ''}">${i(ic)}${l}</div>`).join('');
+}
+
+/* ---------- 1 · overview ---------- */
+function meter(value, limit, o = {}) {
+  const p = Math.min(100, value / limit * 100), split = o.split ? o.split / limit * 100 : 0;
+  const fills = split && p > split
+    ? `<i class="mfill" style="left:2px;width:calc(${split}% - 3px)"></i><i class="mfill" style="left:calc(${split}% + 1px);width:calc(${p - split}% - 3px);--c:var(${o.tone})"></i>`
+    : `<i class="mfill" style="left:2px;width:calc(${p}% - 4px);--c:var(${o.tone})"></i>`;
+  return `<div class="meter" role="img" aria-label="${num(value)} € von ${num(limit)} €, ${p.toFixed(1).replace('.', ',')} Prozent"><div class="mtrack">${fills}
+    ${(o.ticks || []).map(t => `<i class="mtick" style="left:${t}%"></i>`).join('')}<i class="mtick hard" style="left:calc(100% - 2px)"></i>
+    <span class="mnow" style="left:${p}%;--c:var(${o.tone})">${p.toFixed(1).replace('.', ',')} %</span></div>
+    <div class="mscale">${o.scale}</div></div>`;
+}
+function regimeCard() {
+  const r = R(), m = isM(), u = ustva();
+  const head = `<div class="row between" style="align-items:flex-start;gap:var(--space-3)">
+    <div class="stack" style="gap:6px"><div class="label">Aktuelles Steuerregime</div>
+      <div class="row"><span class="pill lg ${r ? 't-info' : 't-acc'}">${i(r ? 'table' : 'shield')}${r ? 'Regelbesteuerung' : 'Kleinunternehmer § 19 UStG'}</span>
+      <small>${r ? `seit ${S.regelFrom} · Ist-Versteuerung § 20 UStG · UStVA vierteljährlich` : 'seit 01.03.2024 · keine USt auf Ausgangsrechnungen'}</small></div></div>
+    <div class="stack" style="gap:4px"><small>Vorschau: beide Zustände ansehen</small>${seg('regime', [['ku', 'Kleinunternehmer'], ['regel', 'Regelbesteuerung']], S.regime, 'big')}</div></div>`;
+  if (r) {
+    const oss = OSS.reduce((a, x) => a + x[2], 0);
+    return `<section class="card s8">${head}
+      <div class="statrow">
+        <div class="stat"><small>UStVA Q4 2026 · Zahllast ${kz('83')}</small><b>${eur(u.pay)}</b><small>fällig 11.01.2027</small></div>
+        <div class="stat"><small>Abziehbare Vorsteuer Q4 ${kz('66')}</small><b>${eur(u.k66)}</b><small>aus ${num(u.k66 * 100 / 19 | 0)} € Eingangsleistungen</small></div>
+        <div class="stat"><small>§ 13b Reverse Charge ${kz('47')} ${kz('85')} ↔ ${kz('67')}</small><b>${eur(0)}</b><small>${eur(u.k67)} USt = ${eur(u.k67)} Vorsteuer</small></div>
+      </div>
+      <div class="meterhead"><div><div class="label">EU-OSS · B2C-Umsatz in andere EU-Staaten 2026</div><div class="big">${eur(oss)}</div></div>
+        <div class="right"><div class="label" style="justify-content:flex-end">Bis zur 10.000-€-Schwelle</div><div class="big">${eur(1000000 - oss)}</div></div></div>
+      ${meter(oss, 1000000, { tone: '--info', ticks: [70, 85, 95], scale: `<span style="left:0"><b>0 €</b></span><span style="left:100%"><b>10.000 €</b>danach USt im Zielland</span>` })}
+      <div class="pair" style="margin-top:var(--space-4)">
+        <div class="callout t-ok" style="--c:var(--success)">${i('shield')}<div><b>Historie unangetastet</b><p>Buchungen vor dem ${S.regelFrom} behalten ihren Regime-Snapshot „Kleinunternehmer“. Die § 19-Umsatzgrenzen sind jetzt nicht mehr maßgeblich.</p></div></div>
+        <div class="callout">${i('zap')}<div><b>Freigeschaltet</b><p>19 % / 7 % / 0 % auf Ausgangsrechnungen, Vorsteuerabzug, UStVA, ZM und EU-OSS.</p></div></div>
+      </div></section>`;
+  }
+  const rest = LIM_HARD - GU, steps = [70, 85, 95, 100], p = GU / LIM_HARD * 100;
+  return `<section class="card s8">${head}
+    <div class="meterhead"><div><div class="label">Gesamtumsatz 2026 i. S. d. § 19 UStG</div><div class="big">${eur(GU)}</div></div>
+      <div class="right"><div class="label" style="justify-content:flex-end">Bis zur harten Grenze</div><div class="big" style="color:var(--warning)">${eur(rest)}</div></div></div>
+    ${meter(GU, LIM_HARD, { tone: '--warning', split: LIM_PREV, ticks: [25, 70, 85, 95], scale: `<span style="left:0"><b>0 €</b></span><span style="left:25%"><b>25.000 €</b>${m ? 'fürs Folgejahr' : 'Grenze fürs Folgejahr'}</span><span style="left:100%"><b>100.000 €</b>${m ? 'harte Grenze' : 'harte Grenze · sofort'}</span>` })}
+    <div class="steps"><small>Warnstufen</small>${steps.map(s => p >= s ? pill(s + ' %', 't-warn', 'check') : pill(s + ' %')).join('')}<span class="grow"></span><small>ohne nicht steuerbare Auslandsumsätze (${eur(2410655)} · Unity ApS, Valve)</small></div>
+    <div class="pair" style="margin-top:var(--space-4)">
+      <div class="callout t-bad" style="--c:var(--danger)">${i('alert')}<div><b>Harter Stichtag mitten im Jahr</b><p>Wird die 100.000-€-Grenze überschritten, ist schon der Umsatz steuerpflichtig, mit dem sie fällt – sofort, nicht erst ab 1. Januar. Ab diesem Vorgang gilt Regelbesteuerung.</p></div></div>
+      <div class="callout t-warn" style="--c:var(--warning)">${i('calendar')}<div><b>25.000 € am 14.04.2026 überschritten</b><p>Damit gilt ab 01.01.2027 Regelbesteuerung – unabhängig von der 100.000-€-Grenze. <button class="link" data-act="regimePlan">Wechsel jetzt vorbereiten</button></p></div></div>
+    </div></section>`;
+}
+function auditCard() {
+  return `<section class="card s4 aicard"><div class="label" style="color:var(--ai)">${i('sparkles')}Zwei-Stufen-Prüfung</div>
+    <h2>KI-Audit der Buchführung</h2>
+    <p class="muted">Die Regelprüfung läuft laufend und kostenlos. Für die Tiefenprüfung liest der Core-AI-Chat ausschließlich pseudonymisierte Daten – erst nach Ihrer Freigabe per Gedrückthalten.</p>
+    <label class="f"><span>Zeitraum</span><select data-chg="period">${['Q4 2026', 'Dezember 2026', 'Gesamtjahr 2026'].map(x => `<option${S.period === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
+    <button class="primary" data-act="modal" data-v="audit">${i('sparkles')}KI-Audit im Chat starten</button>
+    <small>${S.audit === 2 ? `Letzter Lauf: gerade eben · 2 neue Hinweise` : 'Letzter Lauf: 02.12.2026 · 1 Hinweis offen'} · 0 Klarnamen übertragen</small></section>`;
+}
+function itemLi(it, act, on) {
+  const g = gross(it), tags = [];
+  if (it.src === 'mail') tags.push(pill(it.fmt, it.einv ? 't-info' : ''));
+  if (it.rc) tags.push(pill('§ 13b', 't-warn'));
+  if (it.ten) tags.push(pill('10-Tage-Regel', 't-warn'));
+  if (it.nodoc) tags.push(pill('Beleg fehlt', 't-bad'));
+  if (it.mor) tags.push(pill('Plattform-Profil', 't-ai'));
+  if (it.priv) tags.push(pill('privat'));
+  if (it.src === 'mail' && !it.match) tags.push(pill('Zahlung offen'));
+  return `<button class="li${on ? ' on' : ''}" data-act="${act}" data-id="${it.id}"><span class="lic" style="--c:var(${it.src === 'mail' ? '--info' : '--accent'})">${i(it.src === 'mail' ? 'file' : 'bank')}</span>
+    <span class="grow"><b>${esc(it.party)}</b><small>${esc(it.src === 'mail' ? it.no + ' · ' + it.inv.slice(0, 6) : it.desc + ' · ' + it.pay.slice(0, 6))}</small><span class="tags">${tags.join('')}</span></span>
+    <span class="amt${g > 0 ? ' pos' : ''}">${g > 0 ? '+' : ''}${eur(g)}</span></button>`;
+}
+const SEV = { bad: '--danger', warn: '--warning', info: '--info', ai: '--ai' };
+function findRow(f) {
+  return `<div class="find${f.sev === 'bad' ? ' crit' : ''}" style="--c:var(${SEV[f.sev]})"><span class="dot"></span><div class="grow">
+    <div class="row" style="gap:6px"><b style="color:var(--text-strong)">${f.t}</b>${f.fresh ? pill('neu', 't-ai') : ''}</div><p>${f.x}</p>
+    <div class="row" style="gap:6px;margin-top:6px">${f.ai ? pill('KI-Audit', 't-ai', 'sparkles') : pill('Regelprüfung')}<small class="mono" style="font-size:11px">${f.code}</small><span class="grow"></span>
+      <button class="sm" data-act="fgo" data-v="${f.go}">Öffnen</button><button class="icon" data-act="fdone" data-id="${f.id}" title="Als erledigt markieren" aria-label="Hinweis als erledigt markieren">${i('check')}</button></div></div></div>`;
+}
+function actionInbox() {
+  const items = inbox(), docs = items.filter(x => x.src === 'mail'), tx = items.filter(x => x.src === 'bank'), f = findings();
+  const none = t => `<div class="find"><small>${t}</small></div>`;
+  const col = (ic, tone, h, sub, n, body, extra = '') => `<div><div class="colh"><span class="lic" style="--c:var(${tone})">${i(ic)}</span><div class="grow"><h3>${h}</h3><small>${sub}</small></div>${extra}<span class="cnt">${n}</span></div>${body}</div>`;
+  return `<section class="panel s12"><div class="ph"><h2>Offene Vorgänge</h2><span class="cnt">${items.length + f.length}</span><span class="grow"></span><small>Regelprüfung zuletzt vor 4 Min.</small><button class="sm" data-act="recheck">${i('refresh')}Jetzt prüfen</button></div>
+    <div class="cols3">
+      ${col('bank', '--accent', 'Bankumsätze ohne Buchung', 'core.finance · Geschäftskonto', tx.length, tx.map(x => itemLi(x, 'open')).join('') || none('Alle Geschäftsumsätze sind gebucht.'))}
+      ${col('mail', '--info', 'E-Rechnungen & Belege', 'core.mail · automatisch archiviert', docs.length, docs.map(x => itemLi(x, 'open')).join('') || none('Kein Beleg wartet auf Buchung.'))}
+      ${col('shield', '--warning', 'Audit-Hinweise', 'Regelprüfung + KI-Audit', f.length, f.map(findRow).join('') || none('Keine offenen Hinweise.'),
+        `<label class="row" style="gap:6px;cursor:pointer" title="Pseudonyme lokal auflösen – nur in diesem Browser"><small>Klarnamen</small><input type="checkbox" class="sw" data-chg="names" ${S.names ? 'checked' : ''}></label>`)}
+    </div></section>`;
+}
+function vHome() {
+  const t = euerModel(), u = ustva(), r = R();
+  const kpi = (l, v, sub, tone) => `<section class="card kpi"><div class="label">${l}</div><div class="big"${tone ? ` style="color:var(${tone})"` : ''}>${eur(v)}</div><small>${sub}</small></section>`;
+  return `<div class="g">${regimeCard()}${auditCard()}
+    <div class="kpis">
+      ${kpi('Betriebseinnahmen 2026', t.inc, 'Kz 159 · Zufluss bis ' + TODAY)}
+      ${kpi('Betriebsausgaben 2026', t.exp, 'Kz 199 · darin AfA/GWG ' + eur(t.afa))}
+      ${kpi('Vorläufiger Gewinn (EÜR)', t.inc - t.exp, '§ 4 Abs. 3 EStG · Q4 noch offen', '--success')}
+      ${r ? kpi('USt-Zahllast Q4', u.pay, 'Kz 83 · fällig 11.01.2027') : kpi('§ 13b-USt Q4', u.pay, 'geschuldet ohne Vorsteuerabzug', '--warning')}
+    </div>${actionInbox()}</div>`;
+}
+
+/* ---------- 2 · bookings ledger + document inbox ---------- */
+const defRule = it => it.priv ? 'non_taxable_private' : it.rc === 'eu' ? 'rc_13b_eu_in' : it.rc === 'noneu' ? 'rc_13b_noneu_in' : R() ? 'ust_19' : 'ku_19';
+const ruleOk = v => R() ? v !== 'ku_19' : (v !== 'ust_19' && v !== 'ust_7');
+function tax(it, rule) {
+  const r = R(), net = it.net, vd = it.vat || 0;
+  if (it.priv) return { kind: 'priv' };
+  if (it.dir === 'in') { const taxed = r && rule !== 'ku_19', rev = taxed ? Math.round(net / 1.19) : net; return { kind: 'in', rev, ust: net - rev, fee: it.fee }; }
+  if (rule.startsWith('rc_13b')) { const rc = vat19(net); return { kind: 'rc', eu: rule === 'rc_13b_eu_in', rc, vst: r ? rc : 0, exp: net }; }
+  if (rule === 'ust_19' || rule === 'ust_7') return { kind: 'ust', vst: vd, exp: net };
+  return { kind: 'ku', exp: net + vd };
+}
+const inTenDay = d => { const [dd, mm] = d.split('.').map(Number); return (mm === 12 && dd >= 22) || (mm === 1 && dd <= 10); };
+function form(it) {
+  const r = R(), f = S.form[it.id] || {}, rule = f.rule && ruleOk(f.rule) ? f.rule : defRule(it), cat = f.cat || it.cat, t = tax(it, rule);
+  const ten = f.ten ?? !!it.ten, a = it.einv, tag = a ? '<i class="af">auto</i>' : '';
+  const fld = (cls, label, val, o = {}) => `<label class="f ${cls}${a && !o.plain ? ' auto' : ''}"><span>${label}${a && !o.plain ? tag : ''}</span><input value="${esc(val)}"${o.ro ? ' readonly' : ''}></label>`;
+  const banner = it.einv ? `<div class="strip">${i('zap')}<span class="grow"><b>${it.fields} Felder aus der E-Rechnung übernommen.</b> ${it.fmtNote} · USt-Kategorie <code>${it.vcat}</code></span></div>`
+    : it.src === 'mail' ? `<div class="strip" style="--c:var(--warning)">${i('info')}<span class="grow"><b>Kein strukturiertes Format.</b> Felder aus dem Bankumsatz vorbelegt – bitte mit dem PDF abgleichen.</span></div>`
+    : it.nodoc ? `<div class="strip" style="--c:var(--danger)">${i('alert')}<span class="grow"><b>Beleg fehlt.</b> Ausgaben brauchen einen Beleg (MISSING_RECEIPT).</span><button class="sm" data-act="toast" data-v="Mockup: Datei-Upload öffnet sich hier">Hochladen</button><button class="sm" data-act="toast" data-v="Eigenbeleg-Entwurf erstellt und im Tresor abgelegt">Eigenbeleg</button></div>` : '';
+  const match = it.match ? `<div class="strip">${i('link')}<span class="grow"><b>${it.src === 'mail' ? 'Bankumsatz zugeordnet' : 'core.finance-Umsatz'}</b> · ${it.match}${it.fx ? ' · ' + it.fx : ''}</span>${pill('Snapshot wird eingefroren', '', 'lock')}</div>`
+    : `<div class="strip" style="--c:var(--text-muted)">${i('bank')}<span class="grow"><b>Noch keine Zahlung gefunden.</b> In der EÜR zählt der Abfluss – der Entwurf wird automatisch gebucht, sobald core.finance die Zahlung meldet.</span></div>`;
+  const wrong = it.rc && !rule.startsWith('rc_13b') ? `<div class="callout t-bad" style="--c:var(--danger)">${i('alert')}<div><b>§ 13b wahrscheinlich übersehen</b><p>Ausländisches Unternehmen (${it.cc}) ohne ausgewiesene USt: Sie schulden 19 % deutsche Umsatzsteuer – auch als Kleinunternehmer. <code>REVERSE_CHARGE_13B_SUSPECT</code></p></div></div>` : '';
+  let rcBlock = '';
+  if (t.kind === 'rc') rcBlock = `<div class="rc${r ? ' neutral' : ''}"><div class="rch">${i(r ? 'info' : 'alert')}<b>§ 13b UStG · Reverse Charge</b>${pill(t.eu ? 'Leistung aus der EU' : 'Leistung aus dem Drittland', r ? 't-info' : 't-warn')}<span class="grow"></span>${kz(t.eu ? '46' : '84')}${kz(t.eu ? '47' : '85')}${r ? kz('67') : ''}</div>
+    <div class="eq"><div class="eqb"><small>19 % USt geschuldet</small><b>${eur(t.rc)}</b><i>auf ${eur(it.net)} netto</i></div><span class="op">−</span>
+      <div class="eqb${r ? '' : ' off'}"><small>19 % Vorsteuer</small><b>${eur(t.vst)}</b><i>${r ? 'voll abziehbar' : 'kein Abzug (§ 19)'}</i></div><span class="op">=</span>
+      <div class="eqb res"><small>${r ? 'Steuerlast' : 'Mehrbelastung'}</small><b>${eur(t.rc - t.vst)}</b><i>${r ? 'neutral' : 'ans Finanzamt'}</i></div></div>
+    <small>${r ? 'In der Regelbesteuerung heben sich geschuldete Umsatzsteuer und Vorsteuer auf. Beide Zeilen erscheinen in der UStVA.' : 'Als Kleinunternehmer schulden Sie die Umsatzsteuer trotzdem – ohne Vorsteuerabzug. Die Zeile wird für die UStVA vorgemerkt.'}</small></div>`;
+  const tenBlock = it.pay && inTenDay(it.pay) && !it.priv ? `<div class="tog"><input type="checkbox" class="sw" id="ten" data-chg="ften" data-id="${it.id}" ${ten ? 'checked' : ''}><label for="ten" class="grow" style="cursor:pointer"><b style="color:var(--text-strong)">10-Tage-Regel anwenden</b>${it.ten ? ' ' + pill('Vorschlag', 't-warn') : ''}
+    <p>Regelmäßig wiederkehrende Zahlung zwischen 22.12. und 10.01. Leistungszeitraum ${it.svc}.<br><b style="color:var(--text-strong)">EÜR-Jahr ${ten ? (it.ten ? '2027' : '2026') : '2026'}</b> · Zahlungsdatum bleibt ${it.pay}.</p></label></div>` : '';
+  const morBlock = it.mor ? `<div class="rc neutral" style="--c:var(--ai)"><div class="rch">${i('store')}<b>Plattform-Profil „Stripe“ · ${S.mor.stripe === 'gross' ? 'Brutto + Gebühr' : 'Netto Wholesale'}</b><span class="grow"></span><button class="link" data-act="fgo" data-v="mor">Profil öffnen</button></div>
+    <div class="eq"><div class="eqb"><small>Erlös brutto</small><b>${eur(it.net)}</b><i>${kz(catKz('erl'))}</i></div><span class="op">−</span><div class="eqb"><small>Gebühr</small><b>${eur(it.fee)}</b><i>${kz('183')}</i></div><span class="op">=</span><div class="eqb res"><small>Auszahlung</small><b>${eur(it.payout)}</b><i>Bank</i></div></div>
+    <small>Saldierungsverbot: Erlös und Gebühr werden getrennt gebucht, nie nur die Netto-Auszahlung.</small></div>` : '';
+  const row = (l, v, k = '') => `<div class="sumrow"><span>${l}</span><span class="row" style="gap:8px">${k}<b class="amt">${v}</b></span></div>`;
+  const year = ten && it.ten ? '2027' : '2026';
+  const sum = t.kind === 'priv' ? row('Privatentnahme – nicht in der EÜR', eur(it.net)) + row('Umsatzsteuer', 'nicht steuerbar')
+    : t.kind === 'in' ? row('Betriebseinnahme', eur(t.rev), kz(catKz('erl'))) + (t.ust ? row('Umsatzsteuer 19 %', eur(t.ust), kz('140') + kz('81')) : '') + row('Plattformgebühr als Betriebsausgabe', eur(t.fee), kz('183')) + row('EÜR-Jahr (Zufluss)', year)
+    : row(`Betriebsausgabe (EÜR)${t.kind === 'ku' && it.vat ? ' · brutto, da kein Vorsteuerabzug' : ''}`, eur(t.exp), kz(catKz(cat)))
+      + (t.kind === 'ust' ? row('Abziehbare Vorsteuer', eur(t.vst), kz('66') + kz('185')) : '')
+      + (t.kind === 'rc' ? row('USt § 13b · Bemessungsgrundlage / Steuer', `${num(it.net)} / ${eur(t.rc)}`, kz(t.eu ? '46' : '84') + kz(t.eu ? '47' : '85')) + row('Vorsteuer § 13b', r ? eur(t.vst) : '0,00 € · kein Abzug', kz('67')) : '')
+      + row('EÜR-Jahr (Abfluss)', year);
+  const canPost = !!it.pay;
+  return `<div class="ph"><button class="icon back" data-act="backList" aria-label="Zurück zur Liste">${i('chev-l')}</button><div class="grow"><h2>${esc(it.party)}</h2><small>${it.src === 'mail' ? `core.mail · ${it.doc} · SHA-256 ${sha256(it.doc).slice(0, 12)}… · Original unverändert archiviert` : 'core.finance · Geschäftskonto ··4417'}</small></div>${pill(it.cc + (it.cc === 'DE' ? ' · Inland' : it.rc === 'eu' || it.cc === 'IE' ? ' · EU' : ' · Drittland'))}${pill(it.pseudo, 't-ai')}</div>
+    <div class="pb stack" style="gap:var(--space-4)">${banner}${match}
+      <div class="fg">
+        ${fld('c3', 'Geschäftspartner', it.party)}${fld('c3', it.dir === 'in' ? 'Abrechnungs-ID' : 'Rechnungsnummer', it.no || '—')}
+        ${fld('c2', 'Rechnungsdatum', it.inv || '—')}${fld('c2', 'Leistungsdatum / -zeitraum', it.svc)}${fld('c2 m6', 'Zahlungsdatum · aus core.finance', it.pay || 'offen', { ro: true, plain: true })}
+        ${fld('c6', 'Beschreibung', it.desc)}
+        ${fld('c2', it.dir === 'in' ? 'Erlös brutto' : 'Netto', num(it.net))}${fld('c2', it.dir === 'in' ? 'Plattformgebühr' : 'USt lt. Beleg', num(it.dir === 'in' ? it.fee : it.vat || 0))}${fld('c2 m6', it.dir === 'in' ? 'Auszahlung' : 'Brutto / Zahlbetrag', num(Math.abs(gross(it))))}
+        <label class="f c3"><span>Kategorie → EÜR-Kennzahl</span><select data-chg="fcat" data-id="${it.id}">${Object.entries(CATS).map(([k, [l, z]]) => `<option value="${k}"${k === cat ? ' selected' : ''}>${l}${z ? ' · Kz ' + z : ''}</option>`).join('')}</select></label>
+        <label class="f c3"><span>Steuerregel${f.rule && f.rule !== defRule(it) ? '' : ' <i class="af">Vorschlag</i>'}</span><select data-chg="frule" data-id="${it.id}">${RULES.map(([v, l]) => `<option value="${v}"${v === rule ? ' selected' : ''}${ruleOk(v) ? '' : ' disabled'}>${l}</option>`).join('')}</select></label>
+      </div>
+      <small>Regime am Zahlungsdatum ${it.pay || '(offen)'}: <b style="color:var(--text)">${r ? 'Regelbesteuerung' : 'Kleinunternehmer § 19 UStG'}</b> – nicht passende Steuerregeln sind gesperrt.</small>
+      ${wrong}${rcBlock}${morBlock}${tenBlock}
+      <div class="stat" style="gap:0"><div class="label" style="margin-bottom:6px">Steuerliche Auswirkung</div>${sum}</div>
+      <div class="actions"><button class="primary" data-act="post" data-id="${it.id}"${canPost ? '' : ' disabled'}>${i('check')}Buchen</button><button data-act="toast" data-v="Entwurf gespeichert – Entwürfe bleiben änderbar">${canPost ? 'Als Entwurf speichern' : 'Entwurf vormerken'}</button>
+        <span class="grow"></span><small>${i('lock')} Nach dem Buchen unveränderbar – Korrektur nur per Storno.</small></div>
+    </div>`;
+}
+const ruleName = b => b.rule === 'mor' ? (R() ? 'Netto Wholesale · nicht steuerbar (Kz 21 / Kz 45)' : 'Netto Wholesale · nicht steuerbar') : b.rule === 'std' ? (R() ? 'ust_19 · 19 % USt / Vorsteuer' : 'ku_19 · Kleinunternehmer § 19') : RULES.find(x => x[0] === b.rule)[1];
+function jRow(b, on) {
+  const tags = [];
+  if (b.ghost) tags.push(b.type === 'reversal' ? pill('Stornobuchung', 't-bad', 'undo') : pill('ersetzt', '', 'history'));
+  else {
+    if (b.chain) tags.push(pill(`korrigiert · ${b.chain.length} Einträge`, 't-info', 'history'));
+    if (b.warn && !S.done[b.warn]) tags.push(pill('§ 13b prüfen', 't-bad', 'alert'));
+    if (String(b.rule).startsWith('rc_13b')) tags.push(pill('§ 13b', 't-warn'));
+  }
+  return `<button class="li${on ? ' on' : ''}${b.ghost ? ' dim' : ''}" data-act="jSel" data-seq="${b.parent || b.seq}"${b.ghost ? ' data-chain="1"' : ''}><span class="mono muted nw" style="min-width:40px">#${b.seq}</span>
+    <span class="grow"><b>${esc(b.party)}</b><small>${esc(b.desc)} · ${b.date.slice(0, 6)}</small><span class="tags">${tags.join('')}</span></span>
+    <span class="right"><span class="amt${b.amt > 0 ? ' pos' : ''}">${b.amt > 0 ? '+' : ''}${eur(b.amt)}</span><br>${bkKz(b)}</span></button>`;
+}
+function journalRows() {
+  const out = [];
+  for (const b of S.journal) {
+    out.push(jRow(b, b.seq === S.jSel));
+    if (S.chainView && b.chain) for (const c of b.chain.slice(0, -1).reverse()) out.push(jRow({ ...c, party: b.party, date: c.at.slice(0, 10), kzc: b.kzc, ghost: true, parent: b.seq, desc: c.type === 'reversal' ? `Storno zu #${c.rev}` : 'Vorherige Fassung' }));
+  }
+  return out.join('');
+}
+function jDetail(b) {
+  const w = b.warn && !S.done[b.warn];
+  return `<div class="ph"><button class="icon back" data-act="backList" aria-label="Zurück zur Liste">${i('chev-l')}</button><div class="grow"><h2>Buchung #${b.seq}</h2><small>${esc(b.party)}</small></div>${pill('gebucht · unveränderbar', 't-ok', 'lock')}</div>
+    <div class="pb stack" style="gap:var(--space-4)">
+      ${w ? `<div class="callout t-bad" style="--c:var(--danger)">${i('alert')}<div class="grow"><b>§ 13b Reverse Charge nicht gebucht</b><p>EU-Unternehmen ohne ausgewiesene USt: 19 % = ${eur(vat19(-b.amt))} geschuldet (Kz 46/47)${R() ? ', gleichzeitig Vorsteuer (Kz 67).' : ' – ohne Vorsteuerabzug.'}</p></div><button class="sm" data-act="modal" data-v="correct" data-fix="1">Korrigieren</button></div>` : ''}
+      <dl class="kv"><dt>Zahlungsdatum</dt><dd>${b.date}</dd><dt>Geschäftspartner</dt><dd>${esc(b.party)}</dd><dt>Beschreibung</dt><dd>${esc(b.desc)}</dd>
+        <dt>Betrag</dt><dd class="amt">${eur(b.amt)}</dd><dt>Steuerregel</dt><dd>${ruleName(b)}</dd><dt>Regime-Snapshot</dt><dd>${R() ? 'regelbesteuerung' : 'kleinunternehmer'}</dd>
+        <dt>EÜR-Kennzahl</dt><dd>${bkKz(b)} ${CATS[b.kzc][0]}</dd><dt>Beleg</dt><dd>${esc(b.doc)}</dd><dt>Journal</dt><dd class="mono">journal_seq ${b.seq} · ${b.chain ? 'replacement' : 'posted'}</dd><dt>Periode</dt><dd>${b.date.slice(3, 5) >= '10' ? '2026-Q4 · offen' : '2026-Q3 · bereit zur Festschreibung'}</dd></dl>
+      <div class="callout">${i('lock')}<div><b>GoBD: Gebuchtes wird nie überschrieben</b><p>„Korrigieren“ legt in einer Transaktion eine Stornobuchung, eine Ersatzbuchung und einen Audit-Log-Eintrag an. Die Datenbank blockiert jedes UPDATE oder DELETE.</p></div></div>
+      <div class="actions"><button class="primary" data-act="modal" data-v="correct">${i('undo')}Korrigieren (Storno + Neubuchung)</button><button data-act="drawer" data-seq="${b.seq}">${i('history')}Storno-Verlauf${b.chain ? ` · ${b.chain.length}` : ''}</button></div>
+    </div>`;
+}
+function vBook() {
+  const items = inbox(), jr = S.bkTab === 'journal', docs = items.filter(x => x.src === 'mail'), tx = items.filter(x => x.src === 'bank');
+  const list = jr
+    ? `<div class="grp row between"><label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" class="sw" data-chg="chainView" ${S.chainView ? 'checked' : ''}><b>Storno-Verlauf anzeigen</b></label><small>${S.chainView ? 'vollständige Kette' : 'aktive Sicht'}</small></div>${journalRows()}`
+    : (docs.length ? `<div class="grp label">${i('mail')}Belege &amp; E-Rechnungen · core.mail</div>${docs.map(x => itemLi(x, 'bkSel', x.id === S.bkSel)).join('')}` : '')
+      + (tx.length ? `<div class="grp label">${i('bank')}Bankumsätze ohne Buchung · core.finance</div>${tx.map(x => itemLi(x, 'bkSel', x.id === S.bkSel)).join('')}` : '');
+  const sel = jr ? S.journal.find(x => x.seq === S.jSel) : items.find(x => x.id === S.bkSel);
+  const empty = `<div class="locked"><span class="lic" style="--c:var(--success)">${i('check')}</span><h2>Eingang leer</h2><p>Alle Belege und Geschäftsumsätze sind gebucht. Neue E-Rechnungen aus core.mail erscheinen hier automatisch.</p><button data-act="set" data-k="bkTab" data-v="journal">Journal öffnen</button></div>`;
+  return `<div class="vh"><div><h2>Buchungen &amp; Belegeingang</h2><small>Links, was auf Sie wartet. Rechts die vorbereitete Buchung – prüfen, buchen, fertig.</small></div>${seg('bkTab', [['inbox', `Eingang · ${items.length}`], ['journal', 'Journal']], S.bkTab, 'big')}</div>
+    <div class="split${S.detail ? ' show-detail' : ''}"><aside class="panel list">${list || empty}</aside><section class="panel detail">${sel ? (jr ? jDetail(sel) : form(sel)) : empty}</section></div>`;
+}
+function chainDrawer(b) {
+  const ch = b.chain || [{ seq: b.seq, type: 'posted', at: b.date + ' 09:30', amt: b.amt }], last = ch[ch.length - 1];
+  const node = c => {
+    const act = c === last, T = { posted: ['file', '--text-muted', 'Ursprüngliche Buchung'], reversal: ['undo', '--danger', 'Stornobuchung'], replacement: ['check', '--success', 'Ersatzbuchung'] }[c.type];
+    return `<div class="cn"><span class="cdot" style="--c:var(${act && c.type === 'posted' ? '--success' : T[1]})">${i(T[0])}</span><div class="cbox">
+      <div class="row between"><b style="color:var(--text-strong)">${T[2]} #${c.seq}</b><span class="amt${c.amt > 0 ? ' pos' : ''}">${c.amt > 0 ? '+' : ''}${eur(c.amt)}</span></div>
+      <div class="row" style="gap:6px">${pill('entry_type = ' + c.type)}${c.rev ? pill('reverses #' + c.rev, 't-bad') : ''}${c.sup ? pill('supersedes #' + c.sup, 't-info') : ''}${act ? pill('aktive Fassung', 't-ok', 'check') : c.type === 'posted' ? pill('ersetzt') : ''}</div>
+      ${c.reason ? `<small><b style="color:var(--text)">Begründung:</b> ${esc(c.reason)}</small>` : ''}
+      ${c.diff ? `<div class="diff">${c.diff.map(([k, a, z]) => `${k}: <del>${esc(a)}</del> → <ins>${esc(z)}</ins>`).join('<br>')}</div>` : ''}
+      <small>${c.at} · m.linden · <span class="mono">sha256 ${sha256('acc.bookings|' + c.seq + '|' + c.amt).slice(0, 20)}…</span></small></div></div>`;
+  };
+  return `<aside class="sheet drawer" role="dialog" aria-modal="true" aria-label="Storno-Verlauf"><div class="sh">${i('history')}<div class="grow"><h2>Storno-Verlauf</h2><small>${esc(b.party)} · unveränderbare Kette</small></div><button class="icon" data-act="close" aria-label="Schließen">${i('x')}</button></div>
+    <div class="sb">${ch.length === 1 ? `<div class="callout">${i('info')}<div><b>Keine Korrekturen</b><p>Diese Buchung ist die ursprüngliche und zugleich aktive Fassung.</p></div></div>` : ''}
+      <div>${ch.map(node).join('')}</div>
+      <div class="stat" style="gap:0">${`<div class="sumrow"><span>Summe aller Einträge der Kette</span><b class="amt">${eur(ch.reduce((a, c) => a + c.amt, 0))}</b></div><div class="sumrow"><span>Audit-Log <code>acc.audit_log</code></span><b>${(ch.length - 1) / 2} ${ch.length === 3 ? 'Eintrag' : 'Einträge'} mit diff_json</b></div>`}</div>
+      <small>${i('lock')} Original und Storno bleiben für Betriebsprüfer sichtbar und sind im Z3-Export enthalten.</small></div></aside>`;
+}
+
+/* ---------- 3 · Buhl Steuer / tax reports ---------- */
+const REP = [['euer', 'Anlage EÜR'], ['ustva', 'UStVA'], ['zm', 'ZM (EU B2B)'], ['oss', 'EU OSS'], ['afa', 'Anlagevermögen · GWG & AfA']];
+function kzRow(o) {
+  const open = !!S.kzOpen[o.id], has = !!(o.items && o.items.length);
+  const cells = o.cells.map((c, n) => {
+    const key = o.id + ':' + n, ok = S.copied[key];
+    return `<span class="kzcell">${c.cap ? `<small>${c.cap}</small>` : ''}<span class="kzv">${num(c.v)}</span><button class="sm copy${ok ? ' ok' : ''}" data-act="copy" data-key="${key}" data-kz="${c.kz}" data-v="${plain(c.v)}" aria-label="Kz ${c.kz} kopieren: ${num(c.v)}">${i(ok ? 'check' : 'copy')}${ok ? 'Kopiert' : 'Kopieren'}</button></span>`;
+  }).join('');
+  const br = open && has ? `<div class="kzbreak">${o.items.map(x => `<div class="sumrow"><span>${esc(x.t)}${x.tag ? ' ' + pill(x.tag, x.tag[0] === '§' ? 't-warn' : '') : ''}</span><b class="amt">${eur(x.v)}</b></div>`).join('')}
+    <div class="sumrow"><button class="link" data-act="toJournal">${o.n} Buchungen im Journal öffnen</button><span class="muted nw">Summe ${eur(o.items.reduce((a, x) => a + x.v, 0))}</span></div></div>` : '';
+  return `<div class="kzrow ${o.cls || ''}"><button class="kzmain" data-act="kzToggle" data-id="${o.id}" aria-expanded="${open}"${has ? '' : ' disabled'}>${i('chev-r', 'chev')}<span class="kz">Kz ${o.kzl}</span><span class="kzl">${o.label}${o.sub ? `<small>${o.sub}</small>` : ''}</span></button><div class="kzcells">${cells}</div></div>${br}`;
+}
+const kzSec = (t, extra = '') => `<div class="kzsec"><span class="label">${t}</span>${extra}</div>`;
+function repHead(prefix, total, title, sub) {
+  const done = Object.keys(S.copied).filter(k => k[0] === prefix).length;
+  return `<div class="ph"><div class="grow"><h2>${title}</h2><small>${sub}</small></div>
+    <span class="row" style="gap:8px"><small class="nw">${done} von ${total} übertragen</small><span class="bar" style="width:84px"><i style="width:${done / total * 100}%"></i></span></span>
+    <button class="sm" data-act="copyAll" data-v="${prefix}">${i('copy')}Alle als Tabelle</button>${done ? `<button class="sm ghost" data-act="copyReset">Zurücksetzen</button>` : ''}</div>`;
+}
+function rEuer() {
+  const r = R(), m = euerModel(); let total = 0;
+  const itemsOf = x => {
+    const src = x.items || (!r && x.kuItems) || (x.afa ? ASSETS.filter(a => a.kz === x.kz).map(a => ({ t: `${a.n} · ${({ gwg: 'GWG-Sofortabzug', digital: 'Nutzungsdauer 1 Jahr', linear: 'linear' })[a.m]}`, a: afa(a).y })) : null);
+    return src ? src.map(y => ({ t: y.t, tag: y.tag, v: r && y.re !== undefined ? y.re : y.a })) : null;
+  };
+  const row = x => { total++; return kzRow({ id: 'e' + x.kz, kzl: x.kz, label: x.l, sub: `${x.n} Buchungen`, n: x.n, cls: x.sub ? 'sub' : '', items: itemsOf(x), cells: [{ kz: x.kz, v: x.v }] }); };
+  const sum = (k, l, v) => { total++; return kzRow({ id: 'e' + k, kzl: k, label: l, cls: 'sum', cells: [{ kz: k, v }] }); };
+  const body = kzSec(m.secs[0].sec) + m.secs[0].rows.map(row).join('') + sum('159', 'Summe Betriebseinnahmen', m.inc)
+    + kzSec(m.secs[1].sec) + m.secs[1].rows.map(row).join('')
+    + kzSec(m.secs[2].sec, `<button class="link" data-act="set" data-k="repTab" data-v="afa">Anlageverzeichnis öffnen</button>`) + m.secs[2].rows.map(row).join('') + sum('199', 'Summe Betriebsausgaben', m.exp)
+    + kzSec('Ermittlung des Gewinns') + sum('219', 'Gewinn / Verlust', m.inc - m.exp);
+  return `<section class="panel">${repHead('e', total, 'Anlage EÜR 2026 · Übergabe an Buhl Steuer', `${r ? 'Regelbesteuerung: Nettowerte, Umsatzsteuer und Vorsteuer getrennt' : 'Kleinunternehmer: Bruttowerte, kein Vorsteuerabzug'} · Stand ${TODAY}`)}${body}</section>`;
+}
+function rUstva() {
+  const r = R(), u = ustva(); let total = 0;
+  const one = (k, label, v, o = {}) => { total++; return kzRow({ id: 'u' + k, kzl: k, label, sub: o.sub, cls: o.cls, cells: [{ kz: k, v }] }); };
+  const two = (a, b, label, v, sub) => { total += 2; return kzRow({ id: 'u' + a, kzl: b === a ? a : `${a} / ${b}`, label, sub, cells: [{ kz: a, cap: 'Bemessungsgrundlage', v: v[0] }, { kz: b, cap: b === a ? 'Steuer (berechnet)' : 'Steuer', v: v[1] }] }); };
+  const body = (r ? kzSec('Steuerpflichtige Umsätze') + two('81', '81', 'Steuerpflichtige Umsätze zum Steuersatz von 19 %', u.k81, 'Auftragsentwicklung Inland, Direktverkauf')
+      + kzSec('Nicht steuerbare Umsätze') + one('21', 'Nicht steuerbare sonstige Leistungen gem. § 18b Satz 1 Nr. 2 UStG', u.k21, { sub: 'Unity Technologies ApS (DK) – erscheint auch in der ZM' })
+      + one('45', 'Übrige nicht steuerbare Umsätze (Leistungsort nicht im Inland)', u.k45, { sub: 'Valve Corporation (US)' }) : '')
+    + kzSec('Leistungsempfänger als Steuerschuldner (§ 13b UStG)')
+    + two('46', '47', 'Sonstige Leistungen eines im übrigen Gemeinschaftsgebiet ansässigen Unternehmers (§ 13b Abs. 1 UStG)', u.eu, 'AWS, Adobe, OpenAI, OVHcloud, JetBrains')
+    + two('84', '85', 'Andere Leistungen eines im Ausland ansässigen Unternehmers (§ 13b Abs. 2 Nr. 1 UStG)', u.ne, 'GitHub, Inc. (US)')
+    + kzSec('Abziehbare Vorsteuerbeträge') + (r ? one('66', 'Vorsteuerbeträge aus Rechnungen von anderen Unternehmern', u.k66) : '')
+    + one('67', 'Vorsteuerbeträge aus Leistungen im Sinne des § 13b UStG', u.k67, r ? {} : { cls: 'off', sub: 'Kein Abzug als Kleinunternehmer (§ 19 UStG)' })
+    + kzSec('Ergebnis') + (() => { total++; return kzRow({ id: 'u83', kzl: '83', label: 'Verbleibende Umsatzsteuer-Vorauszahlung', cls: 'sum', cells: [{ kz: '83', v: u.pay }] }); })();
+  const note = r ? `<div class="callout" style="margin-bottom:var(--space-4)">${i('calendar')}<div><b>Voranmeldungszeitraum Q4 2026 · Abgabe bis 11.01.2027</b><p>Ist-Versteuerung nach § 20 UStG: maßgeblich ist das Zahlungsdatum jeder Buchung.</p></div></div>`
+    : `<div class="callout t-warn" style="--c:var(--warning);margin-bottom:var(--space-4)">${i('alert')}<div><b>Sichtbar trotz Kleinunternehmerregelung – wegen § 13b</b><p>Normalerweise geben Sie keine UStVA ab. Für Leistungen ausländischer Unternehmen schulden Sie in Q4 2026 aber <b class="nw">${eur(u.pay)}</b> Umsatzsteuer – ohne Vorsteuerabzug. Nur diese Zeilen sind zu melden.</p></div></div>`;
+  return `${note}<section class="panel">${repHead('u', total, 'Umsatzsteuer-Voranmeldung · Q4 2026', '01.10.–31.12.2026 · Stand ' + TODAY)}${body}</section>`;
+}
+function rZm() {
+  if (!R()) return `<section class="panel"><div class="locked"><span class="lic">${i('lock')}</span><h2>Zusammenfassende Meldung erst mit Regelbesteuerung</h2><p>Als Kleinunternehmer geben Sie keine ZM ab. Mit dem Wechsel werden Leistungen an EU-Unternehmen hier automatisch nach USt-IdNr. gruppiert.</p><button data-act="set" data-k="regime" data-v="regel">${i('eye')}Vorschau mit Regelbesteuerung</button></div></section>`;
+  const q = ZMQ[3], copyBtn = (key, v, l) => `<button class="sm copy${S.copied[key] ? ' ok' : ''}" data-act="copy" data-key="${key}" data-kz="" data-v="${v}" aria-label="${l} kopieren">${i(S.copied[key] ? 'check' : 'copy')}${S.copied[key] ? 'Kopiert' : 'Kopieren'}</button>`;
+  return `<div class="g"><section class="panel s8"><div class="ph"><div class="grow"><h2>Zusammenfassende Meldung · Q4 2026</h2><small>Sonstige Leistungen an EU-Unternehmen (§ 18a UStG) · Beträge in vollen Euro · Frist 25.01.2027</small></div></div>
+    <table class="cards"><thead><tr><th>USt-IdNr. des Kunden</th><th>Kunde</th><th>Art der Leistung</th><th class="n">Betrag</th><th></th></tr></thead><tbody>
+      <tr><td data-l="USt-IdNr."><span class="mono" style="color:var(--text-strong)">DK33710011</span></td><td data-l="Kunde">Unity Technologies ApS<br><small>Dänemark · 3 Auszahlungen</small></td><td data-l="Art">${pill('1 · Sonstige Leistung', 't-info')}</td><td class="n" data-l="Betrag">${num(Math.round(q[1] / 100) * 100).slice(0, -3)} €<br><small>exakt ${eur(q[1])} = ${kz('21')}</small></td>
+      <td class="w"><span class="row" style="justify-content:flex-end">${copyBtn('z:id', 'DK33710011', 'USt-IdNr.')}${copyBtn('z:amt', String(Math.round(q[1] / 100)), 'Betrag')}</span></td></tr></tbody></table></section>
+    <section class="panel s4"><div class="ph"><h2>Meldezeiträume 2026</h2></div>${ZMQ.map((x, k) => `<div class="lockrow"><span class="lic" style="--c:var(${k < 3 ? '--success' : '--warning'})">${i(k < 3 ? 'check' : 'calendar')}</span><div><b style="color:var(--text-strong)">${x[0]}</b><br><small>${x[2]}</small></div><span class="amt">${eur(x[1])}</span></div>`).join('')}</section></div>`;
+}
+function rOss() {
+  const r = R(), sum = OSS.reduce((a, x) => a + x[2], 0), hyp = OSS.reduce((a, x) => a + Math.round(x[2] * x[3] / 100), 0);
+  return `<div class="g"><section class="card s12"><div class="row between" style="align-items:flex-end"><div><div class="label">B2C-Umsatz in andere EU-Staaten 2026 · Schwelle 10.000 € EU-weit</div><div class="big">${eur(sum)}</div></div>
+      <div class="right"><div class="label" style="justify-content:flex-end">Noch frei</div><div class="big">${eur(1000000 - sum)}</div></div></div>
+      ${meter(sum, 1000000, { tone: '--info', ticks: [70, 85, 95], scale: `<span style="left:0"><b>0 €</b></span><span style="left:100%"><b>10.000 €</b>danach USt im Zielland</span>` })}
+      <div class="callout" style="margin-top:var(--space-4)">${i('info')}<div><b>${r ? 'Unter der Schwelle: 19 % deutsche USt, keine OSS-Meldung nötig' : 'Die Schwelle wird auch als Kleinunternehmer überwacht'}</b><p>${r ? 'Ab 10.000 € gilt für jeden Verkauf der Steuersatz des Kundenlandes. Die Tabelle zeigt, was dann pro Land über das OSS-Verfahren zu melden wäre.' : 'Unter 10.000 € bleiben diese Verkäufe im Inland steuerbar und fallen unter § 19. Darüber wird im Kundenland Umsatzsteuer fällig – die OSS-Meldung wird mit der Regelbesteuerung freigeschaltet.'}</p></div></div></section>
+    <section class="panel s12"><div class="ph"><div class="grow"><h2>Nach Bestimmungsland</h2><small>Direktverkauf über Stripe · Lieferort laut Rechnungsadresse</small></div>${r ? '' : pill('OSS-Meldung gesperrt', '', 'lock')}</div>
+    <table class="cards"><thead><tr><th>Land</th><th class="n">Verkäufe</th><th class="n">Umsatz netto</th><th class="n">Steuersatz dort</th><th class="n">USt bei OSS-Pflicht</th></tr></thead><tbody>
+      ${OSS.map(x => `<tr><td class="w" data-l="Land"><b style="color:var(--text-strong)">${x[1]}</b> <span class="mono muted">${x[0]}</span></td><td class="n" data-l="Verkäufe">${x[4]}</td><td class="n" data-l="Umsatz netto">${num(x[2])}</td><td class="n" data-l="Steuersatz dort">${x[3]} %</td><td class="n" data-l="USt bei OSS-Pflicht">${num(Math.round(x[2] * x[3] / 100))}</td></tr>`).join('')}
+      <tr class="hl"><td class="w" data-l="Summe"><b style="color:var(--text-strong)">EU gesamt</b></td><td class="n" data-l="Verkäufe">${OSS.reduce((a, x) => a + x[4], 0)}</td><td class="n" data-l="Umsatz netto"><b>${num(sum)}</b></td><td class="n" data-l="Steuersatz dort">—</td><td class="n" data-l="USt bei OSS-Pflicht">${num(hyp)}</td></tr></tbody></table></section></div>`;
+}
+function rAfa() {
+  const r = R(), M = { gwg: ['GWG · Sofortabzug', 't-ok'], digital: ['Digital · 1 Jahr', 't-info'], linear: ['Linear', ''] }, w = ASSETS[2], tot = ASSETS.reduce((a, x) => a + afa(x).y, 0);
+  const rows = ASSETS.map(a => { const x = afa(a); return `<tr class="${a.hl ? 'hl' : ''}"><td class="w" data-l="Wirtschaftsgut"><b style="color:var(--text-strong)">${a.n}</b><br><small>${a.note}</small></td><td data-l="Angeschafft" class="nw">${a.d}</td><td class="n" data-l="Netto">${num(a.net)}</td><td class="n" data-l="Brutto">${num(a.gross)}</td>
+    <td data-l="Methode">${pill(M[a.m][0], M[a.m][1])}</td><td class="n" data-l="AfA-Basis">${num(x.base)}<br><small>${x.base === a.gross ? 'brutto' : 'netto'}</small></td><td class="n" data-l="AfA 2026"><b>${num(x.y)}</b></td><td class="n" data-l="Restbuchwert">${num(x.rest)}</td><td data-l="Anlage EÜR">${kz(a.kz)}</td></tr>`; }).join('');
+  return `<div class="g"><div class="callout s6 t-ok" style="--c:var(--success)">${i('check')}<div><b>GWG-Grenze: 800 € netto (§ 6 Abs. 2 EStG)</b><p>Geprüft wird immer der Nettobetrag. ${w.n}: netto ${eur(w.net)} → GWG. ${r ? `Abgezogen werden ${eur(w.net)}, die Vorsteuer von ${eur(w.gross - w.net)} läuft separat.` : `Als Kleinunternehmer ziehen Sie trotzdem den Bruttobetrag ab: <b class="nw">${eur(w.gross)}</b>.`}</p></div></div>
+    <div class="callout s6">${i('zap')}<div><b>Computerhardware &amp; Software: Nutzungsdauer 1 Jahr</b><p>MacBook Pro und ZBrush-Lizenz liegen über 800 € netto, werden nach BMF-Schreiben aber im Anschaffungsjahr voll abgeschrieben – statt über drei Jahre.</p></div></div>
+    <section class="panel s12"><div class="ph"><div class="grow"><h2>Anlageverzeichnis 2026 · Anlage AVEÜR</h2><small>AfA-Basis ${r ? 'netto (Vorsteuer abziehbar)' : 'brutto (kein Vorsteuerabzug als Kleinunternehmer)'} · lineare AfA monatsgenau</small></div><span class="row" style="gap:8px"><small>AfA + GWG 2026</small><b class="amt">${eur(tot)}</b></span></div>
+    <table class="cards"><thead><tr><th>Wirtschaftsgut</th><th>Angeschafft</th><th class="n">Netto</th><th class="n">Brutto</th><th>Methode</th><th class="n">AfA-Basis</th><th class="n">AfA 2026</th><th class="n">Restbuchwert</th><th>Anlage EÜR</th></tr></thead><tbody>${rows}</tbody></table></section></div>`;
+}
+function vReports() {
+  const r = R();
+  return `<div class="vh"><div><h2>Steuerberichte für Buhl Steuer / ELSTER</h2><small>Offizielle Kennzahl, amtliche Bezeichnung, exakter Betrag – kopieren und einfügen.</small></div><div class="row">${pill('Wirtschaftsjahr 2026', '', 'calendar')}${pill('mappings/euer_2026.json', '', 'code')}</div></div>
+    <div class="subtabs" role="tablist">${REP.map(([v, l]) => `<button role="tab" data-act="set" data-k="repTab" data-v="${v}" aria-selected="${S.repTab === v}">${l}${v === 'zm' && !r ? i('lock') : ''}${v === 'ustva' && !r ? pill('§ 13b', 't-warn') : ''}</button>`).join('')}</div>
+    ${({ euer: rEuer, ustva: rUstva, zm: rZm, oss: rOss, afa: rAfa })[S.repTab]()}`;
+}
+
+/* ---------- 4 · outgoing invoices ---------- */
+const IST = { draft: ['Entwurf', ''], issued: ['Offen', 't-warn'], paid: ['Bezahlt', 't-ok'], cancelled: ['Storniert', 't-bad'], storno: ['Stornorechnung', 't-info'] };
+const iso = d => d.split('.').reverse().join('-');
+function legalNote(c) {
+  if (!R()) return { code: '§ 19 UStG', cat: 'E', text: 'Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.', why: 'Regime am Leistungsdatum: Kleinunternehmer § 19 UStG.' };
+  if (c.cc === 'DE') return { code: '19 % USt', cat: 'S', text: null, why: 'Regelbesteuerung, Leistungsort Inland → 19 % Umsatzsteuer wird ausgewiesen.' };
+  if (c.eu) return { code: '§ 13b / Art. 196', cat: 'AE', text: 'Steuerschuldnerschaft des Leistungsempfängers (Reverse Charge) gemäß § 13b UStG / Art. 196 MwStSystRL.', why: 'Unternehmer im EU-Ausland → Leistungsort beim Kunden.', checks: [`eigene USt-IdNr. ${BIZ.ust}`, `USt-IdNr. Kunde ${c.vat}`] };
+  return { code: '§ 3a Abs. 2 UStG', cat: 'O', text: 'Nicht steuerbare sonstige Leistung im Drittland (Reverse Charge).', why: 'Unternehmer im Drittland → in Deutschland nicht steuerbar.' };
+}
+function invT(inv) {
+  const c = CUST[inv.cust], net = inv.lines.reduce((a, l) => a + Math.round(l.q * l.p), 0), note = legalNote(c), rate = note.cat === 'S' ? 19 : 0, v = rate ? (net < 0 ? -vat19(-net) : vat19(net)) : 0;
+  return { net, vat: v, gross: net + v, rate, note };
+}
+function paper(inv) {
+  const c = CUST[inv.cust], t = invT(inv), st = inv.st === 'storno';
+  return `<div class="paper">${inv.st === 'draft' ? '<div class="wm">ENTWURF</div>' : inv.st === 'cancelled' ? '<div class="wm">STORNIERT</div>' : ''}<div class="pg">
+    <div class="two"><div><small>${BIZ.name} · ${BIZ.street} · ${BIZ.city}</small><br><br><b>${esc(c.n)}</b><br>${c.a.map(esc).join('<br>')}${c.vat && c.cc !== 'DE' ? `<br><small>USt-IdNr. ${c.vat}</small>` : ''}</div>
+      <div style="text-align:right"><b style="font-size:1.5em">${BIZ.name}</b><br><small>Spiele · Tools · Auftragsentwicklung</small></div></div>
+    <div class="two" style="align-items:flex-end"><h3>${st ? 'Stornorechnung' : 'Rechnung'}</h3><div style="text-align:right"><small>Rechnungsnummer</small> <b>${inv.no || '— wird beim Ausstellen vergeben —'}</b><br><small>Rechnungsdatum</small> ${inv.date} · <small>Leistungsdatum</small> ${inv.svc}${inv.cancels ? `<br><small>storniert Rechnung</small> <b>${inv.cancels}</b>` : ''}</div></div>
+    <table><thead><tr><th>Pos.</th><th>Leistung</th><th class="n">Menge</th><th class="n">Einzelpreis</th><th class="n">Gesamt</th></tr></thead><tbody>
+      ${inv.lines.map((l, k) => `<tr><td>${k + 1}</td><td>${esc(l.t)}</td><td class="n">${l.q} ${l.u}</td><td class="n">${num(l.p)} €</td><td class="n">${num(Math.round(l.q * l.p))} €</td></tr>`).join('')}</tbody></table>
+    <div class="tot"><div><span>Nettobetrag</span><span>${num(t.net)} €</span></div><div><span>Umsatzsteuer ${t.rate} %</span><span>${num(t.vat)} €</span></div><div><span>${st ? 'Gutschriftsbetrag' : 'Rechnungsbetrag'}</span><span>${num(t.gross)} €</span></div></div>
+    ${t.note.text ? `<div class="note">${t.note.text}</div>` : ''}
+    <div>${st ? `Diese Stornorechnung hebt die Rechnung ${inv.cancels} vollständig auf.` : `Zahlbar ohne Abzug bis ${inv.due || '14 Tage nach Rechnungsdatum'} auf das unten genannte Konto.`}</div>
+    <div class="foot"><span>${BIZ.name}<br>Inh. ${BIZ.owner}<br>${BIZ.street}, ${BIZ.city}</span><span>Steuernummer ${BIZ.stnr}<br>USt-IdNr. ${BIZ.ust}</span><span>IBAN ${BIZ.iban}<br>Elektronische Rechnung nach EN 16931</span></div></div></div>`;
+}
+function invXml(inv) {
+  const c = CUST[inv.cust], t = invT(inv), m = v => (v / 100).toFixed(2);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<ubl:Invoice xmlns:ubl="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+             xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+             xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0</cbc:CustomizationID>
+  <cbc:ID>${inv.no || 'ENTWURF'}</cbc:ID>
+  <cbc:IssueDate>${iso(inv.date)}</cbc:IssueDate>
+  <cbc:InvoiceTypeCode>${inv.st === 'storno' ? 384 : 380}</cbc:InvoiceTypeCode>${t.note.text ? `
+  <cbc:Note>${t.note.text}</cbc:Note>` : ''}
+  <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
+  <cbc:BuyerReference>${c.cc === 'DE' ? '04011000-12345-06' : 'n/a'}</cbc:BuyerReference><!-- Leitweg-ID -->${inv.cancels ? `
+  <cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>${inv.cancels}</cbc:ID></cac:InvoiceDocumentReference></cac:BillingReference>` : ''}
+  <cac:AccountingSupplierParty><cac:Party>
+    <cac:PartyName><cbc:Name>${BIZ.name}</cbc:Name></cac:PartyName>
+    <cac:PartyTaxScheme><cbc:CompanyID>${BIZ.ust}</cbc:CompanyID></cac:PartyTaxScheme>
+  </cac:Party></cac:AccountingSupplierParty>
+  <cac:AccountingCustomerParty><cac:Party>
+    <cac:PartyName><cbc:Name>${c.n.replace(/&/g, '&amp;')}</cbc:Name></cac:PartyName>
+    <cac:PostalAddress><cac:Country><cbc:IdentificationCode>${c.cc}</cbc:IdentificationCode></cac:Country></cac:PostalAddress>${c.vat ? `
+    <cac:PartyTaxScheme><cbc:CompanyID>${c.vat}</cbc:CompanyID></cac:PartyTaxScheme>` : ''}
+  </cac:Party></cac:AccountingCustomerParty>
+  <cac:Delivery><cbc:ActualDeliveryDate>${iso(inv.svc)}</cbc:ActualDeliveryDate></cac:Delivery>
+  <cac:TaxTotal>
+    <cbc:TaxAmount currencyID="EUR">${m(t.vat)}</cbc:TaxAmount>
+    <cac:TaxSubtotal><cbc:TaxableAmount currencyID="EUR">${m(t.net)}</cbc:TaxableAmount>
+      <cac:TaxCategory><cbc:ID>${t.note.cat}</cbc:ID><cbc:Percent>${t.rate}</cbc:Percent></cac:TaxCategory></cac:TaxSubtotal>
+  </cac:TaxTotal>
+  <cac:LegalMonetaryTotal>
+    <cbc:TaxExclusiveAmount currencyID="EUR">${m(t.net)}</cbc:TaxExclusiveAmount>
+    <cbc:PayableAmount currencyID="EUR">${m(t.gross)}</cbc:PayableAmount>
+  </cac:LegalMonetaryTotal>
+${inv.lines.map((l, k) => `  <cac:InvoiceLine><cbc:ID>${k + 1}</cbc:ID><cbc:InvoicedQuantity unitCode="${l.u === 'Std.' ? 'HUR' : 'C62'}">${l.q}</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="EUR">${m(Math.round(l.q * l.p))}</cbc:LineExtensionAmount>
+    <cac:Item><cbc:Name>${l.t.replace(/&/g, '&amp;')}</cbc:Name></cac:Item></cac:InvoiceLine>`).join('\n')}
+</ubl:Invoice>`;
+}
+const hlXml = x => esc(x).replace(/&lt;!--[\s\S]*?--&gt;/g, s => `<span class="cm">${s}</span>`).replace(/(&lt;\/?)([\w:]+)/g, '$1<span class="tg">$2</span>').replace(/ ([\w:]+)=(&quot;)/g, ' <span class="at">$1</span>=$2');
+function invDetail(inv) {
+  const c = CUST[inv.cust], t = invT(inv), st = IST[inv.st], d = inv.st === 'draft';
+  const step = { draft: 0, issued: inv.sent ? 2 : 1, paid: 3 }[inv.st];
+  const flow = step === undefined ? pill(inv.st === 'storno' ? `Stornorechnung zu ${inv.cancels}` : `Storniert durch ${inv.by}`, st[1], 'undo')
+    : `<div class="flow">${['Entwurf', 'Ausgestellt', 'Versendet', 'Bezahlt'].map((s, k) => `<span class="${k === step ? 'on' : k < step ? 'done' : ''}">${k < step ? i('check') : ''}${s}</span>`).join(i('chev-r'))}</div>`;
+  const editor = d ? `<div class="fg">
+      <label class="f c3"><span>Kunde</span><select data-chg="invCust">${Object.entries(CUST).map(([k, x]) => `<option value="${k}"${k === inv.cust ? ' selected' : ''}>${esc(x.n)} · ${x.cc}</option>`).join('')}</select></label>
+      <label class="f c3 m6"><span>Rechnungsnummer</span><input value="wird beim Ausstellen vergeben" readonly></label>
+      <label class="f c3"><span>Leistungsdatum</span><input value="${inv.svc}"></label><label class="f c3"><span>Zahlungsziel</span><input value="14 Tage netto"></label></div>
+      <div class="stat" style="gap:0"><div class="label" style="margin-bottom:6px">Positionen</div>${inv.lines.map(l => `<div class="sumrow"><span>${esc(l.t)} <small class="nw">· ${l.q} ${l.u} × ${num(l.p)} €</small></span><b class="amt">${eur(Math.round(l.q * l.p))}</b></div>`).join('')}
+        <div class="sumrow"><button class="link" data-act="toast" data-v="Mockup: neue Position">${i('plus')} Position hinzufügen</button><span class="row" style="gap:10px">${t.vat ? `<small class="nw">+ 19 % USt ${eur(t.vat)}</small>` : ''}<b class="amt">${eur(t.gross)}</b></span></div></div>` : '';
+  const facts = d ? '' : `<dl class="kv"><dt>Kunde</dt><dd>${esc(c.n)}</dd><dt>Rechnungsdatum</dt><dd>${inv.date}</dd><dt>Betrag</dt><dd class="amt">${eur(t.gross)}${t.vat ? ` <small>inkl. ${eur(t.vat)} USt</small>` : ''}</dd>
+      ${inv.sent ? `<dt>Versendet</dt><dd>${inv.sent} · core.mail → ${esc(c.mail)}</dd>` : ''}${inv.paid ? `<dt>Bezahlt</dt><dd>${inv.paid}</dd>` : inv.st === 'issued' ? `<dt>Fällig</dt><dd>${inv.due}</dd>` : ''}
+      ${inv.by ? `<dt>Storno</dt><dd><button class="link" data-act="invSel" data-id="i${+inv.by.slice(-4)}">${inv.by} öffnen</button></dd>` : ''}${inv.cancels ? `<dt>Hebt auf</dt><dd><button class="link" data-act="invSel" data-id="i${+inv.cancels.slice(-4)}">${inv.cancels} öffnen</button></dd>` : ''}</dl>`;
+  const act = d ? `<button class="primary" data-act="invIssue">${i('lock')}Ausstellen &amp; Nummer vergeben</button><small>Vergibt <b class="mono">RE-2026-${pad4(S.nextNo)}</b> lückenlos. Danach nur noch Storno.</small>`
+    : `${inv.st === 'issued' || inv.st === 'storno' ? `<button class="${inv.sent ? '' : 'primary'}" data-act="invSend">${i('send')}${inv.sent ? 'Erneut senden' : 'Per Mail senden'}</button>` : ''}
+       ${inv.st === 'issued' || inv.st === 'paid' ? `<button class="danger" data-act="modal" data-v="cancelInv">${i('undo')}Stornieren</button>` : ''}`;
+  return `<div class="ph"><button class="icon back" data-act="backList" aria-label="Zurück zur Liste">${i('chev-l')}</button><div class="grow"><h2${inv.no ? ' class="mono"' : ''}>${inv.no || 'Neue Rechnung'}</h2><small>${esc(c.n)}</small></div>${flow}</div>
+    <div class="pb stack" style="gap:var(--space-4)">${editor}${facts}
+      <div class="callout${t.note.cat === 'S' ? '' : ' t-acc'}"${t.note.cat === 'S' ? '' : ' style="--c:var(--accent)"'}>${i('shield')}<div class="grow"><b>Pflichthinweis automatisch · ${t.note.code}</b>
+        <p>${t.note.text ? '„' + t.note.text + '“' : 'Kein Zusatztext nötig.'}</p><p>${t.note.why}${t.note.checks ? ' ' + t.note.checks.map(x => pill(x, 't-ok', 'check')).join(' ') : ''}</p></div></div>
+      <div class="actions">${act}</div></div>
+    <div class="ph" style="border-top:1px solid var(--border)">${seg('invPrev', [['pdf', 'ZUGFeRD-PDF'], ['xml', 'XRechnung-XML']], S.invPrev, 'big')}<span class="grow"></span>
+      <button class="sm" data-act="invDl" data-v="xml">${i('download')}XRechnung-XML</button><button class="sm" data-act="invDl" data-v="pdf">${i('download')}ZUGFeRD-PDF</button></div>
+    <div class="pvwrap">${S.invPrev === 'pdf' ? `${paper(inv)}<p class="muted" style="text-align:center;margin-top:var(--space-3)">${i('file')} PDF/A-3b mit eingebetteter <code>factur-x.xml</code> (ZUGFeRD 2.x · EN 16931)</p>` : `<pre class="code">${hlXml(invXml(inv))}</pre>`}</div>`;
+}
+function vInv() {
+  const inv = S.invoices.find(x => x.id === S.invSel) || S.invoices[0];
+  const list = S.invoices.map(x => { const st = IST[x.st]; return `<button class="li${x.id === inv.id ? ' on' : ''}${x.st === 'cancelled' ? ' dim' : ''}" data-act="invSel" data-id="${x.id}"><span class="grow"><b${x.no ? ' class="mono"' : ''}>${x.no || 'Neue Rechnung'}</b><small>${esc(CUST[x.cust].n)} · ${x.date.slice(0, 6)}</small><span class="tags">${pill(st[0], st[1])}${x.sent ? pill('versendet', '', 'mail') : ''}</span></span><span class="amt">${eur(invT(x).gross)}</span></button>`; }).join('');
+  return `<div class="vh"><div><h2>Ausgangsrechnungen</h2><small>Lückenlose Nummern, ZUGFeRD-PDF und XRechnung aus einer Quelle.</small></div><button class="primary" data-act="invNew"${S.invoices.some(x => x.st === 'draft') ? ' disabled' : ''}>${i('plus')}Neue Rechnung</button></div>
+    <div class="split${S.detail ? ' show-detail' : ''}"><aside class="panel list"><div class="grp row between"><span class="label">2026 · ${S.invoices.filter(x => x.no).length} Rechnungen</span><small>nächste: <span class="mono">RE-2026-${pad4(S.nextNo)}</span></small></div>${list}</aside><section class="panel detail">${invDetail(inv)}</section></div>`;
+}
+
+/* ---------- 5 · settings + GoBD vault ---------- */
+const Z3 = y => [['index.xml', 'Beschreibungsstandard (IDEA)'], ['gdpdu-01-08-2002.dtd', 'offizielle DTD'], ['journal.csv', y === '2026' ? '388 Zeilen' : '318 Zeilen'], ['accounts.csv', '34 Kategorien'], ['entities.csv', '57 Geschäftspartner'],
+  ['documents.csv', y === '2026' ? '284 Einträge' : '241 Einträge'], ['assets.csv', '6 Anlagegüter'], ['tax_regimes.csv', 'Regime-Historie'], ['documents/', y === '2026' ? '284 Originalbelege' : '241 Originalbelege'], ['Verfahrensdokumentation.md', 'Version 14'], ['README.txt', '']];
+const REG = { ku: ['Kleinunternehmer § 19 UStG', 't-acc', '--accent'], regel: ['Regelbesteuerung', 't-info', '--info'] };
+function regimeCardSettings() {
+  const r = R(), rows = [{ from: '01.03.2024', regime: 'ku', note: 'Gründung · keine UStVA' }];
+  if (r) rows.push({ from: S.regelFrom, regime: 'regel', note: 'Ist-Versteuerung § 20 UStG · UStVA vierteljährlich' });
+  if (S.sched) rows.push({ ...S.sched, plan: true });
+  const idx = d => { const [, m, y] = d.split('.').map(Number); return Math.max(2, Math.min(48, (y - 2024) * 12 + m - 1)); };
+  const bar = rows.map((x, k) => { const a = idx(x.from), b = rows[k + 1] ? idx(rows[k + 1].from) : 48; return b > a ? `<div class="${x.plan ? 'plan' : ''}" style="flex:${b - a};--c:var(${REG[x.regime][2]})">${x.regime === 'regel' ? 'Regelbesteuerung' : '§ 19'}</div>` : ''; }).join('');
+  const act = rows.filter(x => !x.plan).pop();
+  const on = r || (S.sched && S.sched.regime === 'regel');
+  const status = S.sched ? `Wechsel zum ${S.sched.from} vorgemerkt – bis dahin gilt ${r ? 'Regelbesteuerung' : '§ 19 UStG'}.` : r ? `Aktiv seit ${S.regelFrom}: 19 % / 7 % / 0 %, Vorsteuerabzug, UStVA, ZM und EU-OSS.` : 'Aus: Kleinunternehmerregelung (§ 19 UStG) aktiv – keine Umsatzsteuer, kein Vorsteuerabzug.';
+  return `<section class="card s7"><div class="row between"><h2>Steuerregime</h2>${pill(REG[S.regime][0], REG[S.regime][1])}</div>
+    <label class="regsw" style="margin-top:var(--space-3)"><input type="checkbox" data-chg="regimeSw" ${on ? 'checked' : ''}><span class="grow"><b>Regelbesteuerung (umsatzsteuerpflichtig)</b><br><small>${status}</small></span></label>
+    <small style="display:block;margin-top:var(--space-2)">Ein Haken, ein Stichtag. Vergangene Buchungen werden nie umgerechnet – jede trägt das Regime ihres Zahlungsdatums.</small>
+    <div class="tlbar"><div style="flex:2;background:none;border:0"></div>${bar}</div>
+    <div class="tlyears">${[2024, 2025, 2026, 2027].map(y => `<span style="flex:12">${y}</span>`).join('')}</div>
+    <ul class="tl">${rows.map(x => `<li><b class="mono" style="color:var(--text-strong)">ab ${x.from}</b>${pill(REG[x.regime][0], REG[x.regime][1])}<span class="muted grow">${x.note}</span>${x.plan ? pill('geplant', 't-warn', 'calendar') + `<button class="link" data-act="schedUndo">zurücknehmen</button>` : x === act ? pill('aktiv', 't-ok', 'check') : ''}</li>`).join('')}</ul>
+    ${!r && !S.sched ? `<div class="callout t-warn" style="--c:var(--warning);margin-top:var(--space-3)">${i('calendar')}<div class="grow"><b>Ab 01.01.2027 ist die Regelbesteuerung Pflicht</b><p>Der Gesamtumsatz 2026 liegt über 25.000 € (${eur(GU)}). Legen Sie den Wechsel jetzt mit Stichtag an – bis dahin ändert sich nichts.</p></div><button class="sm" data-act="regimePlan">Wechsel vorbereiten</button></div>` : ''}</section>`;
+}
+function locksCard() {
+  const v = S.ver, busy = v && !v.done;
+  const state = k => !v ? true : (v.done || k < v.n) ? v.res[k] : k === v.n ? 'run' : 'wait';
+  const rows = S.locks.map((l, k) => { const s = state(k); return `<div class="lockrow"><span class="lic" style="--c:var(${s === false ? '--danger' : '--success'})">${i(s === false ? 'alert' : 'lock')}</span>
+    <div><b style="color:var(--text-strong)">${l.key}</b> <small>· ${l.type} · ${l.n} Buchungen · ${l.docs} Belege · ${l.at}</small><div class="hash">chain_hash ${l.hash.slice(0, 32)}…</div></div>
+    ${s === 'run' ? pill('prüft', 't-info', 'loader') : s === 'wait' ? pill('wartet') : s ? pill('verifiziert', 't-ok', 'check') : pill('Hash weicht ab', 't-bad', 'alert')}</div>`; }).join('');
+  const q3 = S.locks.some(l => l.key === '2026-Q3');
+  return `<section class="panel s5"><div class="ph"><div class="grow"><h2>Festschreibung &amp; Hash-Kette</h2><small>Zuletzt geprüft: ${S.verAt}</small></div>
+      ${busy ? pill('Prüfung läuft', 't-info', 'loader') : S.chain === 'ok' ? pill(`Kette intakt · ${S.locks.length}/${S.locks.length}`, 't-ok', 'shield') : pill('Kette gebrochen', 't-bad', 'alert')}</div>${rows}
+    ${q3 ? '' : `<div class="lockrow"><span class="lic" style="--c:var(--warning)">${i('unlock')}</span><div><b style="color:var(--text-strong)">2026-Q3</b> <small>· Quartal · 101 Buchungen · 74 Belege</small><br><small>UStVA-Zeitraum abgeschlossen – bereit</small></div><button class="sm primary" data-act="modal" data-v="lock">Festschreiben</button></div>`}
+    <div class="lockrow"><span class="lic" style="--c:var(--text-muted)">${i('unlock')}</span><div><b style="color:var(--text-strong)">2026-Q4</b> <small>· läuft bis 31.12.2026 · ${S.seq - 761} Buchungen · ${inbox().length} offene Vorgänge</small></div>${pill('offen')}</div>
+    <div class="pb row"><button data-act="verify"${busy ? ' disabled' : ''}>${i('refresh')}Integrität jetzt prüfen</button><span class="grow"></span>
+      <button class="sm ghost" data-act="tamper" title="Nur im Mockup: verändert eine festgeschriebene Buchung, um den Kettenbruch zu zeigen">${S.tamper ? 'Demo zurücksetzen' : 'Manipulation simulieren (Demo)'}</button></div></section>`;
+}
+function morCard() {
+  const r = R();
+  const maps = (p, mode) => mode === 'gross' ? `Erlös brutto → ${kz(r ? '112' : '111')} · Gebühr → ${kz('183')}` : r ? (p.eu ? `Auszahlung → ${kz('103')} · UStVA ${kz('21')} + ZM` : `Auszahlung → ${kz('103')} · UStVA ${kz('45')}`) : `Auszahlung → ${kz('111')} davon ${kz('119')} · nicht steuerbar`;
+  return `<section class="card s12"><div class="row between" style="margin-bottom:var(--space-3)"><div><h2>Plattform-Profile (Merchant of Record)</h2><small>Legt fest, wie Auszahlungen gebucht werden – Erlös und Gebühr getrennt oder Netto-Lizenzumsatz an die Plattform.</small></div><button class="sm" data-act="toast" data-v="Mockup: neues Profil (itch.io, Lemon Squeezy …)">${i('plus')}Profil</button></div>
+    <div class="mor">${MOR.map(p => { const mode = S.mor[p.id]; return `<div class="morc"><div class="row between"><div class="row"><span class="lic" style="--c:var(--ai)">${i('store')}</span><div><b style="color:var(--text-strong)">${p.name}</b><br><small>${p.ent}</small></div></div>${pill(p.cc + (p.eu ? ' · EU' : ' · Drittland'))}</div>
+      <span class="seg big" role="group" aria-label="Abrechnungsmodus ${p.name}"><button data-act="morMode" data-id="${p.id}" data-v="gross" aria-pressed="${mode === 'gross'}">Brutto + Gebühr</button><button data-act="morMode" data-id="${p.id}" data-v="net" aria-pressed="${mode === 'net'}">Netto Wholesale</button></span>
+      <small>${mode === 'gross' ? 'Sie sind Verkäufer. Die Plattform zieht eine Gebühr ab – Saldieren ist nicht erlaubt.' : 'Die Plattform ist Verkäufer. Sie buchen den Lizenzumsatz an die Plattform.'}</small>
+      <div class="row" style="gap:6px;font-size:var(--type-meta)">${maps(p, mode)}</div>
+      <div class="row" style="gap:6px">${p.vat ? pill('USt-IdNr. ' + p.vat, 't-ok', 'check') : pill('keine USt-IdNr.')}${p.w8 ? pill(p.w8, 't-warn', 'calendar') : ''}</div></div>`; }).join('')}</div></section>`;
+}
+function exportCards() {
+  const lines = Z3(S.z3year), run = typeof S.z3 === 'number', done = S.z3 === 'done';
+  const tree = `gobd-z3-${S.z3year}.zip\n` + lines.map(([n, note], k) => `${k === lines.length - 1 ? '└─' : '├─'} ${n.padEnd(27)}${note.padEnd(29)}${done || (run && k < S.z3) ? '<span class="ok">✓</span>' : run && k === S.z3 ? '<span class="wait">…</span>' : ''}`).join('\n');
+  return `<section class="card s6"><div class="row between"><div><h2>GoBD-Z3-Export</h2><small>Datenträgerüberlassung für die Betriebsprüfung (IDEA / GDPdU)</small></div><select data-chg="z3year" style="width:auto" aria-label="Wirtschaftsjahr">${['2026', '2025'].map(y => `<option${y === S.z3year ? ' selected' : ''}>${y}</option>`).join('')}</select></div>
+      <pre class="tree" style="margin-top:var(--space-3)">${tree}</pre>
+      <div class="actions" style="margin-top:var(--space-3)">${done ? `<button class="primary" data-act="toast" data-v="Mockup: gobd-z3-${S.z3year}.zip wird heruntergeladen">${i('download')}ZIP herunterladen · 48,2 MB</button><small>${i('check')} gegen DTD validiert · alle Belege enthalten</small>` : `<button class="primary" data-act="z3"${run ? ' disabled' : ''}>${i(run ? 'loader' : 'archive', run ? 'spin' : '')}${run ? 'Archiv wird gebaut …' : 'Z3-Export erzeugen (ZIP)'}</button>`}</div>
+      <p class="muted" style="margin-top:var(--space-3);font-size:var(--type-caption)">Ohne Gewähr und ohne GoBD-Zertifikat – verantwortlich bleibt der Unternehmer. <button class="link" data-act="modal" data-v="disclaimer">Haftungsausschluss</button></p></section>
+    <section class="card s6 stack" style="align-content:start"><div><h2>Verfahrensdokumentation &amp; Beleg-Tresor</h2><small>Wird aus Stammdaten, aktiven Modulen und Prüfergebnissen laufend neu erzeugt</small></div>
+      <div class="strip">${i('file')}<span class="grow"><b>Verfahrensdokumentation.md</b> · Version 14 · aktualisiert ${TODAY}</span></div>
+      <div class="actions"><button data-act="modal" data-v="vd">${i('eye')}Vorschau</button><button data-act="vdDl">${i('download')}Markdown</button><button data-act="toast" data-v="Mockup: druckbare PDF-Fassung">${i('download')}PDF</button></div>
+      <dl class="kv"><dt>Tresor</dt><dd><code>/data/accounting-vault</code> · 623 Originalbelege · schreibgeschützt (0444)</dd><dt>Aufbewahrung</dt><dd>Belege 8 Jahre · Bücher, EÜR, Anlageverzeichnis 10 Jahre</dd>
+        <dt>Deinstallation</dt><dd>${i('lock')} Datenlöschung nur nach verifiziertem Z3-Export und Bestätigungstoken</dd><dt>Haftungsausschluss</dt><dd>bestätigt am 02.01.2025 09:14 · <button class="link" data-act="modal" data-v="disclaimer">Volltext</button></dd></dl></section>`;
+}
+function vSettings() {
+  return `<div class="vh"><div><h2>Einstellungen &amp; GoBD-Tresor</h2><small>Steuerregime, Plattform-Profile, Festschreibung und Exporte für die Betriebsprüfung.</small></div></div>
+    <div class="g">${regimeCardSettings()}${locksCard()}${morCard()}${exportCards()}</div>`;
+}
+const VD = () => [
+  ['1 · Allgemeine Beschreibung', [`${BIZ.name}, Inh. ${BIZ.owner}, ${BIZ.street}, ${BIZ.city}. Einzelunternehmen, Gewinnermittlung nach § 4 Abs. 3 EStG (EÜR).`, `Steuerregime: ${REG[S.regime][0]}${R() ? ' seit ' + S.regelFrom : ' seit 01.03.2024'}. Regimewechsel werden als datierte Zeilen in acc.tax_regimes geführt.`]],
+  ['2 · Anwenderdokumentation', ['Belege gelangen über core.mail (E-Rechnung, PDF) oder Upload in das System, Zahlungen über core.finance (Geschäftskonto).', 'Jede Buchung wird vor dem Festschreiben geprüft. Korrekturen erfolgen ausschließlich über Stornobuchung und Ersatzbuchung mit Begründung.']],
+  ['3 · Technische Systemdokumentation', ['HomeCore-Modul core.accounting, PostgreSQL-Schema acc, kein direkter Internetzugang (network.egress: []).', 'Unveränderbarkeit: BEFORE UPDATE OR DELETE-Trigger auf acc.bookings, acc.booking_lines, acc.documents, acc.audit_log.', 'Belegarchiv: /data/accounting-vault/JJJJ/MM/<sha256>_<dateiname>, Dateirechte 0444, Originalbytes unverändert.']],
+  ['4 · Betriebsdokumentation', ['Datensicherung: tägliches HomeCore-Backup von Datenbank und Tresor. Wiederherstellung zuletzt getestet am 03.11.2026.', 'Aufbewahrung: Belege 8 Jahre, Bücher und Auswertungen 10 Jahre.']],
+  ['5 · Internes Kontrollsystem', [`Festschreibung mit SHA-256-Kette: ${S.locks.length} Perioden, letzte Prüfung ${S.verAt}, Ergebnis ${S.chain === 'ok' ? 'intakt' : 'ABWEICHUNG'}.`, 'Laufende Regelprüfung (10 Regeln) und optionales KI-Audit über pseudonymisierte Daten mit ausdrücklicher Freigabe.']],
+];
+
+/* ---------- overlays ---------- */
+const sheetHead = (title, sub, ic) => `<div class="sh">${ic ? `<span class="lic" style="--c:var(${ic[1]})">${i(ic[0])}</span>` : ''}<div class="grow"><h2>${title}</h2>${sub ? `<small>${sub}</small>` : ''}</div><button class="icon" data-act="close" aria-label="Schließen">${i('x')}</button></div>`;
+const MODALS = {
+  audit() {
+    const pk = { 'Q4 2026': '2026-Q4', 'Dezember 2026': '2026-12', 'Gesamtjahr 2026': '2026' }[S.period];
+    const json = `{
+  "tool": "accounting.get_audit_bundle",
+  "args": { "period": "${pk}", "include_drafts": true, "focus_area": "all" },
+  "business": { "regime": "${R() ? 'regelbesteuerung' : 'kleinunternehmer'}", "has_own_ust_idnr": true, "iban": "BUSINESS_IBAN_01" },
+  "bookings": [
+    { "ref": "BK_0841", "payment_date": "2026-12-04", "tax_rule": "${R() ? 'ust_19' : 'ku_19'}",
+      "entity": { "ref": "VENDOR_0044", "kind": "b2b_company", "country": "IE", "eu_member": true, "has_vat_id": true },
+      "net_cents": 5840, "vat_cents": 0, "reverse_charge_vat_cents": 0,
+      "description": "API-Nutzung November VENDOR_0044 VAT_ID_IE_REDACTED" },
+    { "ref": "BK_0846", "entity": { "ref": "VENDOR_0005", "is_mor_platform": true, "mor_mode": "net_wholesale", "country": "DK" }, "net_cents": 130415 }
+    /* … 85 weitere Buchungen, 61 Belege (DOC_2026_…) */
+  ]
+}`;
+    const body = S.audit === 0 ? `<div class="msg">Dafür brauche ich Ihre Buchungsdaten für ${S.period}. Das Modul liefert sie nur pseudonymisiert – Namen, IBANs und Steuernummern bleiben auf Ihrem Server.</div>
+        <div class="consent"><div class="row">${i('shield')}<b style="color:var(--text-strong)">Freigabe erforderlich</b><span class="grow"></span>${pill('core.accounting', 't-ai')}</div>
+          <dl class="kv"><dt>Werkzeug</dt><dd class="mono">accounting.get_audit_bundle</dd><dt>Zeitraum</dt><dd>${S.period} · inkl. Entwürfe</dd><dt>Umfang</dt><dd>87 Buchungen · 61 Belege · 0 Klarnamen</dd><dt>Schreibrechte</dt><dd>keine – nur Hinweise in <code>acc.audit_findings</code></dd></dl>
+          <details><summary style="cursor:pointer;font-weight:600;color:var(--ai)">Exakte Daten prüfen</summary><pre class="code" style="margin-top:8px">${esc(json)}</pre></details>
+          <button class="hold" data-hold="1">${i('lock')}<span>Gedrückt halten zum Freigeben</span></button><small style="text-align:center">Loslassen bricht ab. Tastatur: Leertaste gedrückt halten.</small></div>`
+      : S.audit === 1 ? `<div class="msg"><span class="row">${i('loader', 'spin')}<b>Freigegeben.</b> Rufe <span class="mono">accounting.get_audit_bundle</span> ab und prüfe 87 Buchungen …</span></div>`
+      : `<div class="msg"><b style="color:var(--text-strong)">Audit ${S.period} abgeschlossen.</b><p style="margin-top:6px">87 Buchungen und 61 Belege geprüft. Rechenwerk, Kennzahlen-Zuordnung und Belegnummern sind schlüssig. Drei Punkte verdienen Ihren Blick:</p>
+          <ul class="doc" style="margin-top:8px"><li><b>BK_0841 · ${S.names ? 'OpenAI Ireland Ltd.' : 'VENDOR_0044'}</b> – EU-Unternehmen ohne USt, aber nicht als § 13b gebucht.</li><li><b>${S.names ? 'Valve Corporation' : 'VENDOR_0007'}</b> – W-8BEN läuft 03/2027 ab.</li><li><b>${S.names ? 'Cyberport SE' : 'VENDOR_0027'}</b> – Hardware über 800 € netto als Sofortaufwand gebucht.</li></ul></div>
+        <div class="strip" style="--c:var(--ai)">${i('sparkles')}<span class="grow"><b>2 neue Hinweise</b> im Posteingang gespeichert. Buchungen wurden nicht verändert.</span><label class="row" style="gap:6px;cursor:pointer"><small>Klarnamen</small><input type="checkbox" class="sw" data-chg="names" ${S.names ? 'checked' : ''}></label></div>`;
+    return `<div class="sheet" role="dialog" aria-modal="true" aria-label="Core AI Chat">${sheetHead('Core AI Chat', 'HomeCore-Assistent · Werkzeuge von core.accounting', ['sparkles', '--ai'])}
+      <div class="sb"><div class="msg me">Mach ein Audit für meine Buchführung (${S.period})</div>${body}</div>
+      ${S.audit === 2 ? `<div class="sf"><button data-act="close">Schließen</button><button class="primary" data-act="auditDone">Hinweise ansehen</button></div>` : ''}</div>`;
+  },
+  regime(m) {
+    const to = m.to, reg = to === 'regel';
+    return `<div class="sheet" role="dialog" aria-modal="true" aria-label="Steuerregime wechseln">${sheetHead(reg ? 'Wechsel zur Regelbesteuerung' : 'Zurück zur Kleinunternehmerregelung', 'Neue Zeile in acc.tax_regimes – nichts wird überschrieben', [reg ? 'table' : 'shield', reg ? '--info' : '--accent'])}
+      <div class="sb"><div class="fg">
+          <label class="f c3"><span>Wirksam ab</span><input type="date" id="rgDate" value="2027-01-01"></label>
+          <div class="f c3"><span>Schnellwahl</span><span class="row"><button class="sm" data-act="rgDate" data-v="2027-01-01">01.01.2027</button><button class="sm" data-act="rgDate" data-v="${TODAY_ISO}">Heute · ${TODAY}</button></span></div>
+          ${reg ? `<label class="f c3"><span>UStVA-Zeitraum</span><select id="rgPer"><option>monatlich</option><option selected>vierteljährlich</option><option>jährlich</option></select></label>
+          <label class="f c3"><span>Besteuerungsart</span><select id="rgMeth"><option>Ist-Versteuerung (§ 20 UStG)</option><option>Soll-Versteuerung</option></select></label>
+          <label class="f c6"><span>Eigene USt-IdNr.</span><input id="rgUst" value="${BIZ.ust}"></label>` : ''}</div>
+        <small>${reg ? 'Standard ist der nächste 1. Januar. „Heute“ wählen Sie, wenn die 100.000-€-Grenze fällt oder Sie freiwillig zur Regelbesteuerung wechseln.' : 'Nur möglich, wenn die Umsatzgrenzen eingehalten sind. Nach freiwilligem Verzicht sind Sie fünf Jahre an die Regelbesteuerung gebunden.'}</small>
+        <div class="callout t-ok" style="--c:var(--success)">${i('shield')}<div><b>${S.seq} bestehende Buchungen bleiben unverändert</b><p>Jede Buchung löst ihre Steuerregeln über das Regime an ihrem Zahlungsdatum auf und trägt einen eigenen Snapshot.</p></div></div>
+        ${reg ? `<ul class="doc"><li>19 % / 7 % / 0 % Umsatzsteuer auf Ausgangsrechnungen ab dem Stichtag</li><li>Vorsteuerabzug und Vorsteuer-Spalte in den Buchungen</li><li>UStVA, ZM und EU-OSS werden freigeschaltet</li><li>§ 13b: geschuldete Umsatzsteuer und Vorsteuer heben sich künftig auf</li></ul>` : ''}</div>
+      <div class="sf"><button data-act="close">Abbrechen</button><button class="primary" data-act="regimeConfirm">Regime wechseln</button></div></div>`;
+  },
+  correct(m) {
+    const b = S.journal.find(x => x.seq === S.jSel), cur = b.rule === 'std' || b.rule === 'mor' ? (R() ? 'ust_19' : 'ku_19') : b.rule, pre = m.fix ? 'rc_13b_eu_in' : cur;
+    return `<div class="sheet" role="dialog" aria-modal="true" aria-label="Buchung korrigieren">${sheetHead(`Buchung #${b.seq} korrigieren`, esc(b.party), ['undo', '--warning'])}
+      <div class="sb"><div class="fg"><label class="f c3 m6"><span>Betrag</span><input id="coAmt" value="${num(Math.abs(b.amt))}" inputmode="decimal"></label>
+          <label class="f c3"><span>Steuerregel</span><select id="coRule">${RULES.filter(x => ruleOk(x[0])).map(([v, l]) => `<option value="${v}"${v === pre ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class="f c6"><span>Begründung (Pflicht)</span><textarea id="coReason" placeholder="Warum wird korrigiert?">${m.fix ? 'Steuerregel war falsch: Leistung eines EU-Unternehmens, § 13b Reverse Charge.' : ''}</textarea><small id="coErr" class="danger" style="color:var(--danger)" hidden>Ohne Begründung ist keine Korrektur möglich.</small></label></div>
+        <div class="stat" style="gap:0"><div class="label" style="margin-bottom:6px">Das passiert in einer Transaktion</div>
+          <div class="sumrow"><span>1 · Stornobuchung zu #${b.seq}</span><b class="amt">${eur(-b.amt)}</b></div><div class="sumrow"><span>2 · Ersatzbuchung mit Ihren Änderungen</span><b class="mono">#${S.seq + 2}</b></div><div class="sumrow"><span>3 · Audit-Log mit Nutzer, Zeit und Diff</span><b class="mono">acc.audit_log</b></div></div>
+        <small>${i('lock')} Die ursprüngliche Buchung bleibt erhalten und im Storno-Verlauf sichtbar.</small></div>
+      <div class="sf"><button data-act="close">Abbrechen</button><button class="primary" data-act="correctConfirm">Storno + Neubuchung anlegen</button></div></div>`;
+  },
+  lock() {
+    return `<div class="sheet" role="dialog" aria-modal="true" aria-label="Periode festschreiben">${sheetHead('2026-Q3 festschreiben', '01.07.–30.09.2026 · 101 Buchungen · 74 Belege', ['lock', '--accent'])}
+      <div class="sb"><div class="callout t-warn" style="--c:var(--warning)">${i('alert')}<div><b>Nicht umkehrbar</b><p>Festgeschriebene Perioden lassen sich nicht wieder öffnen. Korrekturen sind danach nur als Storno in einer offenen Periode möglich.</p></div></div>
+        <dl class="kv"><dt>Vorgänger-Hash</dt><dd class="hash">${S.locks[S.locks.length - 1].hash}</dd><dt>Berechnung</dt><dd class="mono">SHA-256(prev_hash ‖ Buchungen ‖ Belege)</dd><dt>Offene Hinweise</dt><dd>keine in dieser Periode</dd></dl></div>
+      <div class="sf"><button data-act="close">Abbrechen</button><button class="primary" data-act="lockQ3">${i('lock')}Jetzt festschreiben</button></div></div>`;
+  },
+  cancelInv() {
+    const inv = S.invoices.find(x => x.id === S.invSel);
+    return `<div class="sheet" role="dialog" aria-modal="true" aria-label="Rechnung stornieren">${sheetHead(`${inv.no} stornieren`, esc(CUST[inv.cust].n), ['undo', '--danger'])}
+      <div class="sb"><p>Eine ausgestellte Rechnung wird nie gelöscht. Es entsteht eine <b>Stornorechnung <span class="mono">RE-2026-${pad4(S.nextNo)}</span></b> über ${eur(-invT(inv).gross)}, die auf ${inv.no} verweist. Der Nummernkreis bleibt lückenlos.</p>
+        ${inv.st === 'paid' ? `<div class="callout t-warn" style="--c:var(--warning)">${i('info')}<div><b>Bereits bezahlt</b><p>Die Rückzahlung buchen Sie separat, sobald sie in core.finance erscheint.</p></div></div>` : ''}</div>
+      <div class="sf"><button data-act="close">Abbrechen</button><button class="primary" data-act="invCancel">Stornorechnung ausstellen</button></div></div>`;
+  },
+  vd() {
+    return `<div class="sheet wide" role="dialog" aria-modal="true" aria-label="Verfahrensdokumentation">${sheetHead('Verfahrensdokumentation', `Version 14 · erzeugt ${TODAY} · ${BIZ.name}`, ['file', '--info'])}
+      <div class="sb"><div class="doc">${VD().map(([h, ps]) => `<h3>${h}</h3>${ps.map(p => `<p>${esc(p)}</p>`).join('')}`).join('')}</div></div>
+      <div class="sf"><button data-act="close">Schließen</button><button class="primary" data-act="vdDl">${i('download')}Markdown herunterladen</button></div></div>`;
+  },
+  disclaimer() {
+    return `<div class="sheet" role="dialog" aria-modal="true" aria-label="Haftungsausschluss">${sheetHead('Haftungsausschluss', 'Bestätigt beim ersten Start am 02.01.2025 09:14', ['info', '--text-muted'])}
+      <div class="sb"><p>Dieses Open-Source-Buchhaltungsmodul wird „wie besehen“ bereitgestellt – ohne Gewährleistung, ohne Steuerberatung und ohne formale Softwarezertifizierung nach IDW PS 880 oder GoBD. Nach deutschem Recht bleibt der Unternehmer allein verantwortlich für die Richtigkeit der Buchungen und Steuererklärungen, für Datensicherungen und für eine aktuelle Verfahrensdokumentation. Verbindliche Auskünfte gibt Ihre Steuerberatung.</p>
+        <p class="muted" lang="en"><i>“Open-source accounting module provided 'as is' without warranty, tax advice, or formal IDW PS 880 / GoBD software certification. Under German law, the business operator remains solely responsible for the accuracy of bookings, tax filings, backups, and maintaining an up-to-date Verfahrensdokumentation. Consult a Steuerberater for binding tax advice.”</i></p></div>
+      <div class="sf"><button class="primary" data-act="close">Verstanden</button></div></div>`;
+  },
+};
+
+/* ---------- actions ---------- */
+let toastT, holdT, auditT, verT, z3T, pendingKey = null, openerKey = null, scrollSel = null;
+const FRAME = root.hasAttribute('data-frame');
+const toTop = () => { $('#screen').scrollTop = 0; window.scrollTo(0, 0); };
+const deDate = v => v.split('-').reverse().join('.');
+function toast(msg, bad) {
+  const t = $('#toast'); t.innerHTML = i(bad ? 'alert' : 'check') + `<span>${esc(msg)}</span>`;
+  t.style.borderColor = bad ? 'var(--danger)' : ''; t.firstChild.style.color = bad ? 'var(--danger)' : '';
+  t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2800);
+}
+function clip(text) {
+  const fb = () => { const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) { /* preview without clipboard */ } ta.remove(); };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).catch(fb); else fb();
+}
+function dl(name, text, type = 'text/plain') {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const curInv = () => S.invoices.find(x => x.id === S.invSel) || S.invoices[0];
+const A = {
+  set(d) {
+    S[d.k] = d.v;
+    if (d.k === 'regime') { S.sched = null; S.regelFrom = '01.01.2026'; }
+    if (d.k === 'bkTab') S.detail = false;
+  },
+  go(d) { S.view = d.v; S.detail = false; toTop(); },
+  open(d) { S.view = 'book'; S.bkTab = 'inbox'; S.bkSel = d.id; S.detail = true; toTop(); },
+  bkSel(d) { S.bkSel = d.id; S.detail = true; if (isM()) toTop(); },
+  jSel(d) { S.jSel = +d.seq; S.detail = true; if (d.chain) S.drawer = +d.seq; else if (isM()) toTop(); },
+  backList() { S.detail = false; },
+  toJournal() { S.view = 'book'; S.bkTab = 'journal'; S.detail = false; toTop(); },
+  toast(d) { toast(d.v); return false; },
+  post(d) {
+    const it = INBOX.find(x => x.id === d.id), f = S.form[it.id] || {}, rule = f.rule && ruleOk(f.rule) ? f.rule : defRule(it), cat = f.cat || it.cat;
+    const mk = (amt, kzc, desc, r) => ({ seq: ++S.seq, date: it.pay, party: it.party, desc, amt, kzc, rule: r, doc: it.doc ? `${it.doc} · ${it.fmt}` : it.dir === 'in' ? 'Stripe-Abrechnung · CSV' : 'Beleg ausstehend' });
+    const add = it.dir === 'in' ? [mk(it.net, 'erl', it.desc, rule), mk(-it.fee, 'uebr', 'Stripe-Gebühren · ' + it.svc, 'std')] : [mk(gross(it), cat, it.desc, rule)];
+    S.journal = [...add.reverse(), ...S.journal]; S.posted[it.id] = true;
+    const next = inbox()[0]; S.bkSel = next ? next.id : null; S.detail = false;
+    toast(add.length > 1 ? `Buchungen #${S.seq - 1} und #${S.seq} angelegt · Erlös und Gebühr getrennt` : `Buchung #${S.seq} angelegt · unveränderbar im Journal`);
+  },
+  fgo(d) {
+    const v = d.v; S.detail = false;
+    if (v === 'top') S.view = 'home';
+    else if (v === 'oss' || v === 'afa') { S.view = 'reports'; S.repTab = v; }
+    else if (v === 'mor') { S.view = 'settings'; scrollSel = '.mor'; return; }
+    else if (v[0] === 'j') { const n = +v.slice(1); S.view = 'book'; S.bkTab = 'journal'; S.detail = true; S.jSel = (S.journal.find(b => b.seq === n || (b.chain || []).some(c => c.seq === n)) || S.journal[0]).seq; }
+    else return A.open({ id: v });
+    toTop();
+  },
+  fdone(d) { S.done[d.id] = true; toast('Hinweis als erledigt markiert'); },
+  recheck() { toast(`Regelprüfung abgeschlossen · ${findings().length} offene Hinweise`); },
+  modal(d) { S.modal = { type: d.v, fix: d.fix === '1', to: d.to }; if (d.v === 'audit' && S.audit !== 2) S.audit = 0; },
+  drawer(d) { S.drawer = +d.seq; },
+  close() {
+    holdEnd();
+    if (S.modal) { if (S.modal.type === 'audit' && S.audit === 1) { clearTimeout(auditT); S.audit = 0; } S.modal = null; } else S.drawer = null;
+  },
+  auditDone() { S.modal = null; S.view = 'home'; scrollSel = '.cols3'; },
+  kzToggle(d) { S.kzOpen[d.id] = !S.kzOpen[d.id]; },
+  copy(d) { clip(d.v); S.copied[d.key] = true; toast(d.kz ? `Kz ${d.kz} kopiert: ${d.v}` : `Kopiert: ${d.v}`); },
+  copyAll() {
+    const btns = [...document.querySelectorAll('#view .kzrow [data-act="copy"]')];
+    clip('Kennzahl\tBetrag\n' + btns.map(b => `${b.dataset.kz}\t${b.dataset.v}`).join('\n'));
+    btns.forEach(b => { S.copied[b.dataset.key] = true; }); toast(`${btns.length} Werte als Tabelle kopiert (Kennzahl · Betrag)`);
+  },
+  copyReset() { S.copied = {}; },
+  correctConfirm() {
+    const reason = $('#coReason').value.trim(), b = S.journal.find(x => x.seq === S.jSel);
+    const abs = Math.round(parseFloat($('#coAmt').value.replace(/\./g, '').replace(',', '.')) * 100), rule = $('#coRule').value;
+    if (!reason) { $('#coErr').hidden = false; $('#coReason').focus(); return false; }
+    if (!(abs > 0)) { toast('Bitte einen gültigen Betrag eingeben', true); return false; }
+    const amt = b.amt < 0 ? -abs : abs, old = b.rule === 'std' || b.rule === 'mor' ? (R() ? 'ust_19' : 'ku_19') : b.rule, diff = [];
+    if (rule !== old) diff.push(['tax_rule', old, rule]);
+    if (amt !== b.amt) diff.push(['gross_cents', String(Math.abs(b.amt)), String(abs)]);
+    if (rule.startsWith('rc_13b') && !old.startsWith('rc_13b')) diff.push(['reverse_charge_vat_cents', '0', String(vat19(abs))]);
+    const at = TODAY + ' 14:32', chain = [...(b.chain || [{ seq: b.seq, type: 'posted', at: b.date + ' 09:30', amt: b.amt }]),
+      { seq: S.seq + 1, type: 'reversal', rev: b.seq, at, amt: -b.amt, reason }, { seq: S.seq + 2, type: 'replacement', sup: b.seq, at, amt, diff: diff.length ? diff : null }];
+    S.seq += 2;
+    const nb = { ...b, seq: S.seq, amt, rule: rule === old ? b.rule : rule, chain, warn: null };
+    if (b.warn && rule.startsWith('rc_13b')) S.done[b.warn] = true;
+    S.journal = S.journal.map(x => x === b ? nb : x).sort((x, y) => y.seq - x.seq);
+    S.jSel = nb.seq; S.modal = null; S.drawer = nb.seq;
+    toast(`Storno #${S.seq - 1} und Ersatzbuchung #${S.seq} angelegt`);
+  },
+  regimePlan() { S.view = 'settings'; S.modal = { type: 'regime', to: 'regel' }; toTop(); },
+  rgDate(d) { $('#rgDate').value = d.v; return false; },
+  regimeConfirm() {
+    const v = $('#rgDate').value, to = S.modal.to; if (!v) { toast('Bitte ein Datum wählen', true); return false; }
+    const name = REG[to][0], per = $('#rgPer') ? $('#rgPer').value : '', meth = $('#rgMeth') ? $('#rgMeth').value : '';
+    if (v <= TODAY_ISO) { S.regime = to; S.sched = null; if (to === 'regel') S.regelFrom = deDate(v); toast(`${name} gilt ab ${deDate(v)} · bestehende Buchungen unverändert`); }
+    else { S.sched = { from: deDate(v), regime: to, note: to === 'regel' ? `${meth} · UStVA ${per}` : 'keine Umsatzsteuer · kein Vorsteuerabzug' }; toast(`Wechsel zum ${deDate(v)} vorgemerkt`); }
+    S.modal = null;
+  },
+  schedUndo() { S.sched = null; toast('Geplanter Wechsel zurückgenommen'); },
+  morMode(d) { S.mor[d.id] = d.v; },
+  verify() {
+    clearTimeout(verT); const cur = chainHashes(S.locks, S.tamper);
+    S.ver = { n: 0, done: false, res: S.locks.map((l, k) => cur[k] === l.hash) };
+    const step = () => {
+      S.ver.n++;
+      if (S.ver.n >= S.locks.length) {
+        const ok = S.ver.res.every(Boolean); S.ver.done = true; S.chain = ok ? 'ok' : 'broken'; S.verAt = 'gerade eben';
+        toast(ok ? `Hash-Kette intakt · ${S.locks.length} Perioden verifiziert` : 'Abweichung: berechneter Hash passt nicht zum gespeicherten chain_hash', !ok);
+      } else verT = setTimeout(step, 420);
+      render();
+    };
+    verT = setTimeout(step, 420);
+  },
+  tamper() { S.tamper = !S.tamper; A.verify(); },
+  lockQ3() {
+    const l = { key: '2026-Q3', type: 'Quartal', n: 101, docs: 74, at: TODAY };
+    l.hash = sha256(S.locks[S.locks.length - 1].hash + '|' + lockPayload(l)); S.locks.push(l);
+    if (S.ver) S.ver.res.push(true);
+    S.modal = null; toast('2026-Q3 festgeschrieben · Hash an die Kette angehängt');
+  },
+  z3() {
+    clearTimeout(z3T); S.z3 = 0; const n = Z3(S.z3year).length;
+    const step = () => { if (S.z3 + 1 >= n) { S.z3 = 'done'; toast(`gobd-z3-${S.z3year}.zip erzeugt und gegen die DTD geprüft`); } else { S.z3++; z3T = setTimeout(step, 230); } render(); };
+    z3T = setTimeout(step, 230);
+  },
+  vdDl() { dl('Verfahrensdokumentation.md', `# Verfahrensdokumentation – ${BIZ.name}\n\nVersion 14 · erzeugt ${TODAY}\n\n` + VD().map(([h, ps]) => `## ${h}\n\n${ps.join('\n\n')}\n`).join('\n'), 'text/markdown'); toast('Verfahrensdokumentation.md heruntergeladen'); return false; },
+  invSel(d) { S.invSel = d.id; S.detail = true; if (isM()) toTop(); },
+  invNew() {
+    S.invoices.unshift({ id: 'draft', no: null, cust: 'c3', date: TODAY, svc: TODAY, st: 'draft', lines: [{ t: 'Shader-Portierung · Arbeitspaket 1', q: 24, u: 'Std.', p: 9000 }] });
+    S.invSel = 'draft'; S.detail = true;
+  },
+  invIssue() {
+    const inv = curInv(), n = S.nextNo++; inv.id = 'i' + n; inv.no = 'RE-2026-' + pad4(n); inv.st = 'issued'; inv.due = '05.01.2027'; S.invSel = inv.id;
+    toast(`${inv.no} ausgestellt · PDF und XML im Tresor archiviert`);
+  },
+  invSend() { const inv = curInv(); inv.sent = TODAY + ' 14:32'; toast(`${inv.no} per core.mail an ${CUST[inv.cust].mail} gesendet`); },
+  invCancel() {
+    const inv = curInv(), n = S.nextNo++, st = { id: 'i' + n, no: 'RE-2026-' + pad4(n), cust: inv.cust, date: TODAY, svc: inv.svc, st: 'storno', cancels: inv.no, lines: inv.lines.map(l => ({ ...l, t: 'Storno: ' + l.t, p: -l.p })) };
+    inv.st = 'cancelled'; inv.by = st.no; S.invoices.splice(S.invoices.findIndex(x => x.no), 0, st); S.invSel = st.id; S.modal = null;
+    toast(`Stornorechnung ${st.no} ausgestellt · ${inv.no} bleibt erhalten`);
+  },
+  invDl(d) {
+    const inv = curInv(), base = inv.no || 'Entwurf';
+    if (d.v === 'xml') { dl(base + '_xrechnung.xml', invXml(inv), 'application/xml'); toast(base + '_xrechnung.xml heruntergeladen'); }
+    else toast(`Mockup: ${base}_zugferd.pdf (PDF/A-3 mit factur-x.xml)`);
+    return false;
+  },
+};
+const C = {
+  period(el) { S.period = el.value; },
+  names(el) { S.names = el.checked; },
+  chainView(el) { S.chainView = el.checked; },
+  fcat(el, d) { (S.form[d.id] = S.form[d.id] || {}).cat = el.value; },
+  frule(el, d) { (S.form[d.id] = S.form[d.id] || {}).rule = el.value; },
+  ften(el, d) { (S.form[d.id] = S.form[d.id] || {}).ten = el.checked; },
+  regimeSw(el) { if (S.sched) return A.schedUndo(); S.modal = { type: 'regime', to: el.checked ? 'regel' : 'ku' }; },
+  invCust(el) { curInv().cust = el.value; },
+  z3year(el) { clearTimeout(z3T); S.z3year = el.value; S.z3 = null; },
+};
+
+/* ---------- render + wiring ---------- */
+const VIEWS = { home: vHome, book: vBook, reports: vReports, inv: vInv, settings: vSettings };
+const FK = ['act', 'chg', 'v', 'id', 'k', 'key', 'seq'];
+const fkey = el => !el || !el.dataset ? null : (el.dataset.act || el.dataset.chg) ? FK.filter(k => el.dataset[k] !== undefined).map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('') : el.id ? '#' + el.id : null;
+const FREE = '#view input:not([data-chg]):not([readonly]), #ov input:not([data-chg]), #ov textarea, #ov select:not([data-chg])';
+const sig = () => [S.view, S.bkTab, S.bkSel, S.jSel, S.invSel, S.modal && S.modal.type, document.querySelectorAll(FREE).length].join('|');
+function render() {
+  const ov = $('#ov'), hadOv = !!ov.firstChild, key = pendingKey || fkey(document.activeElement), sbTop = ov.querySelector('.sb') ? ov.querySelector('.sb').scrollTop : 0;
+  const before = sig(), vals = [...document.querySelectorAll(FREE)].map(el => el.value);
+  pendingKey = null; root.dataset.skin = S.skin; root.dataset.scheme = S.scheme;
+  renderTop();
+  $('#view').innerHTML = VIEWS[S.view]();
+  const db = S.drawer && S.journal.find(x => x.seq === S.drawer); if (!db) S.drawer = null;
+  ov.innerHTML = S.modal || db ? `<div class="scrim" data-act="close"></div>${db ? chainDrawer(db) : ''}${S.modal ? MODALS[S.modal.type](S.modal) : ''}` : '';
+  if (sig() === before) document.querySelectorAll(FREE).forEach((el, k) => { el.value = vals[k]; }); // keep what was typed
+  for (const s of ['.tabs', '.subtabs']) { const box = $(s), on = box && box.querySelector('[aria-selected="true"]'); if (on) box.scrollLeft += on.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - on.offsetWidth) / 2; }
+  const hasOv = !!ov.firstChild; let f = null;
+  try {
+    if (hasOv && !hadOv) { openerKey = key; f = ov.querySelector('.sheet:last-child .sh .icon'); }
+    else if (!hasOv && hadOv) f = openerKey && document.querySelector(openerKey);
+    else f = key && document.querySelector(key);
+  } catch (e) { /* stale selector */ }
+  if (f) f.focus({ preventScroll: true });
+  if (hasOv && sbTop && ov.querySelector('.sb')) ov.querySelector('.sb').scrollTop = sbTop;
+  if (scrollSel) { const el = $(scrollSel); scrollSel = null; if (el) el.scrollIntoView({ block: 'center' }); }
+  const p = { view: S.view, skin: S.skin, scheme: S.scheme, regime: S.regime };
+  if (S.view === 'reports') p.tab = S.repTab; if (S.view === 'book') p.tab = S.bkTab;
+  try { history.replaceState(null, '', '#' + new URLSearchParams(p)); } catch (e) { /* sandboxed frame */ }
+}
+function holdStart(el) {
+  if (holdT) return; el.classList.add('go');
+  holdT = setTimeout(() => { holdT = null; S.audit = 1; render(); auditT = setTimeout(() => { S.audit = 2; render(); toast('KI-Audit abgeschlossen · 2 neue Hinweise gespeichert'); }, 1900); }, 1300);
+}
+function holdEnd() { if (!holdT) return; clearTimeout(holdT); holdT = null; const el = $('[data-hold]'); if (el) el.classList.remove('go'); }
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
+  const fn = A[el.dataset.act]; if (!fn) return;
+  pendingKey = fkey(el); if (fn(el.dataset, el, e) !== false) render(); else pendingKey = null;
+});
+document.addEventListener('change', e => {
+  const el = e.target.closest('[data-chg]'); if (!el) return;
+  pendingKey = fkey(el); if (C[el.dataset.chg](el, el.dataset) !== false) render(); else pendingKey = null;
+});
+document.addEventListener('pointerdown', e => { const el = e.target.closest('[data-hold]'); if (!el) return; e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch (x) { /* synthetic event */ } holdStart(el); });
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, holdEnd));
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && (S.modal || S.drawer)) { A.close(); render(); return; }
+  const el = e.target.closest && e.target.closest('[data-hold]'); if (el && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) holdStart(el); }
+});
+document.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') holdEnd(); });
+
+function fromHash() {
+  const q = new URLSearchParams(location.hash.slice(1)), g = k => q.get(k), t = g('tab'), sel = g('sel');
+  if (VIEWS[g('view')]) S.view = g('view');
+  if (['forest-dusk', 'classic-split'].includes(g('skin'))) S.skin = g('skin');
+  if (['dark', 'light'].includes(g('scheme'))) S.scheme = g('scheme');
+  if (REG[g('regime')]) S.regime = g('regime');
+  if (REP.some(r => r[0] === t)) S.repTab = t;
+  if (t === 'journal' || t === 'inbox') S.bkTab = t;
+  if (sel) { if (INBOX.some(x => x.id === sel)) S.bkSel = sel; else if (S.invoices.some(x => x.id === sel)) S.invSel = sel; else if (S.journal.some(x => x.seq === +sel)) S.jSel = +sel; }
+  if (g('detail')) S.detail = true;
+  if (g('prev') === 'xml') S.invPrev = 'xml';
+  if (g('audit')) S.audit = Math.max(0, Math.min(2, +g('audit') || 0));
+  if (g('modal') && MODALS[g('modal')]) S.modal = { type: g('modal'), to: g('to') === 'ku' ? 'ku' : 'regel', fix: !!g('fix') };
+  if (g('drawer')) S.drawer = +g('drawer');
+  return q;
+}
+const mq = matchMedia('(max-width: 760px)');
+const setForm = () => { if (!FRAME) root.dataset.form = mq.matches ? 'mobile' : 'desktop'; };
+mq.addEventListener('change', () => { setForm(); render(); });
+window.addEventListener('hashchange', () => { fromHash(); render(); });
+if (!fromHash().get('scheme') && matchMedia('(prefers-color-scheme: light)').matches) S.scheme = 'light';
+setForm(); render();
+</script>
+</body>
+</html>

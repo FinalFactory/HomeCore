@@ -1,0 +1,1363 @@
+<!doctype html>
+<html lang="de" data-skin="forest-dusk" data-scheme="dark" data-nav="top-bar" data-density="balanced" data-radius="rounded" data-sheet="centered-modal" data-shell-width="contained">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HomeCore · Core AI Chat (Desktop) — Fable 5.2</title>
+<style>
+/* ==========================================================================
+   1 · Tokens. Names and values follow web/src/styles.css + web/src/skin.ts.
+   The defaults below are forest-dusk / dark as skin.ts resolves it; the script
+   at the end re-applies whichever skin.yaml palette is selected.
+   ========================================================================== */
+:root {
+  color-scheme: dark;
+  --surface-base: #0c1316; --surface-bar: #101a1e; --surface-panel: #162125;
+  --surface-raised: #1b292e; --surface-hover: #213338; --surface-selected: #20372f;
+  --border: #384b50; --border-strong: #a5b7b1;
+  --text-strong: #ffffff; --text: #eef3f1; --text-muted: #a5b7b1;
+  --accent: #55d39a; --on-accent: #000000;
+  --positive: #55d39a; --warning: #f5c469; --danger: #ff8c8c; --info: #7ec8ff; --ai: #c7a6ff;
+  --hue-blue: #7ec8ff; --hue-purple: #c7a6ff; --hue-peach: #ffb38a; --hue-green: #55d39a;
+  --hue-rose: #ff8fb1; --hue-cyan: #63e0d8; --hue-gold: #f5c469;
+
+  /* derived exactly like `:root[data-scheme]` in web/src/styles.css */
+  --success: var(--positive); --link: var(--info);
+  --text-body: var(--text); --text-subtle: var(--text-muted);
+  --scrollbar: var(--border-strong);
+  --accent-wash: color-mix(in srgb, var(--accent) 14%, var(--surface-panel));
+
+  --tint-fill: 13%; --tint-border: 34%;
+  --shadow: #00000077; --scrim: #03090baf;
+
+  --font-sans: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --type-caption: 12px; --type-meta: 13px; --type-body: 14px; --type-reading: 15px;
+  --type-title-sm: 16px; --type-title: 18px; --type-title-lg: 20px; --type-headline: 22px;
+  --weight-regular: 400; --weight-medium: 500; --weight-semibold: 600; --weight-bold: 700;
+  --leading-tight: 1.25; --leading-normal: 1.45; --leading-relaxed: 1.6;
+  --tracking-tight: -0.02em; --tracking-snug: -0.01em; --tracking-label: 0.07em;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px;
+  --radius-xs: 5px; --radius-sm: 8px; --radius: 12px; --radius-lg: 16px; --radius-pill: 999px;
+  --header-height: 56px; --control: 38px; --nav-width: 176px;
+  --duration-fast: 150ms; --ease: cubic-bezier(0.2, 0.8, 0.25, 1);
+}
+:root.light { color-scheme: light; --tint-fill: 9%; --tint-border: 30%; --shadow: #192e2826; --scrim: #14292270; }
+:root[data-rail-width='narrow'] { --nav-width: 150px; }
+:root[data-density='compact'] {
+  --space-2: 6px; --space-3: 9px; --space-4: 12px; --space-5: 16px; --space-6: 20px;
+  --header-height: 48px; --control: 32px; --type-reading: 14px; --type-body: 13px;
+}
+:root[data-radius='subtle'] { --radius: 5px; --radius-xs: 3px; --radius-sm: 4px; --radius-lg: 6px; --radius-pill: 6px; }
+
+/* ==========================================================================
+   2 · Primitives (same vocabulary as the web shell)
+   ========================================================================== */
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--surface-base); color: var(--text);
+  font: var(--type-body) / var(--leading-normal) var(--font-sans);
+  font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; text-size-adjust: 100%;
+}
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { color: var(--text-strong); font-weight: var(--weight-semibold); line-height: var(--leading-tight); }
+h1 { font-size: var(--type-title-lg); letter-spacing: var(--tracking-tight); }
+p { color: var(--text-body); }
+small { font-size: var(--type-meta); color: var(--text-muted); }
+svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+code, pre, .mono { font-family: var(--font-mono); font-size: var(--type-meta); }
+kbd { font: var(--type-caption) var(--font-mono); border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 1px 5px; color: var(--text-muted); }
+a { color: var(--accent); text-underline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.grow { flex: 1; min-width: 0; }
+.clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.label { font-size: var(--type-caption); letter-spacing: var(--tracking-label); font-weight: var(--weight-semibold); text-transform: uppercase; color: var(--text-muted); }
+.tone-positive { --c: var(--success); } .tone-warning { --c: var(--warning); } .tone-danger { --c: var(--danger); }
+.tone-info { --c: var(--info); } .tone-ai { --c: var(--ai); } .tone-neutral { --c: var(--text-muted); }
+
+button, input, textarea, select { font: inherit; color: inherit; font-variant-numeric: tabular-nums; }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  border: 1px solid transparent; background: transparent; border-radius: var(--radius-sm);
+  padding: 7px 10px; font-weight: var(--weight-semibold); cursor: pointer; text-align: left;
+  transition: background var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+button:not([class*='act-'], .hold):enabled:hover { background: var(--surface-hover); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button[class*='act-'] { min-height: var(--control); padding: 0 14px; white-space: nowrap; flex: none; }
+button[class*='act-']:enabled:hover { box-shadow: inset 0 0 0 1px currentColor; }
+button.sm { min-height: 32px; padding: 0 10px; font-size: var(--type-meta); gap: 6px; }
+.act-primary { background: var(--act-primary-bg, var(--accent)); color: var(--act-primary-fg, var(--on-accent)); border-color: var(--act-primary-border, transparent); }
+.act-secondary { background: var(--act-secondary-bg, transparent); color: var(--act-secondary-fg, var(--text)); border-color: var(--act-secondary-border, var(--border-strong)); }
+.act-ghost { background: var(--act-ghost-bg, transparent); color: var(--act-ghost-fg, var(--text)); border-color: var(--act-ghost-border, transparent); }
+.iconBtn { width: var(--control); height: var(--control); padding: 0; flex: none; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); }
+.iconBtn:hover { color: var(--text-strong); background: var(--surface-hover); }
+.link { display: inline-flex; align-items: center; gap: 5px; padding: 2px 4px; color: var(--accent); font-size: var(--type-meta); font-weight: var(--weight-semibold); min-height: 0; }
+.link svg { width: 14px; height: 14px; }
+
+input, textarea, select {
+  width: 100%; min-width: 0; min-height: var(--control); background: var(--surface-base);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0 12px;
+}
+input::placeholder, textarea::placeholder { color: var(--text-subtle); opacity: 0.8; }
+.segmented { display: inline-flex; padding: 3px; gap: 2px; background: var(--surface-base); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.segmented button { min-height: 28px; padding: 0 12px; border-radius: max(0px, calc(var(--radius-sm) - 3px)); color: var(--text-muted); font-weight: var(--weight-medium); white-space: nowrap; }
+.segmented [aria-checked='true'], .segmented [aria-checked='true']:enabled:hover { background: var(--accent-wash); color: var(--accent); font-weight: var(--weight-semibold); }
+.segmented [aria-disabled='true'] { opacity: 0.45; text-decoration: line-through; cursor: not-allowed; }
+
+.card { background: var(--surface-panel); border: 1px solid var(--border); border-radius: var(--radius); min-width: 0; }
+.ico {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 34px; height: 34px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--c, var(--success)) var(--tint-fill), transparent); color: var(--c, var(--success));
+}
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; font-size: var(--type-caption); line-height: 1.4; font-weight: var(--weight-semibold);
+  padding: 3px 9px; border-radius: var(--radius-xs); color: var(--c, var(--success));
+  background: color-mix(in srgb, var(--c, var(--success)) var(--tint-fill), transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--success)) var(--tint-border), transparent);
+}
+.chip svg { width: 13px; height: 13px; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--success)); flex: none; }
+
+/* ==========================================================================
+   3 · Mockup chrome (not part of the product)
+   ========================================================================== */
+.mockbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: 10px var(--space-4); font-size: var(--type-meta); color: var(--text-muted); }
+.mockbar b { color: var(--text-strong); }
+.mockbar .set { display: inline-flex; align-items: center; gap: var(--space-2); }
+.mockbar .note { color: var(--warning); }
+.mockbar .end { margin-left: auto; display: inline-flex; gap: var(--space-2); flex-wrap: wrap; }
+
+/* Everything outside the three "stage" blocks (this CSS block and the two HTML blocks around the
+   chat panel) is identical in chat-fable-5.2.html and chat-fable-5.2-mobile.html. */
+/* STAGE-CSS-BEGIN — desktop: HomeCore shell with a slide-over drawer */
+.stageWrap { padding: 0 var(--space-3) var(--space-3); }
+#shell {
+  height: clamp(620px, calc(100dvh - 72px), 960px); max-width: 1680px; margin: auto; position: relative; isolation: isolate; overflow: hidden;
+  display: flex; flex-direction: column; background: var(--surface-base); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+[data-shell-width='full-bleed'] #shell { max-width: none; }
+#shell > header { height: var(--header-height); flex: none; display: flex; align-items: center; padding: 0 var(--space-5); gap: var(--space-5); background: var(--surface-bar); border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 8px; font-size: var(--type-title-lg); letter-spacing: var(--tracking-tight); font-weight: var(--weight-bold); color: var(--text-strong); flex: none; }
+.brand svg { width: 26px; height: 26px; color: var(--accent); }
+#shell nav { display: flex; align-items: center; gap: 2px; height: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#shell nav button { color: var(--text-muted); white-space: nowrap; height: 100%; border-radius: 0; border: 0; padding: 0 14px; position: relative; flex: none; font-weight: var(--weight-medium); }
+#shell nav button:enabled:hover { color: var(--text); }
+#shell nav .active, #shell nav .active:enabled:hover { color: var(--accent); font-weight: var(--weight-semibold); background: linear-gradient(transparent, color-mix(in srgb, var(--accent) 8%, transparent)); }
+#shell nav .active::after { content: ''; position: absolute; inset: auto 10px 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); }
+.tools { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; flex: none; }
+.find { color: var(--text-muted); width: 200px; font-size: var(--type-meta); font-weight: var(--weight-regular); min-height: 34px; padding: 0 8px 0 10px; justify-content: flex-start; }
+.find span { flex: 1; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--hue-peach); color: var(--surface-base); font-size: var(--type-meta); font-weight: var(--weight-bold); flex: none; }
+.aiToggle { position: relative; color: var(--text-muted); }
+.aiToggle[aria-expanded='true'] { color: var(--ai); background: color-mix(in srgb, var(--ai) var(--tint-fill), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai) var(--tint-border), transparent); }
+.aiToggle .badge { position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; display: grid; place-items: center; font-size: 11px; font-weight: var(--weight-bold); background: var(--warning); color: var(--surface-base); }
+
+#shell > main { flex: 1; min-height: 0; overflow-y: auto; }
+.page { padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); max-width: 1180px; }
+.pageHead { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tile { padding: var(--space-4) var(--space-5); border-left: 1px solid var(--border); }
+.tile:first-child { border-left: 0; }
+.tile b { display: block; font-size: var(--type-headline); color: var(--text-strong); letter-spacing: var(--tracking-tight); }
+.ledger { width: 100%; border-collapse: collapse; }
+.ledger th { text-align: left; padding: 10px var(--space-5); font-size: var(--type-caption); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--text-muted); font-weight: var(--weight-semibold); }
+.ledger td { padding: 10px var(--space-5); border-top: 1px solid var(--border); white-space: nowrap; }
+.ledger td.num, .ledger th.num { text-align: right; }
+.ledger tr.flag td:first-child { box-shadow: inset 2px 0 0 var(--warning); }
+
+.drawer {
+  position: absolute; z-index: 4; top: var(--header-height); right: 0; bottom: 0; width: min(480px, 100%);
+  display: flex; flex-direction: column; background: var(--surface-base); border-left: 1px solid var(--border);
+  box-shadow: -18px 0 48px var(--shadow); transform: translateX(104%); visibility: hidden;
+  transition: transform 0.28s var(--ease), visibility 0s 0.28s;
+}
+.chatOpen .drawer { transform: none; visibility: visible; transition: transform 0.28s var(--ease); }
+/* classic-split presents sheets docked into the corner instead of edge-to-edge */
+[data-sheet='docked-corner'] .drawer { top: calc(var(--header-height) + 10px); right: 10px; bottom: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); overflow: hidden; box-shadow: 0 16px 48px var(--shadow); }
+.sheetGrip { display: none; }
+
+@media (min-width: 761px) {
+  :is([data-nav='left-rail'], [data-nav='left-sidebar']) #shell { padding-left: var(--nav-width); }
+  :is([data-nav='left-rail'], [data-nav='left-sidebar']) #shell nav {
+    position: absolute; inset: 0 auto 0 0; flex-direction: column; align-items: stretch; width: var(--nav-width); height: auto;
+    overflow: hidden auto; background: var(--surface-bar); border-right: 1px solid var(--border); padding: var(--space-3) 6px;
+  }
+  :is([data-nav='left-rail'], [data-nav='left-sidebar']) #shell nav button { height: var(--control); border-radius: var(--radius-sm); justify-content: flex-start; padding: 0 10px; }
+  :is([data-nav='left-rail'], [data-nav='left-sidebar']) #shell nav button:last-child { margin-top: auto; }
+  :is([data-nav='left-rail'], [data-nav='left-sidebar']) #shell nav .active { background: var(--accent-wash); }
+  :is([data-nav='left-rail'], [data-nav='left-sidebar']) #shell nav .active::after { display: none; }
+}
+@media (max-width: 1100px) { .find { display: none; } .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .stageWrap { padding: 0; }
+  #shell { border-radius: 0; border-inline: 0; }
+  #shell nav { display: none; }
+  .drawer, [data-sheet='docked-corner'] .drawer { top: 0; right: 0; bottom: 0; width: 100%; border: 0; border-radius: 0; }
+}
+/* STAGE-CSS-END */
+
+/* ==========================================================================
+   4 · Core AI Chat panel
+   ========================================================================== */
+/* Surfaces follow the token roles: stream = base, cards = panel, wells inside cards = base, bubbles = raised. */
+.chat { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; container-type: inline-size; background: var(--surface-base); }
+
+/* 4.1 Header: conversation switcher · settings · close / provider pill · pending */
+.chatHead { flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3) var(--space-3); background: var(--surface-bar); border-bottom: 1px solid var(--border); }
+.chatHead .row { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.anchor { position: relative; min-width: 0; }
+.convoBtn { max-width: 100%; padding: 6px 8px; gap: 6px; color: var(--text-strong); font-size: var(--type-reading); letter-spacing: var(--tracking-snug); }
+.convoBtn .clip { min-width: 0; }
+.convoBtn svg { color: var(--text-muted); width: 15px; height: 15px; }
+.provPill {
+  --c: var(--ai); min-height: 30px; padding: 0 10px 0 9px; gap: 7px; border-radius: var(--radius-pill); color: var(--text);
+  background: color-mix(in srgb, var(--c) var(--tint-fill), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) var(--tint-border), transparent);
+  font-size: var(--type-meta); white-space: nowrap;
+}
+.provPill:enabled:hover { background: color-mix(in srgb, var(--c) 20%, transparent) !important; }
+.provPill > svg:first-child { color: var(--c); width: 15px; height: 15px; }
+.provPill b { color: var(--text-strong); }
+.provPill .model { color: var(--text-muted); font-weight: var(--weight-medium); }
+.provPill .chev { width: 13px; height: 13px; color: var(--text-muted); }
+.pendingPill { --c: var(--warning); margin-left: auto; min-height: 30px; padding: 0 10px; border-radius: var(--radius-pill); font-size: var(--type-caption); color: var(--c); background: color-mix(in srgb, var(--c) var(--tint-fill), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) var(--tint-border), transparent); white-space: nowrap; }
+.pendingPill svg { width: 13px; height: 13px; }
+
+.menu {
+  position: absolute; z-index: 9; top: calc(100% + 6px); left: 0; width: max-content; min-width: 268px; max-width: min(340px, calc(100cqw - 24px));
+  padding: 6px; background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: 0 16px 44px var(--shadow);
+}
+.menu .label { display: block; padding: 6px 8px 4px; }
+.menu button { width: 100%; justify-content: flex-start; gap: 10px; padding: 8px; font-weight: var(--weight-regular); }
+.menu button b, .menu button small { display: block; }
+.menu button b { color: var(--text-strong); font-weight: var(--weight-semibold); }
+.menu button small { font-size: var(--type-caption); }
+.menu button > svg.tick { margin-left: auto; color: var(--accent); visibility: hidden; }
+.menu [aria-checked='true'] { background: var(--surface-selected); }
+.menu [aria-checked='true'] > svg.tick { visibility: visible; }
+.menu .mono { font-size: var(--type-caption); }
+.menu hr { border: 0; border-top: 1px solid var(--border); margin: 6px 0; }
+.menu .foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 4px; font-size: var(--type-caption); color: var(--text-muted); }
+.menu .foot svg { width: 13px; height: 13px; }
+.monogram { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: var(--radius-sm); font-weight: var(--weight-bold); font-size: var(--type-meta); color: var(--c); background: color-mix(in srgb, var(--c) var(--tint-fill), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) var(--tint-border), transparent); }
+
+/* 4.2 Stream */
+.stream { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-behavior: smooth; padding: var(--space-4) var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); }
+/* Cards clip their own overflow, so they must not be shrunk by the scrolling flex column. */
+.stream > * { flex: none; }
+.day { align-self: center; font-size: var(--type-caption); color: var(--text-muted); display: flex; align-items: center; gap: 10px; width: 100%; }
+.day::before, .day::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.sysNote { align-self: center; text-align: center; max-width: 92%; font-size: var(--type-caption); color: var(--text-muted); padding: 4px 10px; border: 1px dashed var(--border); border-radius: var(--radius-pill); }
+.msg.user { align-self: flex-end; max-width: 86%; padding: 9px 13px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius) var(--radius) var(--radius-xs) var(--radius); color: var(--text); overflow-wrap: anywhere; }
+.msg.bot { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; animation: rise 0.28s var(--ease); }
+.botAv { --c: var(--ai); width: 28px; height: 28px; border-radius: var(--radius-sm); display: grid; place-items: center; color: var(--c); background: color-mix(in srgb, var(--c) var(--tint-fill), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) var(--tint-border), transparent); }
+.botAv svg { width: 15px; height: 15px; }
+.botBody { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.who { display: flex; align-items: center; gap: 8px; font-size: var(--type-caption); color: var(--text-muted); min-height: 28px; }
+.who b { color: var(--text-strong); font-size: var(--type-meta); }
+.botBody p { line-height: var(--leading-relaxed); }
+.botBody ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); }
+.finding { --c: var(--warning); padding: 8px 10px 8px 12px; border-radius: var(--radius-sm); background: var(--surface-panel); box-shadow: inset 2px 0 0 var(--c), inset 0 0 0 1px var(--border); line-height: var(--leading-normal); color: var(--text-body); }
+.finding b { color: var(--text-strong); }
+.trace { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: var(--type-caption); color: var(--text-muted); }
+.trace code { font-size: var(--type-caption); color: var(--text); background: var(--surface-raised); border-radius: var(--radius-xs); padding: 1px 6px; }
+.trace svg { width: 13px; height: 13px; }
+.ref { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 5px; border-radius: var(--radius-xs); color: var(--ai); background: color-mix(in srgb, var(--ai) var(--tint-fill), transparent); white-space: nowrap; }
+.ref.resolved { font-family: inherit; font-size: inherit; font-weight: var(--weight-semibold); color: var(--success); background: color-mix(in srgb, var(--success) var(--tint-fill), transparent); box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--success) 60%, transparent); cursor: help; }
+.localNote { display: flex; align-items: center; gap: 6px; font-size: var(--type-caption); color: var(--success); }
+.localNote svg { width: 13px; height: 13px; }
+.typing { display: inline-flex; gap: 4px; padding: 8px 0; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--ai); animation: blink 1.1s infinite; }
+.typing i:nth-child(2) { animation-delay: 0.18s; } .typing i:nth-child(3) { animation-delay: 0.36s; }
+@keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+/* 4.3 Hold-to-Approve consent card */
+.consent {
+  --c: var(--ai); --left: 1; position: relative; display: flex; flex-direction: column; overflow: hidden; scroll-margin: var(--space-4);
+  background: var(--surface-panel); border: 1px solid color-mix(in srgb, var(--c) var(--tint-border), var(--border)); border-radius: var(--radius);
+  box-shadow: 0 6px 22px color-mix(in srgb, var(--shadow) 45%, transparent);
+  transition: border-color 0.3s, box-shadow 0.3s;
+}
+.consent[data-state='approved'] { --c: var(--success); box-shadow: none; }
+.consent[data-state='cancelled'] { --c: var(--text-muted); box-shadow: none; }
+.consent[data-state='expired'] { --c: var(--danger); box-shadow: none; }
+.consent .ttl { height: 2px; background: color-mix(in srgb, var(--c) 22%, transparent); }
+.consent .ttl i { display: block; height: 100%; width: calc(var(--left) * 100%); background: var(--c); transition: width 0.3s linear, background 0.3s; }
+.consent:not([data-state='pending']):not([data-state='verifying']) .ttl i { width: 100%; }
+.cHead { display: flex; align-items: center; gap: 10px; padding: var(--space-3) var(--space-3) 0 var(--space-4); }
+.cHead .ico { width: 30px; height: 30px; }
+.cHead .label { color: var(--c); }
+.timer.urgent { --c: var(--danger); }
+.cBody { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4); }
+.cTitle { font-size: var(--type-title-sm); line-height: 1.35; letter-spacing: var(--tracking-snug); color: var(--text-strong); font-weight: var(--weight-semibold); }
+.cTitle .prov { color: var(--ai); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.badges .module { --c: var(--text-muted); font-family: var(--font-mono); color: var(--text); }
+.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px; margin: 0; font-size: var(--type-meta); }
+.facts dt { color: var(--text-muted); }
+.facts dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+
+/* editable drafts (mail / calendar) */
+.draft { background: var(--surface-base); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.draft .fRow { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; border-bottom: 1px solid var(--border); }
+.draft .fRow > span { padding-left: 12px; font-size: var(--type-caption); color: var(--text-muted); font-weight: var(--weight-semibold); }
+.draft input, .draft select, .draft textarea { border: 0; border-radius: 0; background: transparent; min-height: 36px; padding: 0 12px 0 0; outline-offset: -2px; }
+.draft select {
+  cursor: pointer; appearance: none; padding-right: 30px; background-repeat: no-repeat; background-size: 5px 5px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%;
+}
+.draft option { background: var(--surface-panel); color: var(--text); }
+.draft input.strong { font-weight: var(--weight-semibold); color: var(--text-strong); }
+.draft textarea { display: block; width: 100%; padding: 10px 12px; resize: vertical; min-height: 96px; font: var(--type-meta) / var(--leading-relaxed) var(--font-sans); color: var(--text-body); }
+.draft :is(input, select, textarea):hover:enabled { background: color-mix(in srgb, var(--surface-hover) 55%, transparent); }
+.draft :is(input, select, textarea):disabled { opacity: 1; color: var(--text-muted); cursor: default; }
+.draftBar { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: var(--type-caption); color: var(--text-muted); }
+.draftBar svg { width: 13px; height: 13px; }
+.event { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); align-items: start; }
+.dateTile { width: 58px; text-align: center; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-base); overflow: hidden; }
+.dateTile .m { display: block; font-size: 11px; letter-spacing: var(--tracking-label); text-transform: uppercase; font-weight: var(--weight-bold); padding: 3px 0; color: var(--surface-base); background: var(--danger); }
+.dateTile .d { display: block; font-size: var(--type-headline); font-weight: var(--weight-bold); color: var(--text-strong); line-height: 1.3; }
+.dateTile .w { display: block; font-size: var(--type-caption); color: var(--text-muted); padding-bottom: 4px; }
+.timeRow { display: flex; align-items: center; gap: 0 8px; flex-wrap: wrap; padding-right: 10px; }
+.checkInline { min-height: 34px; }
+.timeRow input[type='date'] { width: auto; flex: 1 1 130px; }
+.timeRow input[type='time'] { width: auto; flex: 0 1 96px; }
+.checkInline { display: inline-flex; align-items: center; gap: 6px; font-size: var(--type-meta); color: var(--text); white-space: nowrap; cursor: pointer; }
+.checkInline input { width: 16px; height: 16px; min-height: 0; padding: 0; accent-color: var(--accent); }
+
+/* "Exakte Daten prüfen" accordion + digest */
+.inspect { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-base); overflow: hidden; }
+.inspect summary { display: flex; align-items: center; gap: 8px; padding: 9px 10px; cursor: pointer; list-style: none; color: var(--accent); font-size: var(--type-meta); font-weight: var(--weight-semibold); }
+.inspect summary::-webkit-details-marker { display: none; }
+.inspect summary:hover { background: var(--surface-hover); }
+.inspect summary .chev { width: 14px; height: 14px; transition: transform var(--duration-fast); }
+.inspect[open] summary .chev { transform: rotate(90deg); }
+.inspect summary .size { margin-left: auto; white-space: nowrap; color: var(--text-muted); font-weight: var(--weight-regular); font-size: var(--type-caption); }
+.inspect pre { margin: 0; padding: 10px 12px; max-height: 248px; overflow: auto; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.55; color: var(--text-body); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+.inspect .jk { color: var(--info); } .inspect .jn { color: var(--warning); } .inspect .jl { color: var(--danger); }
+.inspect .jr { color: var(--ai); background: color-mix(in srgb, var(--ai) var(--tint-fill), transparent); border-radius: 3px; }
+.inspect .jc { color: var(--text-muted); font-style: italic; }
+.inspect .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 7px 12px; border-top: 1px solid var(--border); font-size: var(--type-caption); color: var(--text-muted); }
+.digest { display: flex; align-items: center; gap: 8px; font-size: var(--type-caption); color: var(--text-muted); min-width: 0; }
+.digest svg { width: 13px; height: 13px; }
+.digest code { font-size: var(--type-caption); color: var(--text); background: var(--surface-base); border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 1px 6px; transition: border-color 0.4s, color 0.4s; }
+.digest code.flash { border-color: var(--warning); color: var(--warning); }
+.digest button { min-height: 24px; padding: 0 6px; color: var(--text-muted); font-size: var(--type-caption); }
+
+/* actions */
+.cActions { display: flex; gap: var(--space-2); align-items: stretch; }
+.cActions .act-secondary { min-height: calc(var(--control) + 8px); }
+.cHint { font-size: var(--type-caption); color: var(--text-muted); line-height: 1.5; transition: color var(--duration-fast); }
+.cHint.nudge { color: var(--warning); animation: nudge 0.32s; }
+@keyframes nudge { 30% { transform: translateX(-3px); } 65% { transform: translateX(3px); } }
+
+.hold {
+  --p: 0; position: relative; flex: 1; min-width: 0; min-height: calc(var(--control) + 8px); padding: 0 16px; overflow: hidden; isolation: isolate;
+  border-radius: var(--act-primary-radius, var(--radius-sm)); color: var(--accent); background: var(--accent-wash);
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  transition: box-shadow var(--duration-fast), transform var(--duration-fast), border-color var(--duration-fast);
+}
+.hold:enabled:hover { border-color: var(--accent); }
+.hold:focus-visible { outline-offset: 2px; }
+.hold[data-holding] { transform: scale(0.985); border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+.hold:disabled { opacity: 1; cursor: progress; }
+.holdFill { position: absolute; inset: 0; z-index: 1; background: var(--accent); transform-origin: left center; transform: scaleX(var(--p)); }
+.holdLabel { position: relative; z-index: 0; display: flex; align-items: center; justify-content: center; gap: 10px; white-space: nowrap; pointer-events: none; }
+.holdLabel.over { position: absolute; inset: 0; z-index: 2; color: var(--on-accent); clip-path: inset(0 calc(100% - var(--p) * 100%) 0 0); }
+.ring { width: 20px; height: 20px; stroke-width: 2.4; }
+.ring .track { opacity: 0.28; }
+.ring .arc { stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--p)); transform: rotate(-90deg); transform-origin: 50% 50%; }
+.ring .core { fill: currentColor; stroke: none; transform-origin: 50% 50%; transform: scale(calc(0.7 + var(--p) * 0.5)); }
+.hold[data-busy] .ring .arc { stroke-dasharray: 0.3 0.7; stroke-dashoffset: 0; animation: spin 0.7s linear infinite; }
+@keyframes spin { to { transform: rotate(270deg); } }
+
+/* resolved states */
+.consent:not([data-state='pending']):not([data-state='verifying']) [data-when='pending'],
+.consent:not([data-state='approved']) [data-when='approved'],
+.consent:not([data-state='cancelled']) [data-when='cancelled'],
+.consent:not([data-state='expired']) [data-when='expired'] { display: none; }
+.outcome { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); outline: 0;
+  background: color-mix(in srgb, var(--c) var(--tint-fill), var(--surface-panel)); border: 1px solid color-mix(in srgb, var(--c) var(--tint-border), transparent); }
+.outcome > svg { color: var(--c); margin-top: 2px; }
+.outcome b { display: block; color: var(--text-strong); }
+.outcome small { display: block; font-size: var(--type-caption); line-height: 1.5; }
+.outcome button { margin-left: auto; align-self: center; }
+.resolve { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-base); cursor: pointer; }
+.resolve b { display: block; color: var(--text-strong); font-size: var(--type-meta); }
+.resolve small { display: block; font-size: var(--type-caption); line-height: 1.5; }
+.switch { position: relative; flex: none; width: 38px; height: 22px; padding: 0; border-radius: 11px; background: var(--surface-hover); border: 1px solid var(--border-strong); }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-muted); transition: transform var(--duration-fast) var(--ease), background var(--duration-fast); }
+.switch[aria-checked='true'] { background: var(--accent) !important; border-color: var(--accent); }
+.switch[aria-checked='true']::after { transform: translateX(16px); background: var(--on-accent); }
+.pastConsent { --c: var(--success); display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-sm); font-size: var(--type-caption); color: var(--text-muted); background: var(--surface-panel); border: 1px solid var(--border); }
+.pastConsent svg { color: var(--c); width: 14px; height: 14px; }
+.pastConsent b { color: var(--text); font-weight: var(--weight-semibold); }
+
+/* 4.4 Blank conversation */
+.blank { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-6) var(--space-5); text-align: center; }
+.blank .botAv { width: 44px; height: 44px; } .blank .botAv svg { width: 22px; height: 22px; }
+.blank h2 { font-size: var(--type-title); }
+.blank p { color: var(--text-muted); max-width: 34ch; }
+.suggest { display: flex; flex-direction: column; gap: var(--space-2); width: min(360px, 100%); margin-top: var(--space-2); }
+.suggest button { justify-content: flex-start; gap: 10px; padding: 10px 12px; border-color: var(--border); background: var(--surface-panel); font-weight: var(--weight-medium); color: var(--text); }
+.suggest svg { color: var(--ai); }
+
+/* 4.5 Composer */
+.composer { flex: none; padding: var(--space-3) var(--space-3) var(--space-2); border-top: 1px solid var(--border); background: var(--surface-bar); }
+.well { display: flex; align-items: flex-end; gap: var(--space-2); padding: 6px 6px 6px 12px; background: var(--surface-base); border: 1px solid var(--border-strong); border-radius: var(--radius); }
+.well:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.well textarea { border: 0; background: none; outline: 0; resize: none; min-height: 32px; max-height: 132px; padding: 6px 0; line-height: 1.45; font-family: var(--font-sans); }
+.well .send { width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: var(--radius-sm); }
+.privacy { display: flex; align-items: center; gap: 6px; padding: 7px 4px 2px; font-size: var(--type-caption); color: var(--text-muted); }
+.privacy svg { width: 13px; height: 13px; color: var(--success); }
+.privacy .keys { margin-left: auto; white-space: nowrap; }
+.toast { position: absolute; z-index: 8; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 9px 14px; border-radius: var(--radius-sm); font-size: var(--type-meta); background: var(--surface-raised); border: 1px solid var(--border-strong); box-shadow: 0 10px 30px var(--shadow); animation: rise 0.2s var(--ease); }
+
+/* narrow panel (phone sheet, or drawer on a small window) */
+@container (max-width: 430px) {
+  .cActions { flex-direction: column-reverse; }
+  .hold, .cActions .act-secondary { min-height: 50px; width: 100%; }
+  .cActions .act-secondary { justify-content: center; }
+  .msg.bot { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .msg.bot > .botAv { display: none; }
+  .who::before { content: ''; width: 8px; height: 8px; border-radius: 3px; background: var(--ai); }
+  .iconBtn { width: 44px; height: 44px; }
+  .convoBtn { min-height: 44px; }
+  .provPill, .pendingPill { min-height: 36px; }
+  .draft input, .draft select { min-height: 42px; }
+}
+@media (hover: none) { .kbdHint, .privacy .keys { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M12 19.5v-5"/><circle cx="12" cy="12" r="1.6"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3.5 7.5 12 13l8.5-5.5"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8 3.5v4M16 3.5v4"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M4 7.5h14.5a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z"/><path d="M4 7.5 6 4.5h11l1 3"/><path d="M16 14h1.5"/></symbol>
+  <symbol id="i-ledger" viewBox="0 0 24 24"><path d="M5.5 4h12a1.5 1.5 0 0 1 1.5 1.5V20H7.5a2 2 0 0 1-2-2z"/><path d="M5.5 18a2 2 0 0 1 2-2H19"/><path d="M9.5 8h6M9.5 11.5h4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 3.5 12.9 8.6 18 10.5l-5.1 1.9L11 17.5l-1.9-5.1L4 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5 9.5 17 19 7.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="11" width="13" height="9" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5.5" y="11" width="13" height="9" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 6.7-1.4"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4.5 21 19.5H3z"/><path d="M12 10.5v4M12 17.2v.1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+  <symbol id="i-braces" viewBox="0 0 24 24"><path d="M8.5 4C6.5 4 6 5 6 7v2c0 1.5-.7 2.5-2 3 1.3.5 2 1.5 2 3v2c0 2 .5 3 2.5 3"/><path d="M15.5 4c2 0 2.5 1 2.5 3v2c0 1.5.7 2.5 2 3-1.3.5-2 1.5-2 3v2c0 2-.5 3-2.5 3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 9h10a5 5 0 0 1 0 10H8"/><path d="M8 5 4 9l4 4"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14 7l3 3"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5.5h16v11H9.5L5 20v-3.5H4z"/></symbol>
+</svg>
+
+<!-- Mockup controls — not part of the product -->
+<div class="mockbar">
+  <span><b>Core AI Chat</b> · Phase 0 Mockup · Fable 5.2</span>
+  <span class="set">Skin
+    <span class="segmented" role="radiogroup" aria-label="Skin">
+      <button role="radio" data-skin-btn="forest-dusk" aria-checked="true">forest-dusk</button>
+      <button role="radio" data-skin-btn="classic-split" aria-checked="false">classic-split</button>
+    </span>
+  </span>
+  <span class="set">Schema
+    <span class="segmented" role="radiogroup" aria-label="Farbschema">
+      <button role="radio" data-scheme-btn="dark" aria-checked="true">Dark</button>
+      <button role="radio" data-scheme-btn="light" aria-checked="false">Light</button>
+    </span>
+  </span>
+  <span class="note" id="schemeNote" hidden>classic-split definiert kein <code>schemes.light</code> → wie zur Laufzeit Fallback auf Dark</span>
+  <span class="end">
+    <button class="act-ghost sm" id="simExpire" title="Setzt die nächste offene Freigabe auf 6 Sekunden Restzeit">Ablauf simulieren</button>
+    <button class="act-secondary sm" id="resetDemo">Demo zurücksetzen</button>
+  </span>
+</div>
+
+<!-- STAGE-OPEN-BEGIN -->
+<div class="stageWrap">
+<div id="shell" class="chatOpen">
+  <header>
+    <span class="brand"><svg><use href="#i-logo"/></svg>HomeCore</span>
+    <nav aria-label="Module">
+      <button><svg><use href="#i-home"/></svg><span>Home</span></button>
+      <button><svg><use href="#i-mail"/></svg><span>Mail</span></button>
+      <button><svg><use href="#i-cal"/></svg><span>Kalender</span></button>
+      <button><svg><use href="#i-wallet"/></svg><span>Finance</span></button>
+      <button class="active" aria-current="page"><svg><use href="#i-ledger"/></svg><span>Buchführung</span></button>
+      <button><svg><use href="#i-gear"/></svg><span>Einstellungen</span></button>
+    </nav>
+    <div class="tools">
+      <button class="find act-secondary"><svg><use href="#i-search"/></svg><span>Suchen</span><kbd>Strg K</kbd></button>
+      <button class="iconBtn aiToggle" data-chat-toggle aria-expanded="true" aria-controls="chatPanel" title="KI-Assistent"><svg><use href="#i-spark"/></svg><span class="badge" data-pending-badge>3</span><span class="sr">KI-Assistent ein-/ausblenden</span></button>
+      <span class="avatar" title="Jonas Weber">JW</span>
+    </div>
+  </header>
+  <main>
+    <div class="page">
+      <div class="pageHead">
+        <h1>Buchführung</h1>
+        <span class="chip tone-neutral">Q1 2026 · EÜR</span>
+        <span class="chip tone-warning"><svg><use href="#i-warn"/></svg>3 Regel-Hinweise</span>
+      </div>
+      <div class="card tiles">
+        <div class="tile"><small>Einnahmen</small><b>12.486,10 €</b><small>19 Buchungen</small></div>
+        <div class="tile"><small>Ausgaben</small><b>3.912,74 €</b><small>21 Buchungen</small></div>
+        <div class="tile"><small>Privat</small><b>600,00 €</b><small>2 Entnahmen</small></div>
+        <div class="tile"><small>Offene Belege</small><b>4</b><small>ohne Zuordnung</small></div>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table class="ledger">
+          <thead><tr><th>Beleg</th><th>Datum</th><th>Gegenpartei</th><th>Konto</th><th class="num">Betrag</th></tr></thead>
+          <tbody>
+            <tr class="flag"><td class="mono">2026-0042</td><td>17.03.2026</td><td>Unity Technologies</td><td>8400</td><td class="num">+4.812,40 €</td></tr>
+            <tr><td class="mono">2026-0041</td><td>12.03.2026</td><td>Hetzner Online GmbH</td><td>4930</td><td class="num">−49,00 €</td></tr>
+            <tr><td class="mono">2026-0040</td><td>09.03.2026</td><td>Valve Corporation</td><td>8400</td><td class="num">+2.164,85 €</td></tr>
+            <tr><td class="mono">2026-0039</td><td>04.03.2026</td><td>JetBrains s.r.o.</td><td>4964</td><td class="num">−289,00 €</td></tr>
+            <tr class="flag"><td class="mono">2026-0031</td><td>20.02.2026</td><td>Jonas Weber (privat)</td><td>1800</td><td class="num">−600,00 €</td></tr>
+            <tr><td class="mono">2026-0028</td><td>14.02.2026</td><td>Deutsche Telekom AG</td><td>4920</td><td class="num">−44,95 €</td></tr>
+            <tr class="flag"><td class="mono">2026-0017</td><td>29.01.2026</td><td>Hetzner Online GmbH</td><td>4930</td><td class="num">−49,00 €</td></tr>
+            <tr><td class="mono">2026-0016</td><td>27.01.2026</td><td>Hetzner Online GmbH</td><td>4930</td><td class="num">−49,00 €</td></tr>
+            <tr><td class="mono">2026-0009</td><td>15.01.2026</td><td>itch corp.</td><td>8400</td><td class="num">+318,20 €</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <aside class="drawer" id="chatPanel" aria-label="KI-Assistent">
+<!-- STAGE-OPEN-END -->
+
+    <!-- ================= Core AI Chat panel (identical on desktop drawer and mobile sheet) ================= -->
+    <section class="chat" id="chat">
+      <div class="sheetGrip" aria-hidden="true"></div>
+      <div class="chatHead">
+        <div class="row">
+          <div class="anchor grow">
+            <button class="convoBtn" id="convoBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="convoMenu">
+              <span class="clip" id="convoTitle">Buchführung Q1 2026</span><svg><use href="#i-down"/></svg>
+            </button>
+            <div class="menu" id="convoMenu" role="menu" aria-label="Unterhaltungen" hidden>
+              <span class="label">Unterhaltungen</span>
+              <button role="menuitemradio" aria-checked="true" data-convo="main"><span class="monogram tone-info" style="--c:var(--hue-blue)">G</span><span class="grow"><b class="clip">Buchführung Q1 2026</b><small>Gemini · heute, 14:31 · 3 Freigaben</small></span><svg class="tick"><use href="#i-check"/></svg></button>
+              <button role="menuitemradio" aria-checked="false" data-convo="Nebenkosten 2025 prüfen"><span class="monogram" style="--c:var(--hue-peach)">C</span><span class="grow"><b class="clip">Nebenkosten 2025 prüfen</b><small>Claude · gestern</small></span><svg class="tick"><use href="#i-check"/></svg></button>
+              <button role="menuitemradio" aria-checked="false" data-convo="Steam-Auszahlung März"><span class="monogram" style="--c:var(--hue-green)">O</span><span class="grow"><b class="clip">Steam-Auszahlung März</b><small>OpenAI · Mo., 30.03.</small></span><svg class="tick"><use href="#i-check"/></svg></button>
+              <hr>
+              <button role="menuitem" data-convo="new"><span class="monogram" style="--c:var(--accent)"><svg><use href="#i-plus"/></svg></span><span class="grow"><b>Neue Unterhaltung</b></span></button>
+            </div>
+          </div>
+          <a class="iconBtn" id="settingsLink" href="#settings-assistant" title="Assistent-Einstellungen"><svg><use href="#i-gear"/></svg><span class="sr">Assistent-Einstellungen</span></a>
+          <button class="iconBtn" data-chat-toggle title="Schließen"><svg><use href="#i-x"/></svg><span class="sr">Assistent schließen</span></button>
+        </div>
+        <div class="row">
+          <div class="anchor">
+            <button class="provPill" id="provBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="provMenu">
+              <svg><use href="#i-spark"/></svg><b id="provName">Gemini</b><span class="model" id="provModel">4 Neon</span><svg class="chev"><use href="#i-down"/></svg>
+            </button>
+            <div class="menu" id="provMenu" role="menu" aria-label="Anbieter und Modell" hidden>
+              <span class="label">Anbieter · Modell</span>
+              <button role="menuitemradio" aria-checked="true" data-prov="gemini"><span class="monogram" style="--c:var(--hue-blue)">G</span><span class="grow"><b>Gemini</b><small>Google · <span class="mono">gemini-4-neon</span></small></span><svg class="tick"><use href="#i-check"/></svg></button>
+              <button role="menuitemradio" aria-checked="false" data-prov="claude"><span class="monogram" style="--c:var(--hue-peach)">C</span><span class="grow"><b>Claude</b><small>Anthropic · <span class="mono">claude-fable-5-2</span></small></span><svg class="tick"><use href="#i-check"/></svg></button>
+              <button role="menuitemradio" aria-checked="false" data-prov="openai"><span class="monogram" style="--c:var(--hue-green)">O</span><span class="grow"><b>OpenAI</b><small>OpenAI · <span class="mono">gpt-6.3-astra</span></small></span><svg class="tick"><use href="#i-check"/></svg></button>
+              <hr>
+              <span class="foot"><svg><use href="#i-lock"/></svg>API-Schlüssel liegen im Secrets Vault und verlassen den Server nicht.</span>
+            </div>
+          </div>
+          <button class="pendingPill" id="pendingPill" title="Zur nächsten offenen Freigabe springen"><svg><use href="#i-clock"/></svg><span id="pendingText">3 Freigaben offen</span></button>
+        </div>
+      </div>
+
+      <div class="stream" id="stream" tabindex="-1">
+        <div class="day">Heute</div>
+
+        <!-- ───────── Turn 1 · pseudonymised accounting audit ───────── -->
+        <div class="msg user">Hey Gemini, mach mir ein Audit für meine Buchführung Q1 2026.</div>
+
+        <div class="msg bot">
+          <span class="botAv"><svg><use href="#i-spark"/></svg></span>
+          <div class="botBody">
+            <div class="who"><b>Gemini</b><span>14:31</span></div>
+            <p>Gern. Dafür brauche ich die Buchungen aus Q1 2026. Ich fordere nur die <b>referenz-zensierte</b> Fassung an – Namen und IBANs bleiben auf deinem Server, ich sehe Platzhalter wie <span class="ref">VENDOR_0019</span>.</p>
+            <div class="trace"><svg><use href="#i-braces"/></svg><code>accounting.get_audit_bundle</code><span>hold_to_approve · wartet auf dich</span></div>
+          </div>
+        </div>
+
+        <article class="consent" data-consent="c1" data-ttl="582" data-state="pending" aria-labelledby="c1-title">
+          <div class="cBody">
+            <h3 class="cTitle" id="c1-title"><span class="prov">Gemini</span> möchte Buchführungsdaten (Q1 2026, 42 Buchungen) lesen</h3>
+            <div class="badges">
+              <span class="chip module"><svg><use href="#i-ledger"/></svg>core.accounting</span>
+              <span class="chip tone-positive"><svg><use href="#i-shield"/></svg>Referenz-zensiert · 0 Klarnamen · 0 IBANs</span>
+            </div>
+            <dl class="facts">
+              <dt>Zeitraum</dt><dd>01.01.2026 – 31.03.2026</dd>
+              <dt>Umfang</dt><dd>42 Buchungen · 7 Regel-Hinweise · Lesezugriff</dd>
+              <dt>Scope</dt><dd class="mono">accounting:read_pseudonymized</dd>
+            </dl>
+            <details class="inspect">
+              <summary><svg class="chev"><use href="#i-right"/></svg>Exakte Daten prüfen (JSON)<span class="size" data-size></span></summary>
+              <pre data-json tabindex="0" aria-label="Exakte Nutzdaten als JSON"></pre>
+              <div class="legend"><span><span class="ref">VENDOR_0019</span> = Platzhalter, Zuordnung bleibt in core.accounting</span></div>
+            </details>
+            <div class="digest"><svg><use href="#i-lock"/></svg>SHA-256 <code data-digest>…</code><button data-copy title="Vollständige Prüfsumme kopieren"><svg><use href="#i-copy"/></svg>kopieren</button></div>
+
+            <div data-when="approved">
+              <div class="outcome" tabindex="-1">
+                <svg><use href="#i-check"/></svg>
+                <div class="grow"><b>Freigegeben · <span data-at></span></b><small>42 Buchungen an Gemini übergeben · Prüfsumme vom Server bestätigt · Einmal-Token, 60 s gültig</small></div>
+              </div>
+            </div>
+            <label class="resolve" data-when="approved">
+              <button class="switch" role="switch" aria-checked="false" id="resolveSwitch" aria-describedby="resolveNote"></button>
+              <span class="grow"><b>Referenzen lokal auflösen (VENDOR_0019 → Unity Technologies)</b><small id="resolveNote">Nur in diesem Browser. Gemini sieht weiterhin ausschließlich die Referenzen.</small></span>
+            </label>
+          </div>
+        </article>
+
+        <div class="msg bot" data-after="c1" hidden>
+          <span class="botAv"><svg><use href="#i-spark"/></svg></span>
+          <div class="botBody">
+            <div class="who"><b>Gemini</b><span data-at-short></span></div>
+            <p>Audit Q1 2026: 42 Buchungen geprüft, 39 unauffällig. Drei Punkte solltest du dir ansehen:</p>
+            <ol>
+              <li class="finding"><b><span class="ref" data-ref="DOC_2026_0042">DOC_2026_0042</span> · <span class="ref" data-ref="VENDOR_0019">VENDOR_0019</span></b><br>Erlös 4.812,40 € ohne Steuerschlüssel gebucht – Regel R-014 (Auslandsumsatz ohne USt-Kennzeichen) schlägt an.</li>
+              <li class="finding"><b><span class="ref" data-ref="DOC_2026_0017">DOC_2026_0017</span> · <span class="ref" data-ref="VENDOR_0007">VENDOR_0007</span></b><br>Möglicher Doppelbeleg: gleicher Betrag (49,00 €) zwei Tage nach <span class="ref" data-ref="DOC_2026_0016">DOC_2026_0016</span>.</li>
+              <li class="finding"><b><span class="ref" data-ref="DOC_2026_0031">DOC_2026_0031</span> · <span class="ref" data-ref="PERSON_0003">PERSON_0003</span></b><br>Privatentnahme 600,00 € ohne verknüpfte Gegenbuchung aus core.finance.</li>
+            </ol>
+            <div class="localNote" id="localNote" hidden><svg><use href="#i-unlock"/></svg>Lokal aufgelöst – diese Namen wurden nicht an Gemini gesendet.</div>
+          </div>
+        </div>
+
+        <!-- ───────── Turn 2 · read one mail, then send a reply ───────── -->
+        <div class="msg user">Schau in die letzte Mail von Unity wegen Auszahlung und schreib eine höfliche Rückfrage.</div>
+
+        <div class="msg bot">
+          <span class="botAv"><svg><use href="#i-spark"/></svg></span>
+          <div class="botBody">
+            <div class="who"><b>Gemini</b><span>14:36</span></div>
+            <div class="trace"><svg><use href="#i-search"/></svg><code>mail.search</code><span>auto_metadata · 3 Treffer · nur Betreff, Absender, Datum</span></div>
+            <div class="pastConsent"><svg><use href="#i-check"/></svg><span class="grow">E-Mail #48192 <b>„Unity Payout Statement“</b> gelesen · Klartext, 1 Nachricht</span><span>freigegeben 14:37</span></div>
+            <p>In der Abrechnung für März fehlt die Aufschlüsselung der einbehaltenen Beträge. Hier ist mein Entwurf – du kannst vor dem Senden alles ändern.</p>
+          </div>
+        </div>
+
+        <article class="consent" data-consent="c2" data-ttl="438" data-state="pending" aria-labelledby="c2-title">
+          <div class="cBody">
+            <h3 class="cTitle" id="c2-title"><span class="prov">Gemini</span> möchte diese E-Mail über <span data-echo="from">business@domain.de</span> senden</h3>
+            <div class="badges">
+              <span class="chip module"><svg><use href="#i-mail"/></svg>core.mail</span>
+              <span class="chip tone-warning"><svg><use href="#i-warn"/></svg>Klartext · Schreibzugriff</span>
+            </div>
+            <div class="draft">
+              <label class="fRow"><span>Von</span>
+                <select data-field="from"><option>business@domain.de</option><option>jonas@domain.de</option></select></label>
+              <label class="fRow"><span>An</span><input data-field="to" value="payouts@unity.example" spellcheck="false" autocomplete="off"></label>
+              <label class="fRow"><span>Betreff</span><input class="strong" data-field="subject" value="Re: Unity Payout Statement – question about the March payout"></label>
+              <label><span class="sr">Nachrichtentext</span><textarea data-field="body" rows="9">Hello Unity Publisher Support,
+
+thank you for the payout statement for March 2026. It lists a payout of EUR 4,812.40, but I could not find the breakdown of the amounts withheld.
+
+Could you please send me the detailed breakdown for this payout, or let me know where I can download it?
+
+Thank you and best regards
+Jonas Weber</textarea></label>
+            </div>
+            <div class="draftBar" data-when="pending"><svg><use href="#i-pencil"/></svg><span class="grow" data-dirty-note>Alle Felder sind direkt bearbeitbar.</span><button class="link" data-revert hidden><svg><use href="#i-undo"/></svg>Entwurf zurücksetzen</button></div>
+            <details class="inspect">
+              <summary><svg class="chev"><use href="#i-right"/></svg>Exakte Daten prüfen (Entwurf)<span class="size" data-size></span></summary>
+              <pre data-json tabindex="0" aria-label="Exakte Nutzdaten als JSON"></pre>
+            </details>
+            <div class="digest"><svg><use href="#i-lock"/></svg>SHA-256 <code data-digest>…</code><button data-copy title="Vollständige Prüfsumme kopieren"><svg><use href="#i-copy"/></svg>kopieren</button></div>
+
+            <div data-when="approved">
+              <div class="outcome" tabindex="-1">
+                <svg><use href="#i-check"/></svg>
+                <div class="grow"><b>Gesendet · <span data-at></span></b><small>über <span data-echo="from">business@domain.de</span> an <span data-echo="to">payouts@unity.example</span> · <span data-edit-log>unverändert gesendet</span></small></div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <div class="msg bot" data-after="c2" hidden>
+          <span class="botAv"><svg><use href="#i-spark"/></svg></span>
+          <div class="botBody">
+            <div class="who"><b>Gemini</b><span data-at-short></span></div>
+            <p>Die Rückfrage ist raus. Eine Antwort landet in deinem Business-Postfach – um sie zu lesen, frage ich dich wieder einzeln.</p>
+          </div>
+        </div>
+
+        <!-- ───────── Turn 3 · calendar write ───────── -->
+        <div class="msg user">Trag die Frist für die UStVA in meinen Kalender ein.</div>
+
+        <div class="msg bot">
+          <span class="botAv"><svg><use href="#i-spark"/></svg></span>
+          <div class="botBody">
+            <div class="who"><b>Gemini</b><span>14:39</span></div>
+            <p>Ohne Dauerfristverlängerung ist die Voranmeldung für Q1 2026 am Freitag, 10. April 2026 fällig. Ich lege dafür einen ganztägigen Termin mit Erinnerung an.</p>
+          </div>
+        </div>
+
+        <article class="consent" data-consent="c3" data-ttl="535" data-state="pending" aria-labelledby="c3-title">
+          <div class="cBody">
+            <h3 class="cTitle" id="c3-title"><span class="prov">Gemini</span> möchte einen Termin im Kalender „<span data-echo="calendar">Business</span>“ anlegen</h3>
+            <div class="badges">
+              <span class="chip module"><svg><use href="#i-cal"/></svg>core.calendar</span>
+              <span class="chip tone-warning"><svg><use href="#i-warn"/></svg>Klartext · Schreibzugriff</span>
+            </div>
+            <div class="event">
+              <div class="dateTile" aria-hidden="true"><span class="m" data-tile="m">Apr</span><span class="d" data-tile="d">10</span><span class="w" data-tile="w">Fr.</span></div>
+              <div class="draft">
+                <label class="fRow"><span>Titel</span><input class="strong" data-field="title" value="UStVA Q1 2026 – Abgabefrist"></label>
+                <div class="fRow"><span>Wann</span>
+                  <div class="timeRow">
+                    <input type="date" data-field="date" value="2026-04-10" aria-label="Datum">
+                    <input type="time" data-field="start" value="09:00" aria-label="Beginn" hidden>
+                    <input type="time" data-field="end" value="09:30" aria-label="Ende" hidden>
+                    <label class="checkInline"><input type="checkbox" data-field="all_day" checked>ganztägig</label>
+                  </div>
+                </div>
+                <label class="fRow"><span>Kalender</span>
+                  <select data-field="calendar"><option>Business</option><option>Privat</option></select></label>
+                <label><span class="sr">Notizen</span><textarea data-field="notes" rows="3">Umsatzsteuer-Voranmeldung Q1 2026 über ELSTER übermitteln. Zahlung am selben Tag fällig.
+Erinnerung: 3 Tage vorher.</textarea></label>
+              </div>
+            </div>
+            <div class="draftBar" data-when="pending"><svg><use href="#i-pencil"/></svg><span class="grow" data-dirty-note>Alle Felder sind direkt bearbeitbar.</span><button class="link" data-revert hidden><svg><use href="#i-undo"/></svg>Entwurf zurücksetzen</button></div>
+            <details class="inspect">
+              <summary><svg class="chev"><use href="#i-right"/></svg>Exakte Daten prüfen (Entwurf)<span class="size" data-size></span></summary>
+              <pre data-json tabindex="0" aria-label="Exakte Nutzdaten als JSON"></pre>
+            </details>
+            <div class="digest"><svg><use href="#i-lock"/></svg>SHA-256 <code data-digest>…</code><button data-copy title="Vollständige Prüfsumme kopieren"><svg><use href="#i-copy"/></svg>kopieren</button></div>
+
+            <div data-when="approved">
+              <div class="outcome" tabindex="-1">
+                <svg><use href="#i-check"/></svg>
+                <div class="grow"><b>Termin erstellt · <span data-at></span></b><small><span data-echo="when">Fr., 10.04.2026 · ganztägig</span> · Kalender <span data-echo="calendar">Business</span> · <span data-edit-log>unverändert übernommen</span></small></div>
+                <a class="link" href="#calendar" data-noop>Öffnen<svg><use href="#i-ext"/></svg></a>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <div class="msg bot" data-after="c3" hidden>
+          <span class="botAv"><svg><use href="#i-spark"/></svg></span>
+          <div class="botBody">
+            <div class="who"><b>Gemini</b><span data-at-short></span></div>
+            <p>Eingetragen. Du bekommst drei Tage vorher eine Erinnerung.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Blank / not-loaded conversation -->
+      <div class="blank" id="blank" hidden>
+        <span class="botAv"><svg><use href="#i-spark"/></svg></span>
+        <h2 id="blankTitle">Neue Unterhaltung</h2>
+        <p id="blankText">Der Assistent liest und schreibt in deinen Modulen erst, nachdem du jede Anfrage einzeln durch Halten freigegeben hast.</p>
+        <div class="suggest" id="suggest">
+          <button data-back><svg><use href="#i-ledger"/></svg>Audit für meine Buchführung Q1 2026</button>
+          <button data-back><svg><use href="#i-mail"/></svg>Rückfrage zur letzten Unity-Abrechnung</button>
+          <button data-back><svg><use href="#i-cal"/></svg>UStVA-Frist in den Kalender eintragen</button>
+        </div>
+        <button class="act-secondary" id="blankBack" data-back hidden><svg><use href="#i-undo"/></svg>Zurück zu „Buchführung Q1 2026“</button>
+      </div>
+
+      <form class="composer" id="composer">
+        <div class="well">
+          <label class="sr" for="prompt">Nachricht</label>
+          <textarea id="prompt" rows="1" placeholder="Nachricht an Gemini …"></textarea>
+          <button class="act-primary send" type="submit" title="Senden"><svg><use href="#i-up"/></svg><span class="sr">Senden</span></button>
+        </div>
+        <div class="privacy"><svg><use href="#i-shield"/></svg><span>Cloud-Modell · Moduldaten erst nach Halten-Freigabe</span><span class="keys"><kbd>Enter</kbd> senden</span></div>
+      </form>
+      <div class="sr" id="live" aria-live="polite"></div>
+    </section>
+
+<!-- STAGE-CLOSE-BEGIN -->
+  </aside>
+</div>
+</div>
+<!-- STAGE-CLOSE-END -->
+
+<script>
+(function () {
+  'use strict';
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const root = document.documentElement;
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const use = (id) => '<svg><use href="#' + id + '"/></svg>';
+
+  /* ------------------------------------------------------------------------
+     Skins — colours copied 1:1 from skins/<id>/skin.yaml, applied with the
+     same rules as web/src/skin.ts (ink(), controlBorder(), action tokens).
+     ------------------------------------------------------------------------ */
+  const SKINS = {
+    'forest-dusk': {
+      layout: { nav: 'top-bar', mobileNav: 'bottom-bar', shellWidth: 'contained', density: 'balanced', railWidth: 'standard', sheet: 'centered-modal' },
+      radius: 'rounded',
+      actions: { primary: 'solid', secondary: 'outline', ghost: 'ghost', positive: 'tinted' },
+      schemes: {
+        dark: {
+          surfaces: { base: '#0c1316', bar: '#101a1e', panel: '#162125', raised: '#1b292e', hover: '#213338', selected: '#20372f' },
+          borders: { default: '#384b50', strong: '#637d7d' },
+          text: { strong: '#ffffff', default: '#eef3f1', muted: '#a5b7b1' },
+          roles: { accent: '#55d39a', positive: '#55d39a', warning: '#f5c469', danger: '#ff8c8c', info: '#7ec8ff', ai: '#c7a6ff' },
+          palette: ['#7ec8ff', '#c7a6ff', '#ffb38a', '#55d39a', '#ff8fb1', '#63e0d8', '#f5c469'],
+        },
+        light: {
+          surfaces: { base: '#eef2ed', bar: '#f7f9f6', panel: '#ffffff', raised: '#f2f5f1', hover: '#e6ede7', selected: '#d9ede1' },
+          borders: { default: '#c3d0c8', strong: '#7c9488' },
+          text: { strong: '#0d241e', default: '#1a352e', muted: '#425c54' },
+          roles: { accent: '#0d6b4f', positive: '#0d6b4f', warning: '#8c5206', danger: '#a62b2b', info: '#165c96', ai: '#593b9c' },
+          palette: ['#165c96', '#593b9c', '#9e4816', '#0d6b4f', '#9c2855', '#0c6770', '#8c5206'],
+        },
+      },
+    },
+    'classic-split': {
+      layout: { nav: 'left-sidebar', mobileNav: 'bottom-bar', shellWidth: 'full-bleed', density: 'compact', railWidth: 'narrow', sheet: 'docked-corner' },
+      radius: 'subtle',
+      actions: { primary: 'solid', secondary: 'outline', ghost: 'ghost', positive: 'solid' },
+      schemes: {
+        dark: {
+          surfaces: { base: '#0b0e12', bar: '#11151b', panel: '#161b22', raised: '#1d242e', hover: '#252e3a', selected: '#262119' },
+          borders: { default: '#303946', strong: '#59687c' },
+          text: { strong: '#ffffff', default: '#e9ecf0', muted: '#9ca7b8' },
+          roles: { accent: '#ff9a55', positive: '#47d694', warning: '#f2c94c', danger: '#ff7b82', info: '#6db3ff', ai: '#b79cff' },
+          palette: ['#6db3ff', '#b79cff', '#ff9a55', '#47d694', '#ff7b82', '#5cd6d6', '#f2c94c'],
+        },
+        /* skin.yaml has no `light` scheme: applySkin falls back to dark, like the runtime. */
+      },
+    },
+  };
+  const HUES = ['blue', 'purple', 'peach', 'green', 'rose', 'cyan', 'gold'];
+
+  function luminance(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  const ink = (hex) => (luminance(hex) > 0.179 ? '#000000' : '#ffffff');
+  function controlBorder(strong, fallback, surfaces) {
+    const border = luminance(strong) + 0.05;
+    return surfaces.every((s) => {
+      const bg = luminance(s) + 0.05;
+      return Math.max(border, bg) / Math.min(border, bg) >= 3;
+    }) ? strong : fallback;
+  }
+  function applySkin(id, requested) {
+    const skin = SKINS[id];
+    const scheme = skin.schemes[requested] ? requested : 'dark';
+    const { surfaces, borders, text, roles, palette } = skin.schemes[scheme];
+    const l = skin.layout;
+    Object.assign(root.dataset, { skin: id, scheme, nav: l.nav, mobileNav: l.mobileNav, shellWidth: l.shellWidth, density: l.density, railWidth: l.railWidth, sheet: l.sheet, radius: skin.radius });
+    root.classList.toggle('light', scheme === 'light');
+    const set = (k, v) => root.style.setProperty('--' + k, v);
+    for (const k of Object.keys(surfaces)) set('surface-' + k, surfaces[k]);
+    set('border', borders.default);
+    set('border-strong', controlBorder(borders.strong, text.muted, Object.values(surfaces)));
+    set('text', text.default); set('text-strong', text.strong); set('text-muted', text.muted);
+    for (const k of Object.keys(roles)) set(k, roles[k]);
+    HUES.forEach((name, i) => set('hue-' + name, palette[i % palette.length]));
+    set('on-accent', ink(roles.accent));
+    for (const intent of ['primary', 'secondary', 'ghost']) {
+      const tone = intent === 'primary' ? roles.accent : text.default;
+      const style = skin.actions[intent];
+      set('act-' + intent + '-bg', style === 'solid' ? tone : 'transparent');
+      set('act-' + intent + '-fg', style === 'solid' ? ink(tone) : tone);
+      set('act-' + intent + '-border', style === 'outline' ? 'var(--border-strong)' : 'transparent');
+    }
+    return scheme;
+  }
+
+  const hash = new URLSearchParams(location.hash.slice(1));
+  let skinId = SKINS[hash.get('skin')] ? hash.get('skin') : 'forest-dusk';
+  let wanted = hash.get('scheme') === 'light' ? 'light' : 'dark';
+  function syncSkin() {
+    const scheme = applySkin(skinId, wanted);
+    const hasLight = !!SKINS[skinId].schemes.light;
+    $$('[data-skin-btn]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.skinBtn === skinId)));
+    $$('[data-scheme-btn]').forEach((b) => {
+      b.setAttribute('aria-checked', String(b.dataset.schemeBtn === scheme));
+      if (b.dataset.schemeBtn === 'light') b.setAttribute('aria-disabled', String(!hasLight));
+    });
+    $('#schemeNote').hidden = hasLight;
+    try { history.replaceState(null, '', '#skin=' + skinId + '&scheme=' + wanted); } catch (e) { /* file:// sandboxes */ }
+    document.dispatchEvent(new Event('homecore:skin'));
+  }
+  $$('[data-skin-btn]').forEach((b) => b.addEventListener('click', () => { skinId = b.dataset.skinBtn; syncSkin(); }));
+  $$('[data-scheme-btn]').forEach((b) => b.addEventListener('click', () => {
+    if (b.getAttribute('aria-disabled') === 'true') return;
+    wanted = b.dataset.schemeBtn; syncSkin();
+  }));
+  syncSkin();
+  $('#resetDemo').addEventListener('click', () => location.reload());
+
+  /* ------------------------------------------------------------------------
+     Small helpers
+     ------------------------------------------------------------------------ */
+  const live = $('#live');
+  const say = (t) => { live.textContent = ''; setTimeout(() => { live.textContent = t; }, 30); };
+  const chat = $('#chat');
+  let toastTimer;
+  function toast(text) {
+    $$('.toast', chat).forEach((t) => t.remove());
+    const t = document.createElement('div');
+    t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = text;
+    chat.appendChild(t);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), 2600);
+  }
+  /* The mock conversation happens at 14:42; the clock runs on from there. */
+  const t0 = Date.now();
+  const mockNow = () => new Date(2026, 3, 2, 14, 42, 0).getTime() + (Date.now() - t0);
+  const hms = (d, sec) => new Date(d).toLocaleTimeString('de-DE', sec ? {} : { hour: '2-digit', minute: '2-digit' });
+  const mmss = (ms) => { const s = Math.ceil(ms / 1000); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+
+  async function sha256(str) {
+    try {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+      return Array.from(new Uint8Array(buf), (x) => x.toString(16).padStart(2, '0')).join('');
+    } catch (e) {
+      /* Insecure context: a non-cryptographic stand-in so the mockup still shows a digest. The real hash is computed by Core. */
+      let out = '';
+      for (let seed = 0; seed < 8; seed++) {
+        let h = 0x811c9dc5 ^ (seed * 0x9e3779b1);
+        for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+        out += (h >>> 0).toString(16).padStart(8, '0');
+      }
+      return out;
+    }
+  }
+  function highlight(json) {
+    return esc(json).replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?\b)/g, (m, str, colon, lit, num) => {
+      if (str && colon) return '<span class="jk">' + str + '</span>' + colon;
+      if (str) return /^"(VENDOR|PERSON|CUSTOMER|DOC)_[0-9_]+"$/.test(str) ? '<span class="jr">' + str + '</span>' : str;
+      if (lit) return '<span class="jl">' + lit + '</span>';
+      return '<span class="jn">' + num + '</span>';
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     Hold-to-approve button: 800 ms, pointer or Space/Enter. The fill is only
+     feedback — the real gate is the server check of consent id + payload hash.
+     ------------------------------------------------------------------------ */
+  const HOLD_MS = 800;
+  function holdButton(text, onDone, onShort) {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'hold';
+    btn.setAttribute('aria-label', text + ': ' + HOLD_MS + ' Millisekunden gedrückt halten');
+    const ring = '<svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="track" cx="10" cy="10" r="7.5"/><circle class="arc" cx="10" cy="10" r="7.5" pathLength="1"/><circle class="core" cx="10" cy="10" r="2.6"/></svg>';
+    btn.innerHTML = '<span class="holdLabel">' + ring + '<span data-t>' + esc(text) + '</span></span><span class="holdFill" aria-hidden="true"></span><span class="holdLabel over" aria-hidden="true">' + ring + '<span data-t>' + esc(text) + '</span></span>';
+    let start = 0, raf = 0, timer = 0, active = false, done = false;
+    const set = (p) => btn.style.setProperty('--p', Math.min(1, Math.max(0, p)).toFixed(4));
+    const label = (t) => $$('[data-t]', btn).forEach((n) => { n.textContent = t; });
+    /* The fill is painted per frame, but completion is a timer: a throttled or skipped frame must not change how long the hold takes. */
+    function frame() {
+      if (!active) return;
+      set((performance.now() - start) / HOLD_MS);
+      raf = requestAnimationFrame(frame);
+    }
+    function complete() {
+      if (!active) return;
+      done = true; active = false; cancelAnimationFrame(raf); delete btn.dataset.holding; set(1);
+      onDone();
+    }
+    function begin() {
+      if (active || done || btn.disabled) return;
+      active = true; start = performance.now(); btn.dataset.holding = '';
+      timer = setTimeout(complete, HOLD_MS);
+      raf = requestAnimationFrame(frame);
+    }
+    function release() {
+      if (!active || done) return;
+      active = false; clearTimeout(timer); cancelAnimationFrame(raf); delete btn.dataset.holding;
+      const from = parseFloat(btn.style.getPropertyValue('--p')) || 0, s = performance.now();
+      const back = () => { if (active || done) return; const k = Math.min(1, Math.max(0, (performance.now() - s) / 180)); set(from * (1 - k) * (1 - k)); if (k < 1) requestAnimationFrame(back); };
+      requestAnimationFrame(back);
+      onShort();
+    }
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      try { btn.setPointerCapture(e.pointerId); } catch (err) { /* older WebViews */ }
+      begin();
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!active) return;
+      const r = btn.getBoundingClientRect();
+      if (e.clientX < r.left - 12 || e.clientX > r.right + 12 || e.clientY < r.top - 12 || e.clientY > r.bottom + 12) release();
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture', 'blur'].forEach((ev) => btn.addEventListener(ev, release));
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      e.preventDefault();
+      if (!e.repeat) begin();
+    });
+    btn.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); release(); } });
+    btn.addEventListener('click', (e) => e.preventDefault());
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    return {
+      el: btn, label,
+      busy(t) { btn.disabled = true; btn.dataset.busy = ''; set(1); label(t); },
+      reset() { done = false; active = false; btn.disabled = false; delete btn.dataset.busy; delete btn.dataset.holding; set(0); label(text); },
+    };
+  }
+
+  /* ------------------------------------------------------------------------
+     Consent cards
+     ------------------------------------------------------------------------ */
+  const BUNDLE = {
+    tool: 'accounting.get_audit_bundle',
+    args: { period: { from: '2026-01-01', to: '2026-03-31' } },
+    redaction: { mode: 'reference', clear_names: 0, ibans: 0, redaction_map_ref: 'rmap_7c1e09' },
+    bookings_total: 42,
+    bookings: [
+      { doc: 'DOC_2026_0042', date: '2026-03-17', party: 'VENDOR_0019', account: '8400', amount_cents: 481240, currency: 'EUR', tax_key: null, flags: ['R-014'] },
+      { doc: 'DOC_2026_0041', date: '2026-03-12', party: 'VENDOR_0007', account: '4930', amount_cents: -4900, currency: 'EUR', tax_key: 'VSt19', flags: [] },
+      { doc: 'DOC_2026_0031', date: '2026-02-20', party: 'PERSON_0003', account: '1800', amount_cents: -60000, currency: 'EUR', tax_key: null, flags: ['R-021'] },
+    ],
+  };
+  /* Stays in the browser / core.accounting. Never part of anything sent to the provider. */
+  const REFMAP = {
+    VENDOR_0019: 'Unity Technologies', VENDOR_0007: 'Hetzner Online GmbH', PERSON_0003: 'Jonas Weber (privat)',
+    DOC_2026_0042: 'Beleg 2026-0042', DOC_2026_0017: 'Beleg 2026-0017', DOC_2026_0016: 'Beleg 2026-0016', DOC_2026_0031: 'Beleg 2026-0031',
+  };
+  const field = (card, name) => $('[data-field="' + name + '"]', card);
+  const KINDS = {
+    c1: {
+      icon: 'i-ledger', verb: 'Halten zum Freigeben', done: 'Freigegeben', cancelled: 'Es wurden keine Buchführungsdaten gelesen.',
+      args: () => BUNDLE,
+      json: (o) => highlight(JSON.stringify(o, null, 2)).replace(/\n  \]/, ',\n    <span class="jc">// … 39 weitere Buchungen, gleiche Struktur – alle im Hash enthalten</span>\n  ]'),
+      size: () => '6,1 kB',
+    },
+    c2: {
+      icon: 'i-mail', verb: 'Halten zum Senden', done: 'Gesendet', cancelled: 'Die E-Mail wurde nicht gesendet.',
+      note: 'Kein „Merken“ bei Schreibzugriffen – jede Sendung wird einzeln freigegeben.',
+      args: (c) => ({ tool: 'mail.send', args: { from: field(c, 'from').value, to: [field(c, 'to').value.trim()], subject: field(c, 'subject').value, body: field(c, 'body').value } }),
+    },
+    c3: {
+      icon: 'i-cal', verb: 'Halten zum Erstellen', done: 'Termin erstellt', cancelled: 'Es wurde kein Termin angelegt.',
+      note: 'Kein „Merken“ bei Schreibzugriffen – jeder Termin wird einzeln freigegeben.',
+      args: (c) => {
+        const allDay = field(c, 'all_day').checked, d = field(c, 'date').value;
+        return { tool: 'calendar.create_event', args: { calendar: field(c, 'calendar').value, title: field(c, 'title').value, all_day: allDay,
+          start: allDay ? d : d + 'T' + field(c, 'start').value, end: allDay ? d : d + 'T' + field(c, 'end').value, reminder_minutes: 4320, notes: field(c, 'notes').value } };
+      },
+    },
+  };
+  const TTL_MS = 600000;
+  const cards = [];
+  let resolved = false;
+
+  function Card(el) {
+    const kind = KINDS[el.dataset.consent];
+    const body = $('.cBody', el);
+    const self = { el, state: 'pending', expires: Date.now() + Number(el.dataset.ttl) * 1000, digest: '', dirty: false };
+
+    el.insertAdjacentHTML('afterbegin',
+      '<div class="ttl" aria-hidden="true"><i></i></div>' +
+      '<div class="cHead"><span class="ico">' + use(kind.icon) + '</span>' +
+      '<span class="label grow" data-label>Freigabe erforderlich</span>' +
+      '<span class="chip tone-neutral timer" title="Die Anfrage verfällt nach 10 Minuten">' + use('i-clock') + '<span class="sr">Läuft ab in </span><span data-clock></span></span></div>');
+    body.insertAdjacentHTML('beforeend',
+      '<div class="cActions" data-when="pending"><button type="button" class="act-secondary" data-cancel>Abbrechen</button></div>' +
+      '<div class="cHint" data-when="pending" id="' + el.dataset.consent + '-hint">' + HOLD_MS + ' ms gedrückt halten<span class="kbdHint"> · Tastatur: <kbd>Leertaste</kbd> oder <kbd>Enter</kbd> halten</span>' + (kind.note ? '<br>' + kind.note : '') + '</div>' +
+      '<div class="outcome" data-when="cancelled" tabindex="-1">' + use('i-x') + '<div class="grow"><b>Abgebrochen</b><small>' + kind.cancelled + '</small></div><button type="button" class="act-ghost sm" data-restore>' + use('i-undo') + 'Wiederherstellen</button></div>' +
+      '<div class="outcome" data-when="expired" tabindex="-1">' + use('i-clock') + '<div class="grow"><b>Abgelaufen</b><small>Die Anfrage war 10 Minuten gültig. ' + kind.cancelled + '</small></div><button type="button" class="act-secondary sm" data-renew>Erneut anfragen</button></div>');
+
+    const clock = $('[data-clock]', el), timer = $('.timer', el), label = $('[data-label]', el), hint = $('.cHint', el);
+    const inputs = $$('[data-field]', el);
+    const initial = inputs.map((i) => (i.type === 'checkbox' ? i.checked : i.value));
+    let nudgeTimer;
+
+    const hold = holdButton(kind.verb, approve, () => {
+      hint.classList.remove('nudge'); void hint.offsetWidth; hint.classList.add('nudge');
+      clearTimeout(nudgeTimer); nudgeTimer = setTimeout(() => hint.classList.remove('nudge'), 1400);
+      say('Nicht lange genug gehalten. ' + HOLD_MS + ' Millisekunden gedrückt halten.');
+    });
+    hold.el.setAttribute('aria-describedby', el.dataset.consent + '-hint');
+    $('.cActions', el).appendChild(hold.el);
+
+    function setState(s) {
+      self.state = s; el.dataset.state = s;
+      label.textContent = { pending: 'Freigabe erforderlich', verifying: 'Server prüft …', approved: kind.done, cancelled: 'Abgebrochen', expired: 'Abgelaufen' }[s];
+      timer.hidden = s !== 'pending' && s !== 'verifying';
+      inputs.forEach((i) => { i.disabled = s !== 'pending'; });
+      updatePending();
+    }
+    async function refresh(flash) {
+      const args = kind.args(el);
+      const json = JSON.stringify(args, null, 2);
+      $('[data-json]', el).innerHTML = kind.json ? kind.json(args) : highlight(json);
+      $('[data-size]', el).textContent = kind.size ? kind.size() : new TextEncoder().encode(json).length + ' Bytes';
+      const full = await sha256(JSON.stringify(args));
+      self.digest = full;
+      const code = $('[data-digest]', el);
+      code.textContent = full.slice(0, 8) + '…' + full.slice(-8);
+      code.title = full;
+      if (flash) { code.classList.add('flash'); setTimeout(() => code.classList.remove('flash'), 700); }
+      $$('[data-echo]', el).forEach((n) => {
+        const k = n.dataset.echo;
+        if (k === 'when') {
+          const a = args.args, d = new Date(field(el, 'date').value + 'T12:00:00');
+          n.textContent = (isNaN(d) ? '–' : d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })) + (a.all_day ? ' · ganztägig' : ' · ' + field(el, 'start').value + '–' + field(el, 'end').value);
+        } else if (field(el, k)) n.textContent = field(el, k).value;
+      });
+      const dateEl = field(el, 'date');
+      if (dateEl) {
+        const d = new Date(dateEl.value + 'T12:00:00');
+        if (!isNaN(d)) {
+          $('[data-tile="m"]', el).textContent = d.toLocaleDateString('de-DE', { month: 'short' }).replace('.', '');
+          $('[data-tile="d"]', el).textContent = d.getDate();
+          $('[data-tile="w"]', el).textContent = d.toLocaleDateString('de-DE', { weekday: 'short' });
+        }
+        const allDay = field(el, 'all_day').checked;
+        field(el, 'start').hidden = allDay; field(el, 'end').hidden = allDay;
+      }
+    }
+    function markDirty() {
+      self.dirty = inputs.some((i, n) => (i.type === 'checkbox' ? i.checked : i.value) !== initial[n]);
+      const note = $('[data-dirty-note]', el), revert = $('[data-revert]', el);
+      if (note) note.textContent = self.dirty ? 'Bearbeitet – der Server hasht und protokolliert deine Fassung.' : 'Alle Felder sind direkt bearbeitbar.';
+      if (revert) revert.hidden = !self.dirty;
+      const log = $('[data-edit-log]', el);
+      if (log) log.textContent = self.dirty ? 'von dir bearbeitet, Änderung protokolliert' : (el.dataset.consent === 'c2' ? 'unverändert gesendet' : 'unverändert übernommen');
+    }
+    /* Drafts show their whole text: the user approves what they can see. */
+    const areas = $$('textarea[data-field]', el);
+    const fit = () => areas.forEach((t) => { t.style.height = 'auto'; t.style.height = Math.min(420, t.scrollHeight) + 'px'; });
+    areas.forEach((t) => t.addEventListener('input', fit));
+    document.addEventListener('homecore:skin', fit);
+    fit();
+    let debounce;
+    inputs.forEach((i) => i.addEventListener('input', () => { markDirty(); clearTimeout(debounce); debounce = setTimeout(() => refresh(true), 220); }));
+    const revertBtn = $('[data-revert]', el);
+    if (revertBtn) revertBtn.addEventListener('click', () => {
+      inputs.forEach((i, n) => { if (i.type === 'checkbox') i.checked = initial[n]; else i.value = initial[n]; });
+      markDirty(); refresh(true); fit();
+    });
+
+    function approve() {
+      if (self.state !== 'pending') return;
+      /* POST /api/assistant/consents/{id}/approve { payload_sha256, edited_args } */
+      hold.busy('Server prüft Prüfsumme …');
+      setState('verifying');
+      say('Gehalten. Der Server prüft die Freigabe.');
+      setTimeout(() => {
+        const at = mockNow();
+        $$('[data-at]', el).forEach((n) => { n.textContent = hms(at, true); });
+        setState('approved');
+        say(kind.done + '.');
+        const out = $('[data-when="approved"] .outcome', el);
+        out.focus({ preventScroll: true });
+        reveal(el.dataset.consent, at);
+      }, 720);
+    }
+    $('[data-cancel]', el).addEventListener('click', () => { setState('cancelled'); say('Abgebrochen. ' + kind.cancelled); $('[data-when="cancelled"]', el).focus({ preventScroll: true }); });
+    $('[data-restore]', el).addEventListener('click', () => { hold.reset(); setState(self.expires > Date.now() ? 'pending' : 'expired'); });
+    $('[data-renew]', el).addEventListener('click', () => { self.expires = Date.now() + TTL_MS; hold.reset(); setState('pending'); tick(); refresh(true); toast('Neue Anfrage erstellt – 10 Minuten gültig.'); });
+    $('[data-copy]', el).addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(self.digest); toast('Prüfsumme kopiert.'); } catch (e) { toast(self.digest); }
+    });
+
+    self.tick = (now) => {
+      if (self.state !== 'pending') return;
+      const left = Math.max(0, self.expires - now);
+      el.style.setProperty('--left', (left / TTL_MS).toFixed(4));
+      clock.textContent = mmss(left);
+      timer.classList.toggle('urgent', left < 60000);
+      if (left <= 0) { hold.reset(); setState('expired'); say('Freigabe abgelaufen.'); }
+    };
+    self.setState = setState;
+    setState('pending'); markDirty(); refresh(false);
+    return self;
+  }
+
+  function tick() { const now = Date.now(); cards.forEach((c) => c.tick(now)); }
+  function updatePending() {
+    const n = cards.filter((c) => c.state === 'pending' || c.state === 'verifying').length;
+    const pill = $('#pendingPill');
+    pill.hidden = n === 0;
+    $('#pendingText').textContent = n === 1 ? '1 Freigabe offen' : n + ' Freigaben offen';
+    $$('[data-pending-badge]').forEach((b) => { b.hidden = n === 0; b.textContent = n; });
+  }
+  const stream = $('#stream');
+  function scrollTo(node) {
+    const top = node.getBoundingClientRect().top - stream.getBoundingClientRect().top + stream.scrollTop - 12;
+    stream.scrollTo({ top, behavior: 'smooth' });
+  }
+  $('#pendingPill').addEventListener('click', () => {
+    showConvo('main');
+    const next = cards.find((c) => c.state === 'pending');
+    if (next) { scrollTo(next.el); $('.hold', next.el).focus({ preventScroll: true }); }
+  });
+  $('#simExpire').addEventListener('click', () => {
+    const next = cards.find((c) => c.state === 'pending');
+    if (!next) return toast('Keine offene Freigabe mehr.');
+    next.expires = Date.now() + 6000; scrollTo(next.el); tick();
+  });
+
+  /* Follow-up assistant turn after an approved tool call */
+  function reveal(id, at) {
+    const msg = $('[data-after="' + id + '"]');
+    if (!msg || !msg.hidden) return;
+    const body = $('.botBody', msg);
+    const rest = Array.from(body.children).slice(1);
+    rest.forEach((n) => { n.dataset.hold = n.hidden ? '1' : ''; n.hidden = true; });
+    const dots = document.createElement('div');
+    dots.className = 'typing'; dots.innerHTML = '<i></i><i></i><i></i>';
+    body.appendChild(dots);
+    $('[data-at-short]', msg).textContent = hms(at, false);
+    msg.hidden = false;
+    setTimeout(() => {
+      dots.remove();
+      rest.forEach((n) => { n.hidden = n.dataset.hold === '1'; });
+      applyResolve();
+    }, 1100);
+  }
+
+  /* Local re-hydration: swap references for clear names in the rendered answer only. */
+  function applyResolve() {
+    $$('.msg [data-ref]').forEach((n) => {
+      const name = REFMAP[n.dataset.ref];
+      n.classList.toggle('resolved', resolved && !!name);
+      n.textContent = resolved && name ? name : n.dataset.ref;
+      if (resolved && name) n.title = 'Lokal aufgelöst aus ' + n.dataset.ref; else n.removeAttribute('title');
+    });
+    const note = $('#localNote');
+    if (note.closest('.msg').hidden === false && !$('.typing', note.parentNode)) note.hidden = !resolved;
+  }
+  const sw = $('#resolveSwitch');
+  sw.addEventListener('click', (e) => {
+    e.preventDefault();
+    resolved = !resolved;
+    sw.setAttribute('aria-checked', String(resolved));
+    applyResolve();
+    say(resolved ? 'Referenzen werden lokal als Klarnamen angezeigt.' : 'Referenzen werden wieder zensiert angezeigt.');
+  });
+  sw.closest('label').addEventListener('click', (e) => { if (e.target !== sw) { e.preventDefault(); sw.click(); } });
+
+  $$('.consent').forEach((el) => cards.push(Card(el)));
+  updatePending(); tick(); setInterval(tick, 250);
+  $$('[data-noop]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); toast('Öffnet den Termin in core.calendar.'); }));
+
+  /* ------------------------------------------------------------------------
+     Header: menus, provider, conversations, drawer / sheet toggle
+     ------------------------------------------------------------------------ */
+  function menu(btn, list) {
+    const items = () => $$('button', list);
+    const close = (focus) => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); if (focus) btn.focus(); };
+    btn.addEventListener('click', () => {
+      const open = list.hidden;
+      $$('.menu', chat).forEach((m) => { m.hidden = true; });
+      $$('[aria-haspopup]', chat).forEach((b) => b.setAttribute('aria-expanded', 'false'));
+      if (open) { list.hidden = false; btn.setAttribute('aria-expanded', 'true'); (items().find((i) => i.getAttribute('aria-checked') === 'true') || items()[0]).focus(); }
+    });
+    list.addEventListener('keydown', (e) => {
+      const all = items(), i = all.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.stopPropagation(); close(true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); all[(i + 1) % all.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
+    });
+    document.addEventListener('pointerdown', (e) => { if (!list.hidden && !list.contains(e.target) && !btn.contains(e.target)) close(false); });
+    return close;
+  }
+  const PROVIDERS = {
+    gemini: { name: 'Gemini', model: '4 Neon', full: 'Gemini 4 Neon' },
+    claude: { name: 'Claude', model: 'Fable 5.2', full: 'Claude Fable 5.2' },
+    openai: { name: 'OpenAI', model: 'GPT-6.3 Astra', full: 'GPT-6.3 Astra' },
+  };
+  const closeProv = menu($('#provBtn'), $('#provMenu'));
+  $$('[data-prov]').forEach((b) => b.addEventListener('click', () => {
+    const p = PROVIDERS[b.dataset.prov];
+    $$('[data-prov]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+    $('#provName').textContent = p.name; $('#provModel').textContent = p.model;
+    $('#prompt').placeholder = 'Nachricht an ' + p.name + ' …';
+    $$('.sysNote[data-switch]', stream).forEach((n) => n.remove());
+    if (b.dataset.prov !== 'gemini') {
+      const note = document.createElement('div');
+      note.className = 'sysNote'; note.dataset.switch = '';
+      note.textContent = 'Modell gewechselt: ' + p.full + ' – gilt ab der nächsten Nachricht. Offene Freigaben bleiben an Gemini gebunden.';
+      stream.appendChild(note); stream.scrollTo({ top: stream.scrollHeight, behavior: 'smooth' });
+    }
+    closeProv(true);
+  }));
+
+  const closeConvo = menu($('#convoBtn'), $('#convoMenu'));
+  function showConvo(which) {
+    const main = which === 'main';
+    stream.hidden = !main; $('#blank').hidden = main;
+    $$('#convoMenu [role="menuitemradio"]').forEach((x) => x.setAttribute('aria-checked', String(x.dataset.convo === which)));
+    $('#convoTitle').textContent = main ? 'Buchführung Q1 2026' : which === 'new' ? 'Neue Unterhaltung' : which;
+    if (!main) {
+      const fresh = which === 'new';
+      $('#blankTitle').textContent = fresh ? 'Neue Unterhaltung' : which;
+      $('#blankText').textContent = fresh
+        ? 'Der Assistent liest und schreibt in deinen Modulen erst, nachdem du jede Anfrage einzeln durch Halten freigegeben hast.'
+        : 'Dieser Verlauf ist im Mockup nicht ausgearbeitet.';
+      $('#suggest').hidden = !fresh; $('#blankBack').hidden = fresh;
+    }
+  }
+  $$('[data-convo]').forEach((b) => b.addEventListener('click', () => { showConvo(b.dataset.convo); closeConvo(true); }));
+  $$('[data-back]').forEach((b) => b.addEventListener('click', () => showConvo('main')));
+  $('#settingsLink').addEventListener('click', (e) => { e.preventDefault(); toast('→ Einstellungen › Assistent: Anbieter, API-Schlüssel, Freigaberegeln'); });
+
+  const stage = $('#shell');
+  $$('[data-chat-toggle]').forEach((b) => b.addEventListener('click', () => {
+    const open = stage.classList.toggle('chatOpen');
+    $$('[data-chat-toggle][aria-expanded]').forEach((t) => t.setAttribute('aria-expanded', String(open)));
+    $('#chatPanel').inert = !open;
+    if (open) $('#prompt').focus({ preventScroll: true });
+  }));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && stage.classList.contains('chatOpen') && chat.contains(document.activeElement) && !$('.hold[data-holding]')) {
+      const openMenu = $$('.menu', chat).find((m) => !m.hidden);
+      if (!openMenu) $('.chatHead [data-chat-toggle]').click();
+    }
+  });
+
+  /* ------------------------------------------------------------------------
+     Composer
+     ------------------------------------------------------------------------ */
+  const prompt = $('#prompt');
+  const grow = () => { prompt.style.height = 'auto'; prompt.style.height = Math.min(132, prompt.scrollHeight) + 'px'; };
+  prompt.addEventListener('input', grow);
+  prompt.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); } });
+  $('#composer').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = prompt.value.trim();
+    if (!text) return;
+    showConvo('main');
+    const mine = document.createElement('div');
+    mine.className = 'msg user'; mine.textContent = text;
+    const reply = document.createElement('div');
+    reply.className = 'msg bot';
+    reply.innerHTML = '<span class="botAv">' + use('i-spark') + '</span><div class="botBody"><div class="who"><b>' + esc($('#provName').textContent) + '</b><span>' + hms(mockNow(), false) + '</span></div><div class="typing"><i></i><i></i><i></i></div></div>';
+    stream.append(mine, reply);
+    prompt.value = ''; grow();
+    stream.scrollTo({ top: stream.scrollHeight, behavior: 'smooth' });
+    setTimeout(() => {
+      $('.typing', reply).outerHTML = '<p>Das ist ein Mockup – freie Antworten sind hier nicht angebunden. Die drei Freigabekarten oben sind voll bedienbar.</p>';
+      stream.scrollTo({ top: stream.scrollHeight, behavior: 'smooth' });
+    }, 900);
+  });
+})();
+</script>
+</body>
+</html>

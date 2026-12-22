@@ -110,6 +110,18 @@ func TestProxyBoundary(t *testing.T) {
 			t.Errorf("member POST %s: %d", path, w.Code)
 		}
 	}
+	for _, test := range []struct{ method, path string }{
+		{"PUT", "/api/assistant/settings"},
+		{"POST", "/m/" + id + "/assistant/execute/raw"},
+	} {
+		r := httptest.NewRequest(test.method, test.path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatalf("member %s %s: %d", test.method, test.path, w.Code)
+		}
+	}
 	old := m.Get(id)
 	rec, err := m.RegisterManifest(ctx, []byte(raw), "http://different", false)
 	if err != nil || rec.Status != "pending_approval" {
@@ -228,6 +240,8 @@ func TestServiceTokenExchange(t *testing.T) {
 	exchange("wrong", body, 401)
 	exchange(cfg.InternalSecret, strings.Replace(body, "core.mail", "core.calendar", 1), 403)
 	exchange(cfg.InternalSecret, body+strings.Repeat(" ", apiLimit), 400)
+	exchange(cfg.InternalSecret, `{"module_id":"core.llm-sorter","audience":"core.mail","scopes":["mail:read_body"]}`, 200)
+	exchange(cfg.InternalSecret, `{"module_id":"core.llm-sorter","audience":"core.mail","scopes":["*"]}`, 403)
 	tok := exchange(cfg.InternalSecret, body, 200)
 	claims, err := sdk.VerifyModuleTokenEd25519(pub, tok, "core.mail")
 	if err != nil || claims.ModuleID != "core.llm-sorter" || len(claims.API) != 1 || claims.API[0] != "mail:read_body" || claims.ExpiresAt-claims.IssuedAt != 600 || claims.Subject != "" || claims.Role != "" {

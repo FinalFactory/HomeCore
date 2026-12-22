@@ -71,6 +71,17 @@ func TestSkinAPIAndApprovals(t *testing.T) {
 		}
 		return w.Body.String()
 	}
+	call("DELETE", "/api/modules/core.accounting/container?purge_data=true", "", 409)
+	call("GET", "/api/assistant/settings", "", 200)
+	rawChat := call("POST", "/api/assistant/conversations", `{"title":"Test"}`, 200)
+	var chat struct{ ID string }
+	if err = json.Unmarshal([]byte(rawChat), &chat); err != nil || chat.ID == "" {
+		t.Fatal("missing chat", err)
+	}
+	chatPath := "/api/assistant/conversations/" + chat.ID
+	call("GET", chatPath, "", 200)
+	call("DELETE", chatPath, "", 200)
+	call("GET", chatPath, "", 404)
 	call("GET", "/api/skins", "", 200)
 	raw, err := os.ReadFile("../../../skins/forest-dusk/skin.yaml")
 	if err != nil {

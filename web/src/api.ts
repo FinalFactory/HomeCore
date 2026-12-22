@@ -245,7 +245,7 @@ export interface ApprovalItem {
 type PasskeyChallenge = { challenge_id: string; options: { publicKey: any } };
 type PasskeyFinish = { challenge_id: string; name: string; credential: Record<string, unknown> };
 
-async function req<T>(url: string, init?: RequestInit): Promise<T> {
+export async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },

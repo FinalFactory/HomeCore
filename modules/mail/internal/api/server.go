@@ -52,6 +52,7 @@ func (s *Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux.HandleFunc("DELETE /accounts/{id}", s.handleDeleteAccount)
 	mux.HandleFunc("POST /accounts/{id}/sync", s.handleTriggerSync)
 
+	mux.HandleFunc("POST /assistant/preview/read_message", s.previewMessage)
 	mux.HandleFunc("GET /messages", s.handleListMessages)
 	mux.HandleFunc("GET /messages/{id}", s.handleGetMessage)
 	mux.HandleFunc("GET /messages/{id}/attachments/{attID}", s.handleAttachment)
@@ -66,16 +67,9 @@ func (s *Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux.HandleFunc("DELETE /rules/{id}", s.handleDeleteRule)
 
 	mux.HandleFunc("GET /search", s.handleGlobalSearch)
-	return sdk.RequireModuleEd25519(keys, "core.mail", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A service token permits only the body lookup needed by the sorter.
-		if claims := sdk.ClaimsFromContext(r.Context()); claims != nil && claims.ModuleID != "core" {
-			_, pattern := mux.Handler(r)
-			if claims.ModuleID != "core.llm-sorter" || !claims.HasAPI("mail:read_body") || pattern != "GET /messages/{id}" {
-				writeErr(w, http.StatusForbidden, "insufficient permission")
-				return
-			}
-		}
-		mux.ServeHTTP(w, r)
+	return sdk.RequireModuleEd25519(keys, "core.mail", sdk.ServiceRoutes(mux, map[string]string{
+		"GET /accounts": "mail:read_list", "GET /messages": "mail:read_list", "GET /search": "mail:read_list",
+		"GET /messages/{id}": "mail:read_body", "GET /messages/{id}/attachments/{attID}": "mail:read_attachments", "POST /send": "mail:send",
 	}))
 }
 
@@ -268,7 +262,43 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"messages": out, "query": q})
 }
 
+// The preview is returned only to an authenticated Core user. The assistant
+// gets the same projection via its one-use read grant after approval.
+func (s *Server) previewMessage(w http.ResponseWriter, r *http.Request) {
+	var in sdk.ToolPreviewRequest
+	claims := sdk.ClaimsFromContext(r.Context())
+	if sdk.DecodeJSON(w, r, 1<<16, &in) != nil || in.ToolName != "mail.read_message" || claims.Subject == "" || claims.Subject != in.UserID {
+		writeErr(w, 400, "invalid preview request")
+		return
+	}
+	id, _ := in.Arguments["message_id"].(string)
+	s.assistantMessage(w, r, id, true)
+}
+
+func (s *Server) assistantMessage(w http.ResponseWriter, r *http.Request, id string, preview bool) {
+	var subject, body string
+	err := s.db.QueryRow(r.Context(), `SELECT subject,COALESCE(NULLIF(body_plain,''),body_html,'') FROM mail_messages WHERE id=$1`, id).Scan(&subject, &body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeErr(w, 404, "message not found")
+		return
+	}
+	if err != nil {
+		writeErr(w, 500, "mail unavailable")
+		return
+	}
+	result := map[string]string{"message_id": id, "body": body}
+	if preview {
+		writeJSON(w, 200, sdk.ToolPreviewResponse{SummaryText: "E-Mail „" + sdk.TruncateRunes(subject, 120) + "“ lesen", PrivacyMode: "plaintext", PrivacyBadge: "Klartext", PreviewPayload: result})
+		return
+	}
+	writeJSON(w, 200, result)
+}
+
 func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
+	if sdk.ClaimsFromContext(r.Context()).ModuleID == "core.assistant" {
+		s.assistantMessage(w, r, r.PathValue("id"), false)
+		return
+	}
 	id := r.PathValue("id")
 	var detail struct {
 		messageSummary

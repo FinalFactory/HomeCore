@@ -40,6 +40,8 @@ type Config struct {
 	DefaultOllamaURL   string
 	DefaultOllamaModel string
 	TailscaleAuthKey   string
+	FinanceURL         string
+	AccountingURL      string
 	MailURL            string
 	CalendarURL        string
 	LLMURL             string
@@ -49,12 +51,12 @@ type Config struct {
 
 func Load() Config {
 	cfg := Config{
-		ListenAddr:   envOr("HOMECORE_ADDR", ":8080"),
-		DatabaseURL:  envOr("DATABASE_URL", "postgres://homecore:homecore@localhost:5432/homecore?sslmode=disable"),
-		NATSHost:     envOr("HOMECORE_NATS_HOST", "0.0.0.0"),
-		NATSPort:     envIntOr("HOMECORE_NATS_PORT", 4222),
-		NATSDataDir:  envOr("HOMECORE_NATS_DIR", "./data/nats"),
-		WebDir:       envOr("HOMECORE_WEB_DIR", "../web/dist"),
+		ListenAddr:         envOr("HOMECORE_ADDR", ":8080"),
+		DatabaseURL:        envOr("DATABASE_URL", "postgres://homecore:homecore@localhost:5432/homecore?sslmode=disable"),
+		NATSHost:           envOr("HOMECORE_NATS_HOST", "0.0.0.0"),
+		NATSPort:           envIntOr("HOMECORE_NATS_PORT", 4222),
+		NATSDataDir:        envOr("HOMECORE_NATS_DIR", "./data/nats"),
+		WebDir:             envOr("HOMECORE_WEB_DIR", "../web/dist"),
 		ModulesDir:         envOr("HOMECORE_MODULES_DIR", "../modules"),
 		DockerSock:         envOr("HOMECORE_DOCKER_SOCK", "/var/run/docker.sock"),
 		DockerNetwork:      strings.TrimSpace(os.Getenv("HOMECORE_DOCKER_NETWORK")),
@@ -70,6 +72,8 @@ func Load() Config {
 		LLMURL:             os.Getenv("HOMECORE_LLM_URL"),
 		TailscaleURL:       os.Getenv("HOMECORE_TAILSCALE_URL"),
 		SkinsDir:           envOr("HOMECORE_SKINS_DIR", "../skins"),
+		FinanceURL:         envOr("HOMECORE_FINANCE_URL", "http://finance:8085"),
+		AccountingURL:      envOr("HOMECORE_ACCOUNTING_URL", "http://accounting:8086"),
 		MailURL:            os.Getenv("HOMECORE_MAIL_URL"),
 	}
 

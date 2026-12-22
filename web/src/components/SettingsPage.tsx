@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
-import { Boxes, Palette, ServerCog, UserRound, Users } from 'lucide-react';
+import { Boxes, Sparkles, Palette, ServerCog, UserRound, Users } from 'lucide-react';
 import type { ActiveSkin, Manifest, User } from '../api';
 import { adminSections, frameable, hrefFor, routeFor, type CoreSection, type Route } from '../client';
 import type { Scheme, SkinManifest } from '../skin';
 import { ModuleFrame } from './ModuleFrame';
 import { ModuleIcon, Notice } from './shared';
+import { AssistantSettings } from './settings/Assistant';
 import { AccountSection } from './settings/Account';
 import { AppearanceSection } from './settings/Appearance';
 import { ModulesSection } from './settings/Modules';
@@ -49,6 +50,11 @@ const core: Record<CoreSection, { label: string; icon: ReactNode; about: string 
     label: 'Modules & Store',
     icon: <Boxes />,
     about: 'Install, update, configure and inspect what runs on your HomeCore.',
+  },
+  assistant: {
+    label: 'AI Assistant',
+    icon: <Sparkles />,
+    about: 'Set the provider, API keys and approval policy for this household.',
   },
   system: {
     label: 'System & Engine',
@@ -196,6 +202,7 @@ export function SettingsPage(props: Props) {
                 navigate={navigate}
               />
             )}
+            {shown.section === 'assistant' && admin && <AssistantSettings />}
             {shown.section === 'system' && <SystemSection user={user} manifest={manifest} live={props.live} />}
           </div>
         </div>

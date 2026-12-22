@@ -45,10 +45,14 @@ func (s Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux.HandleFunc("GET /events", s.events)
 	mux.HandleFunc("GET /export.ics", s.events)
 	mux.HandleFunc("POST /events", s.addEvent)
+	mux.HandleFunc("PUT /events/{id}", s.updateEvent)
 	mux.HandleFunc("PATCH /events/{id}", s.updateEvent)
 	mux.HandleFunc("DELETE /events/{id}", s.deleteEvent)
 	mux.HandleFunc("GET /search", s.search)
-	return sdk.RequireModuleEd25519(keys, "core.calendar", mux)
+	return sdk.RequireModuleEd25519(keys, "core.calendar", sdk.ServiceRoutes(mux, map[string]string{
+		"GET /calendars": "calendar:read", "GET /events": "calendar:read", "GET /events/{id}": "calendar:read", "GET /search": "calendar:read",
+		"POST /events": "calendar:write", "PATCH /events/{id}": "calendar:write", "PUT /events/{id}": "calendar:write",
+	}))
 }
 
 func write(w http.ResponseWriter, status int, data any) {

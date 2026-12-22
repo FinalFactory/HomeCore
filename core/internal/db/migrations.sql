@@ -106,3 +106,57 @@ CREATE TABLE IF NOT EXISTS core_settings (
     value TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS assistant_conversations (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    provider_url TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS assistant_by_user ON assistant_conversations(user_id,updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS assistant_messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user','assistant','tool')),
+    content TEXT NOT NULL,
+    tool_calls_json JSONB,
+    tool_call_id TEXT NOT NULL DEFAULT '',
+    metadata_json JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    seq BIGSERIAL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS assistant_history ON assistant_messages(conversation_id,seq);
+
+CREATE TABLE IF NOT EXISTS assistant_tool_consents (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL REFERENCES assistant_messages(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    module_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    risk_level TEXT NOT NULL,
+    privacy_mode TEXT NOT NULL,
+    privacy_badge TEXT NOT NULL,
+    summary_text TEXT NOT NULL,
+    preview_json JSONB NOT NULL,
+    args_json JSONB NOT NULL,
+    editable_fields_json JSONB NOT NULL,
+    payload_sha256 TEXT NOT NULL,
+    tool_sha256 TEXT NOT NULL,
+    execution_started_at TIMESTAMPTZ,
+    status TEXT NOT NULL CHECK (status IN ('pending','approved','denied','expired')),
+    redaction_map_ref TEXT NOT NULL DEFAULT '',
+    rehydration_endpoint TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW()+INTERVAL '10 minutes',
+    UNIQUE(message_id,tool_call_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS assistant_one_pending ON assistant_tool_consents(conversation_id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS assistant_consent_history ON assistant_tool_consents(conversation_id,created_at);
