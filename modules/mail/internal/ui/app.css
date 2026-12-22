@@ -1500,11 +1500,11 @@ article > .empty {
   background: transparent;
   transition: height 160ms ease;
 }
-/* Styled HTML emails are designed for a white paper canvas. */
-#mailHTML.paper {
-  background: #ffffff;
+/* Self-contained HTML emails (custom canvas or white paper fallback). */
+#mailHTML.framed {
   border-radius: var(--radius-sm);
   box-shadow: 0 0 0 1px var(--border);
+  overflow: hidden;
 }
 #mailSize {
   position: absolute;

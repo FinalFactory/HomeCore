@@ -123,4 +123,36 @@ class CompanionTest {
         assertEquals("homecore:skin", message.string("type"))
         assertEquals("#55d39a", message.obj("vars")?.string("--accent"))
     }
+
+    @Test fun emailCanvasDetectsDarkSelfStyledAndLightFullBleedContainers() {
+        val darkMail = prepareEmailForWebView(
+            """<div style="display:none;max-height:0;overflow:hidden">Preheader</div>
+               <table width="100%" style="background:#0e1113;padding:24px"><tr><td><h1>Confirm</h1></td></tr></table>""",
+            emptyMap(),
+        )
+        assertEquals("#0e1113", darkMail.outerBg?.css)
+        assertEquals(true, darkMail.outerBg?.isDark)
+        assertTrue(darkMail.isFullWidthTable)
+        assertTrue(darkMail.hasOuterPadding)
+
+        val lightNewsletter = prepareEmailForWebView(
+            """<style>body { background-color: rgb(244, 245, 247); }</style><div><p>Hello</p></div>""",
+            emptyMap(),
+        )
+        assertEquals("#f4f5f7", lightNewsletter.outerBg?.css)
+        assertEquals(false, lightNewsletter.outerBg?.isDark)
+
+        val outlookRich = prepareEmailForWebView(
+            """<div style="font-family:Arial;color:#222">Hi there</div>""",
+            emptyMap(),
+        )
+        assertNull(outlookRich.outerBg)
+        assertTrue(outlookRich.hasRichLayout)
+        assertFalse(outlookRich.hasOuterPadding)
+        assertFalse(outlookRich.isFullWidthTable)
+
+        val plainRich = prepareEmailForWebView("<p>Hello world</p>", emptyMap())
+        assertNull(plainRich.outerBg)
+        assertFalse(plainRich.hasRichLayout)
+    }
 }

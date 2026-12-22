@@ -1275,6 +1275,260 @@ function rewriteCSSURLs(css, externalURLs, loadedImages) {
   });
 }
 
+const NAMED_EMAIL_COLORS = {
+  white: [255, 255, 255],
+  black: [0, 0, 0],
+  snow: [255, 250, 250],
+  ghostwhite: [248, 248, 255],
+  whitesmoke: [245, 245, 245],
+  gainsboro: [220, 220, 220],
+  lightgray: [211, 211, 211],
+  lightgrey: [211, 211, 211],
+  silver: [192, 192, 192],
+  darkgray: [169, 169, 169],
+  darkgrey: [169, 169, 169],
+  gray: [128, 128, 128],
+  grey: [128, 128, 128],
+  dimgray: [105, 105, 105],
+  dimgrey: [105, 105, 105],
+  slategray: [112, 128, 144],
+  slategrey: [112, 128, 144],
+  darkslategray: [47, 79, 79],
+  darkslategrey: [47, 79, 79],
+  ivory: [255, 255, 240],
+  linen: [250, 240, 230],
+  beige: [245, 245, 220],
+  aliceblue: [240, 248, 255],
+  mintcream: [245, 255, 250],
+  honeydew: [240, 255, 240],
+  lavender: [230, 230, 250],
+  navy: [0, 0, 128],
+  midnightblue: [25, 25, 112],
+};
+
+function rgbToCanvasColor(r, g, b, a = 1) {
+  if (a <= 0.05) return null;
+  const clamp = (n) => Math.max(0, Math.min(255, Math.round(n)));
+  const cr = clamp(r),
+    cg = clamp(g),
+    cb = clamp(b);
+  const hex =
+    "#" +
+    [cr, cg, cb].map((n) => n.toString(16).padStart(2, "0")).join("");
+  const lum = (0.2126 * cr + 0.7152 * cg + 0.0722 * cb) / 255;
+  return { css: hex, isDark: lum < 0.45 };
+}
+
+function parseEmailColor(raw) {
+  const s = String(raw || "")
+    .replace(/!important/gi, "")
+    .trim()
+    .toLowerCase();
+  if (
+    !s ||
+    s === "transparent" ||
+    s === "none" ||
+    s === "inherit" ||
+    s === "initial" ||
+    s === "unset"
+  ) {
+    return null;
+  }
+  if (NAMED_EMAIL_COLORS[s]) {
+    const [r, g, b] = NAMED_EMAIL_COLORS[s];
+    return rgbToCanvasColor(r, g, b, 1);
+  }
+  const hex = s.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+  if (hex) {
+    const h = hex[1];
+    if (h.length === 3 || h.length === 4) {
+      const r = parseInt(h[0] + h[0], 16);
+      const g = parseInt(h[1] + h[1], 16);
+      const b = parseInt(h[2] + h[2], 16);
+      const a = h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1;
+      return rgbToCanvasColor(r, g, b, a);
+    }
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
+    return rgbToCanvasColor(r, g, b, a);
+  }
+  const rgb = s.match(
+    /^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/,
+  );
+  if (rgb) {
+    let a = 1;
+    if (rgb[4] !== undefined) {
+      a = rgb[4].endsWith("%")
+        ? parseFloat(rgb[4]) / 100
+        : parseFloat(rgb[4]);
+    }
+    return rgbToCanvasColor(
+      parseFloat(rgb[1]),
+      parseFloat(rgb[2]),
+      parseFloat(rgb[3]),
+      Number.isFinite(a) ? a : 1,
+    );
+  }
+  return null;
+}
+
+function extractBackgroundColor(decls) {
+  let found = null;
+  for (const part of String(decls || "").split(";")) {
+    const idx = part.indexOf(":");
+    if (idx < 0) continue;
+    const prop = part.slice(0, idx).trim().toLowerCase();
+    const val = part.slice(idx + 1).trim();
+    if (prop === "background-color") {
+      const c = parseEmailColor(val);
+      if (c) found = c;
+    } else if (prop === "background") {
+      const cleaned = val
+        .replace(/url\([^)]*\)/gi, " ")
+        .replace(/[a-z-]+-gradient\([^)]*\)/gi, " ")
+        .replace(/!important/gi, " ");
+      const direct = parseEmailColor(cleaned);
+      if (direct) {
+        found = direct;
+        continue;
+      }
+      const tokens = cleaned.match(/rgba?\([^)]*\)|#[0-9a-f]{3,8}\b|[a-z]+/gi) || [];
+      for (const tok of tokens) {
+        const c = parseEmailColor(tok);
+        if (c) {
+          found = c;
+          break;
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function hasExplicitPadding(el) {
+  const st = (el.getAttribute("style") || "").toLowerCase();
+  if (
+    /(?:^|;)\s*padding(?:-(?:top|left|right|bottom))?\s*:\s*[^;]*[1-9]/i.test(
+      st,
+    )
+  ) {
+    return true;
+  }
+  const cp = parseInt(el.getAttribute("cellpadding") || "0", 10);
+  return Number.isFinite(cp) && cp > 0;
+}
+
+function isHiddenEmailElement(el) {
+  const st = (el.getAttribute("style") || "").toLowerCase();
+  return (
+    /display\s*:\s*none/.test(st) ||
+    /visibility\s*:\s*hidden/.test(st) ||
+    /mso-hide\s*:\s*all/.test(st) ||
+    (/max-height\s*:\s*0(?:px|%|em|rem)?\b/.test(st) &&
+      /overflow\s*:\s*hidden/.test(st))
+  );
+}
+
+function extractCSSRuleBackground(cssText, targets) {
+  // Strip comments and @-rules (like @media) so base canvas rules win cleanly.
+  const stripped = String(cssText || "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/@[^{]+\{(?:[^{}]*|\{[^{}]*\})*\}/g, "");
+  let found = null;
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(stripped)) !== null) {
+    const selectors = m[1]
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (selectors.some((sel) => targets.has(sel))) {
+      const bg = extractBackgroundColor(m[2]);
+      if (bg) found = bg;
+    }
+  }
+  return found;
+}
+
+function detectEmailCanvas(fragment) {
+  let cssAll = "";
+  for (const s of fragment.querySelectorAll("style")) {
+    cssAll += "\n" + (s.textContent || "");
+  }
+  const styleBodyBg = cssAll
+    ? extractCSSRuleBackground(cssAll, new Set(["body", "html"]))
+    : null;
+
+  const visibleChildren = (parent) =>
+    [...parent.children].filter(
+      (el) =>
+        el.tagName !== "STYLE" &&
+        el.tagName !== "IMG" &&
+        !isHiddenEmailElement(el),
+    );
+
+  let outerBg = null;
+  let hasOuterPadding = false;
+  let isFullWidthTable = false;
+
+  let children = visibleChildren(fragment);
+  let cur = children.length === 1 ? children[0] : children[0] || null;
+  const multiRoot = children.length > 1;
+  for (let depth = 0; depth < 5 && cur; depth++) {
+    const tag = cur.tagName;
+    if (tag === "TABLE") {
+      const w = (cur.getAttribute("width") || "").trim();
+      const st = (cur.getAttribute("style") || "").toLowerCase();
+      if (w === "100%" || /width\s*:\s*100%/.test(st) || depth <= 1) {
+        isFullWidthTable = true;
+      }
+    }
+    if (hasExplicitPadding(cur)) {
+      hasOuterPadding = true;
+    }
+    const inlineBg = extractBackgroundColor(cur.getAttribute("style"));
+    const attrBg = cur.hasAttribute("bgcolor")
+      ? parseEmailColor(cur.getAttribute("bgcolor"))
+      : null;
+    let classBg = null;
+    if (!inlineBg && !attrBg && cssAll) {
+      const targets = new Set();
+      const id = (cur.getAttribute("id") || "").trim().toLowerCase();
+      if (id) targets.add("#" + id);
+      for (const cls of (cur.getAttribute("class") || "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)) {
+        targets.add("." + cls.toLowerCase());
+      }
+      if (targets.size) classBg = extractCSSRuleBackground(cssAll, targets);
+    }
+    const bg = inlineBg || attrBg || classBg;
+    if (bg) {
+      outerBg = bg;
+      break;
+    }
+    if (multiRoot && depth === 0) break;
+    if (
+      !["DIV", "CENTER", "SECTION", "MAIN", "TABLE", "TBODY", "TR"].includes(
+        tag,
+      )
+    ) {
+      break;
+    }
+    const next = visibleChildren(cur);
+    cur = next.length === 1 ? next[0] : null;
+  }
+
+  return {
+    outerBg: outerBg || styleBodyBg,
+    hasOuterPadding,
+    isFullWidthTable,
+  };
+}
+
 function prepareEmailHTML(rawHTML, loadedImages) {
   const template = document.createElement("template");
   template.innerHTML = rawHTML || "";
@@ -1337,11 +1591,13 @@ function prepareEmailHTML(rawHTML, loadedImages) {
   const hasRichLayout = !!template.content.querySelector(
     'style,table,font,img,[bgcolor],[background],[color],[style]',
   );
+  const canvas = detectEmailCanvas(template.content);
 
   return {
     html: template.innerHTML,
     externalURLs: [...externalURLs],
     hasRichLayout,
+    ...canvas,
   };
 }
 
@@ -1445,10 +1701,14 @@ function renderHTML() {
   if (!frame || frame.hidden || !selected) return;
   const cache = remoteCache.get(selected.id);
   const loadedImages = cache?.loaded ? cache.images : null;
-  const { html, externalURLs, hasRichLayout } = prepareEmailHTML(
-    selected.body_html,
-    loadedImages,
-  );
+  const {
+    html,
+    externalURLs,
+    hasRichLayout,
+    outerBg,
+    hasOuterPadding,
+    isFullWidthTable,
+  } = prepareEmailHTML(selected.body_html, loadedImages);
 
   // Auto-load remote content for trusted senders once per message.
   if (externalURLs.length > 0 && !cache && isTrustedSender(selected.from_addr)) {
@@ -1459,26 +1719,61 @@ function renderHTML() {
   }
 
   const dark = document.documentElement.dataset.scheme !== "light";
-  // Styled HTML emails assume a white page; unstyled rich text adopts the skin.
-  const paper = dark && hasRichLayout;
   const tokens = getComputedStyle(reader);
   const token = (name) => tokens.getPropertyValue(name).trim();
-  const ink = paper ? "#1c2422" : token("--text-body") || tokens.color;
-  const linkColor = paper ? "#0f6e52" : token("--accent") || "#34d399";
-  const rail = paper ? "#c6d0cc" : token("--border-strong");
-  frame.classList.toggle("paper", paper);
+
+  // Match the email's own outer canvas when declared (dark or colored emails
+  // render edge-to-edge without a white frame). Only fall back to white paper
+  // for styled HTML emails that don't declare an outer background in dark mode.
+  const paperFallback = !outerBg && hasRichLayout && dark;
+  const framed = Boolean(outerBg) || paperFallback;
+  const canvasDark = outerBg
+    ? outerBg.isDark
+    : paperFallback
+      ? false
+      : dark;
+  const canvasBg = outerBg
+    ? outerBg.css
+    : paperFallback
+      ? "#ffffff"
+      : "transparent";
+  const bodyPadding = outerBg
+    ? "0"
+    : paperFallback
+      ? hasOuterPadding || isFullWidthTable
+        ? "0"
+        : "18px 22px"
+      : "0";
+  const ink = framed
+    ? canvasDark
+      ? "#e6ece9"
+      : "#1c2422"
+    : token("--text-body") || tokens.color;
+  const linkColor = framed
+    ? canvasDark
+      ? token("--accent") || "#34d399"
+      : "#0f6e52"
+    : token("--accent") || "#34d399";
+  const rail = framed
+    ? canvasDark
+      ? "#2d3835"
+      : "#c6d0cc"
+    : token("--border-strong");
+
+  frame.classList.toggle("framed", framed);
+  frame.style.background = framed ? canvasBg : "";
   const page = `<!doctype html><html><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
     <style>
-      :root{color-scheme:${paper || !dark ? "light" : "dark"};scrollbar-width:thin;scrollbar-color:${rail} transparent}
-      html{overflow:auto hidden}
-      body{margin:0;padding:${paper ? "20px 24px" : "0"};color:${ink};background:transparent;font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-wrap:break-word}
+      :root{color-scheme:${canvasDark ? "dark" : "light"};scrollbar-width:thin;scrollbar-color:${rail} transparent}
+      html{overflow:auto hidden;min-height:100%;background:${canvasBg}}
+      body{margin:0;padding:${bodyPadding};min-height:100%;color:${ink};background:${canvasBg};font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-wrap:break-word}
       body>:first-child{margin-top:0}body>:last-child{margin-bottom:0}
       a{color:${linkColor}}
       img{max-width:100%;height:auto}
       pre{white-space:pre-wrap}
       img[data-blocked-src]:not([alt]),img[data-blocked-src][alt=""]{display:none}
-      img[data-blocked-src]{display:inline-block;padding:2px 6px;border:1px dashed ${rail};border-radius:4px;font-size:12px;color:${paper ? "#5c6b66" : "inherit"};opacity:.8}
+      img[data-blocked-src]{display:inline-block;padding:2px 6px;border:1px dashed ${rail};border-radius:4px;font-size:12px;color:${framed && !canvasDark ? "#5c6b66" : "inherit"};opacity:.8}
       blockquote{margin:12px 0;padding:0 0 0 14px;border-left:3px solid ${rail}}
     </style></head><body>${html}</body></html>`;
   frame.srcdoc = $("#mailSize").srcdoc = page;
