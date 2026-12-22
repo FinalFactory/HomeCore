@@ -5,7 +5,17 @@ const config = $("#config"),
 let state,
   drafts,
   revision = 0,
-  activityID;
+  activityID,
+  pullTimer,
+  wasPulling = false;
+const fmtBytes = (b) =>
+  b >= 1e9
+    ? (b / 1e9).toFixed(2) + " GB"
+    : b >= 1e6
+      ? (b / 1e6).toFixed(0) + " MB"
+      : b > 0
+        ? (b / 1e3).toFixed(0) + " KB"
+        : "";
 const providerName = (p) => (p === "ollama" ? "Ollama" : "OpenAI");
 function status(s) {
   state = s;
@@ -39,11 +49,13 @@ function activity({ recent, summary }) {
 function invalidate() {
   revision++;
   $("#feedback").textContent = "";
+  $("#pull").className = "";
 }
 function provider() {
   const cloud = f.provider.value === "openai";
   $("#cloud").hidden = !cloud;
-  $("#local").hidden = $("#fetch").hidden = cloud;
+  $("#local").hidden = $("#fetch").hidden = $("#pull").hidden = cloud;
+  if (cloud) $("#pull-box").hidden = true;
   $("#models").hidden = true;
   f.consent.required = cloud;
   f.endpoint.readOnly = cloud;
@@ -74,6 +86,7 @@ function initialize(c) {
     f.provider,
     $("#save"),
     $("#fetch"),
+    $("#pull"),
     $("#probe"),
     $("#test button"),
   ])
@@ -153,6 +166,85 @@ $("#fetch").onclick = run(async () => {
     $("#fetch").disabled = false;
   }
 });
+function renderPull(p) {
+  const box = $("#pull-box");
+  if (!p || (!p.active && !p.done && !p.error && !p.status)) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = f.provider.value === "openai";
+  const bar = $("#pull-bar");
+  const cancelBtn = $("#pull-cancel");
+  const text = $("#pull-text");
+  cancelBtn.hidden = !p.active;
+  $("#pull").disabled = !!p.active;
+  if (p.active) {
+    if (p.total > 0) {
+      bar.value = p.percent || 0;
+      text.textContent = `Pulling ${p.model} · ${p.status} (${fmtBytes(p.completed)} / ${fmtBytes(p.total)} · ${p.percent}%)`;
+    } else {
+      bar.removeAttribute("value");
+      text.textContent = `Pulling ${p.model} · ${p.status || "starting…"}`;
+    }
+    text.className = "muted";
+    wasPulling = true;
+    clearTimeout(pullTimer);
+    pullTimer = setTimeout(pollPull, 1000);
+    return;
+  }
+  clearTimeout(pullTimer);
+  if (p.done) {
+    bar.value = 100;
+    text.className = "accent";
+    text.textContent = `Installed ${p.model} on Ollama.`;
+    if (wasPulling) {
+      wasPulling = false;
+      notice(`Model ${p.model} downloaded`);
+      $("#pull").className = "";
+      if (!$("#models").hidden) $("#fetch").click();
+      $("#probe").click();
+    }
+  } else if (p.error) {
+    bar.value = 0;
+    text.className = "danger";
+    text.textContent = p.error;
+    wasPulling = false;
+  } else {
+    bar.value = 0;
+    text.className = "muted";
+    text.textContent = p.status || "";
+    wasPulling = false;
+  }
+}
+
+async function pollPull() {
+  try {
+    renderPull(await api("models/pull"));
+  } catch {
+    clearTimeout(pullTimer);
+  }
+}
+
+$("#pull").onclick = run(async () => {
+  if (!f.endpoint.reportValidity() || !f.model.reportValidity()) return;
+  const endpoint = f.endpoint.value.trim();
+  const model = f.model.value.trim();
+  $("#pull").disabled = true;
+  try {
+    const st = await api("models/pull", "POST", { endpoint, model });
+    wasPulling = true;
+    renderPull(st);
+  } catch (e) {
+    $("#pull").disabled = false;
+    notice(e.message, true);
+    pollPull();
+  }
+});
+
+$("#pull-cancel").onclick = run(async () => {
+  renderPull(await api("models/pull", "DELETE"));
+});
+
 $("#probe").onclick = run(async () => {
   if (!config.reportValidity()) return;
   const out = $("#feedback"),
@@ -165,6 +257,7 @@ $("#probe").onclick = run(async () => {
     if (seq !== revision) return;
     out.className = r.ok ? "accent" : "warn";
     out.textContent = r.message + " · " + r.latency_ms + " ms";
+    $("#pull").className = r.model_installed === false ? "primary" : "";
   } catch (e) {
     if (seq === revision) {
       out.textContent = e.message;
@@ -223,7 +316,10 @@ async function refresh() {
   try {
     if (!document.hidden) {
       status(await api("status"));
-      if (!drafts) initialize(await api("config"));
+      if (!drafts) {
+        initialize(await api("config"));
+        pollPull();
+      }
       activity(await api("activity"));
     }
   } catch (e) {

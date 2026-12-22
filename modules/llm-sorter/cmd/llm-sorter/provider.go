@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -10,6 +12,19 @@ import (
 	"github.com/homecore/homecore/modules/llm-sorter/internal/llm"
 	sdk "github.com/homecore/homecore/sdk/go"
 )
+
+type pullState struct {
+	Active    bool      `json:"active"`
+	Model     string    `json:"model,omitempty"`
+	Endpoint  string    `json:"endpoint,omitempty"`
+	Status    string    `json:"status,omitempty"`
+	Completed int64     `json:"completed,omitempty"`
+	Total     int64     `json:"total,omitempty"`
+	Percent   int       `json:"percent,omitempty"`
+	Done      bool      `json:"done,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
+}
 
 type providerInput struct {
 	llm.Config
@@ -112,4 +127,141 @@ func (s *service) testConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(reply)
+}
+
+func (s *service) pullModelStatus(w http.ResponseWriter, r *http.Request) {
+	if !admin(w, r) {
+		return
+	}
+	s.pullMu.Lock()
+	st := s.pull
+	s.pullMu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(st)
+}
+
+func (s *service) startPullModel(w http.ResponseWriter, r *http.Request) {
+	if !admin(w, r) {
+		return
+	}
+	var req struct {
+		Endpoint string `json:"endpoint"`
+		Model    string `json:"model"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &req) {
+		return
+	}
+	cur := s.client().Config
+	endpoint := strings.TrimSpace(req.Endpoint)
+	if endpoint == "" {
+		endpoint = s.local
+		if cur.Provider == "ollama" && cur.Endpoint != "" {
+			endpoint = cur.Endpoint
+		}
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" && cur.Provider == "ollama" {
+		model = cur.Model
+	}
+	client := llm.Client{Config: llm.Config{Provider: "ollama", Endpoint: endpoint, Model: model}}
+	if err := client.Config.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	s.pullMu.Lock()
+	if s.pull.Active {
+		st := s.pull
+		s.pullMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(st)
+		return
+	}
+	parent := s.baseCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	pullCtx, cancel := context.WithCancel(parent)
+	s.pullCancel = cancel
+	s.pull = pullState{
+		Active:    true,
+		Model:     model,
+		Endpoint:  endpoint,
+		Status:    "Starting download…",
+		UpdatedAt: time.Now().UTC(),
+	}
+	initial := s.pull
+	s.pullMu.Unlock()
+
+	go func() {
+		defer cancel()
+		err := client.PullModel(pullCtx, func(p llm.PullProgress) {
+			s.pullMu.Lock()
+			defer s.pullMu.Unlock()
+			if !s.pull.Active {
+				return
+			}
+			if p.Status != "" {
+				s.pull.Status = p.Status
+			}
+			if p.Total > 0 {
+				s.pull.Total = p.Total
+				s.pull.Completed = p.Completed
+				pct := int((p.Completed * 100) / p.Total)
+				if pct < 0 {
+					pct = 0
+				} else if pct > 100 {
+					pct = 100
+				}
+				s.pull.Percent = pct
+			}
+			s.pull.UpdatedAt = time.Now().UTC()
+		})
+		s.pullMu.Lock()
+		defer s.pullMu.Unlock()
+		s.pull.Active = false
+		s.pullCancel = nil
+		s.pull.UpdatedAt = time.Now().UTC()
+		switch {
+		case err == nil:
+			s.pull.Done = true
+			s.pull.Percent = 100
+			s.pull.Status = "Model installed"
+			s.pull.Error = ""
+		case errors.Is(err, context.Canceled):
+			s.pull.Done = false
+			s.pull.Status = "Download canceled"
+			s.pull.Error = ""
+		default:
+			s.pull.Done = false
+			s.pull.Status = "Download failed"
+			s.pull.Error = err.Error()
+		}
+	}()
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	json.NewEncoder(w).Encode(initial)
+}
+
+func (s *service) cancelPullModel(w http.ResponseWriter, r *http.Request) {
+	if !admin(w, r) {
+		return
+	}
+	s.pullMu.Lock()
+	cancel := s.pullCancel
+	if cancel != nil {
+		s.pull.Active = false
+		s.pull.Status = "Download canceled"
+		s.pull.UpdatedAt = time.Now().UTC()
+		s.pullCancel = nil
+	}
+	st := s.pull
+	s.pullMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(st)
 }

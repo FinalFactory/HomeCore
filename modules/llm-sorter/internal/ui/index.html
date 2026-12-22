@@ -44,6 +44,16 @@
             <button type="button" id="fetch" disabled>
               Fetch Ollama models
             </button>
+            <button type="button" id="pull" disabled>
+              Pull model
+            </button>
+          </div>
+          <div id="pull-box" class="stack" aria-live="polite" hidden>
+            <div class="row between">
+              <small id="pull-text"></small>
+              <button type="button" id="pull-cancel" hidden>Cancel</button>
+            </div>
+            <progress id="pull-bar" max="100" value="0"></progress>
           </div>
           <div id="models" class="row" aria-live="polite" hidden></div>
           <div id="local" class="stack">

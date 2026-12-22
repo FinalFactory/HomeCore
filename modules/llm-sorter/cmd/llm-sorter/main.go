@@ -41,6 +41,7 @@ func (s *service) keyBox() (cipher.AEAD, error) {
 }
 
 type service struct {
+	baseCtx                          context.Context
 	apiKey                           string
 	sealedKey                        []byte
 	recent                           [50]classification
@@ -50,6 +51,9 @@ type service struct {
 	local, cloud, mail, core, secret string
 	mu                               sync.RWMutex
 	config                           llm.Config
+	pullMu                           sync.Mutex
+	pull                             pullState
+	pullCancel                       context.CancelFunc
 	ready                            atomic.Bool
 	processed, retries               atomic.Uint64
 }
@@ -70,12 +74,13 @@ func main() {
 	}
 	defer db.Close()
 	s := &service{
-		db:     db,
-		local:  env("OLLAMA_URL", "http://host.docker.internal:11434"),
-		cloud:  env("OPENAI_BASE_URL", "https://api.openai.com"),
-		mail:   env("MAIL_URL", env("HOMECORE_MAIL_URL", "http://mail:8081")),
-		core:   env("CORE_URL", "http://core:8080"),
-		secret: os.Getenv("HOMECORE_INTERNAL_SECRET"),
+		baseCtx: ctx,
+		db:      db,
+		local:   env("OLLAMA_URL", "http://host.docker.internal:11434"),
+		cloud:   env("OPENAI_BASE_URL", "https://api.openai.com"),
+		mail:    env("MAIL_URL", env("HOMECORE_MAIL_URL", "http://mail:8081")),
+		core:    env("CORE_URL", "http://core:8080"),
+		secret:  os.Getenv("HOMECORE_INTERNAL_SECRET"),
 	}
 	if s.secret == "" {
 		log.Fatal("HOMECORE_INTERNAL_SECRET is required")
@@ -172,6 +177,9 @@ func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 	moduleui.Mount(mux, ui.Assets)
 	mux.HandleFunc("GET /widget", s.widget)
 	mux.HandleFunc("GET /models", s.models)
+	mux.HandleFunc("GET /models/pull", s.pullModelStatus)
+	mux.HandleFunc("POST /models/pull", s.startPullModel)
+	mux.HandleFunc("DELETE /models/pull", s.cancelPullModel)
 	mux.HandleFunc("POST /test-connection", s.testConnection)
 	mux.HandleFunc("GET /activity", s.activity)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
