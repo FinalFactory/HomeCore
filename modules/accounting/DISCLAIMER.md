@@ -1,0 +1,1 @@
+Open-source accounting module provided 'as is' without warranty, tax advice, or formal IDW PS 880 / GoBD software certification. Under German law, the business operator remains solely responsible for the accuracy of bookings, tax filings, backups, and maintaining an up-to-date Verfahrensdokumentation. Consult a Steuerberater for binding tax advice.
