@@ -1552,6 +1552,7 @@ button.pill:enabled:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  container-type: inline-size;
 }
 .moduleRow {
   display: flex;
@@ -1579,6 +1580,42 @@ button.pill:enabled:hover {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
+}
+.moduleActions {
+  margin-left: auto;
+  display: grid;
+  grid-template-columns: 76px 116px 102px 72px 104px 112px 92px 32px;
+  align-items: center;
+  gap: 6px;
+}
+.moduleActions > button.sm {
+  width: 100%;
+  padding: 0 8px;
+  gap: 5px;
+  justify-content: center;
+}
+.moduleActions .iconBtn {
+  width: 32px;
+  height: 32px;
+}
+.moduleActions .slot-empty {
+  display: block;
+  min-height: 32px;
+}
+@container (max-width: 790px) {
+  .moduleActions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    width: 100%;
+  }
+  .moduleActions > button.sm {
+    width: auto;
+    padding: 0 10px;
+  }
+  .moduleActions .slot-empty {
+    display: none;
+  }
 }
 .storeCard {
   display: flex;
@@ -2526,15 +2563,15 @@ summary::-webkit-details-marker {
   }
   .actions {
     width: 100%;
-    justify-content: flex-start;
+    justify-content: flex-end;
   }
-  .actions button.sm {
+  .actions button.sm,
+  .moduleActions button.sm {
     padding: 0 8px;
   }
   .actions .iconBtn {
     width: 32px;
     height: 32px;
-    margin-left: auto;
   }
   .authBody {
     padding: var(--space-5);

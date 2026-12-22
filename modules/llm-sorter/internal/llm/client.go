@@ -223,6 +223,9 @@ func (c Client) send(req *http.Request) (*http.Response, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
+		if c.Config.Provider == "ollama" && resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("model %q not found in Ollama (HTTP 404) — pull it with 'ollama pull %s' or pick an installed model and save settings", c.Config.Model, c.Config.Model)
+		}
 		return nil, fmt.Errorf("provider HTTP %d", resp.StatusCode)
 	}
 	return resp, nil

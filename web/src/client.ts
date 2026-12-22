@@ -344,6 +344,48 @@ export function egressSummary(m: ModuleRecord) {
   return rules.length ? rules.map(egressLabel).join(' · ') : 'Isolated · no egress';
 }
 
+function parseSemverParts(raw: string | undefined): { major: number; minor: number; patch: number; pre: string } | undefined {
+  if (!raw) return;
+  const clean = raw.trim().replace(/^v/i, '').split('+', 1)[0];
+  if (!clean) return;
+  const dash = clean.indexOf('-');
+  const main = dash >= 0 ? clean.slice(0, dash) : clean;
+  const pre = dash >= 0 ? clean.slice(dash + 1) : '';
+  const parts = main.split('.');
+  if (parts.length < 2 || parts.length > 3) return;
+  const nums = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : NaN));
+  if (nums.some((n) => !Number.isFinite(n))) return;
+  return { major: nums[0], minor: nums[1], patch: nums[2] ?? 0, pre };
+}
+
+/** Compares two semver strings; returns undefined if either is not parseable semver. */
+export function compareSemver(a: string | undefined, b: string | undefined): number | undefined {
+  const va = parseSemverParts(a);
+  const vb = parseSemverParts(b);
+  if (!va || !vb) return;
+  if (va.major !== vb.major) return va.major < vb.major ? -1 : 1;
+  if (va.minor !== vb.minor) return va.minor < vb.minor ? -1 : 1;
+  if (va.patch !== vb.patch) return va.patch < vb.patch ? -1 : 1;
+  if (va.pre === vb.pre) return 0;
+  if (!va.pre) return 1;
+  if (!vb.pre) return -1;
+  return va.pre < vb.pre ? -1 : 1;
+}
+
+/**
+ * Formats the update badge text for a module. Never displays a target version
+ * that is equal to or lower than the installed version (e.g. stale catalog vs :latest).
+ */
+export function updateBadgeLabel(installedVersion: string | undefined, availableVersion: string | undefined): string {
+  const avail = availableVersion?.trim().replace(/^v/i, '');
+  if (!avail) return 'Update available';
+  const inst = installedVersion?.trim().replace(/^v/i, '');
+  if (!inst) return `Update v${avail}`;
+  const cmp = compareSemver(avail, inst);
+  if (cmp !== undefined) return cmp > 0 ? `Update v${avail}` : 'Update available';
+  return avail !== inst ? `Update v${avail}` : 'Update available';
+}
+
 // --- Account safety --------------------------------------------------------
 // Core refuses both of these too; the UI explains it before the request fails.
 

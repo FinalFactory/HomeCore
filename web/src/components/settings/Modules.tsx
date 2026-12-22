@@ -33,6 +33,7 @@ import {
   modulePath,
   moduleState,
   partitionModules,
+  updateBadgeLabel,
   type Route,
 } from '../../client';
 import { hue } from '../../skin';
@@ -109,7 +110,21 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
         await work();
         if (label === 'update') {
           setUpdateMap((prev) =>
-            prev[m.id] ? { ...prev, [m.id]: { ...prev[m.id], update_available: false, error: undefined } } : prev,
+            prev[m.id]
+              ? {
+                  ...prev,
+                  [m.id]: {
+                    ...prev[m.id],
+                    installed_version: undefined,
+                    available_version: undefined,
+                    update_available: false,
+                    force_update_required: false,
+                    compatibility: 'ok',
+                    compatibility_message: undefined,
+                    error: undefined,
+                  },
+                }
+              : prev,
           );
         }
         refresh();
@@ -160,7 +175,16 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
           const next = { ...prev };
           for (const item of res.results) {
             if (item.updated && next[item.module_id]) {
-              next[item.module_id] = { ...next[item.module_id], update_available: false, error: undefined };
+              next[item.module_id] = {
+                ...next[item.module_id],
+                installed_version: undefined,
+                available_version: undefined,
+                update_available: false,
+                force_update_required: false,
+                compatibility: 'ok',
+                compatibility_message: undefined,
+                error: undefined,
+              };
             } else if (item.error && next[item.module_id]) {
               next[item.module_id] = { ...next[item.module_id], error: item.error };
             }
@@ -254,8 +278,8 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
             const running = m.container?.state === 'running';
             const managed = !!dockerAvailable && isContainer(m) && !!m.container;
             const upd = updateMap[m.id];
-            const installedVer = upd?.installed_version || m.installed_version || m.container?.version || m.version;
-            const availVer = upd?.available_version || m.version;
+            const installedVer = m.installed_version || m.container?.version || upd?.installed_version || m.version;
+            const availVer = upd ? upd.available_version : undefined;
             const compat = upd?.compatibility && upd.compatibility !== 'ok' ? upd.compatibility : m.core_compatibility;
             const compatMsg = upd?.compatibility_message || m.core_compatibility_message;
             const blockedByCore = Boolean(upd?.blocked_by_core || compat === 'core_too_low');
@@ -288,9 +312,7 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                       </Badge>
                     )}
                     {!forceRequired && !blockedByCore && upd?.update_available && (
-                      <Badge tone="info">
-                        {availVer && availVer !== installedVer ? `Update v${availVer}` : 'Update available'}
-                      </Badge>
+                      <Badge tone="info">{updateBadgeLabel(installedVer, availVer)}</Badge>
                     )}
                     {!forceRequired && !blockedByCore && upd && !upd.update_available && !upd.error && (
                       <Badge tone="positive">Up to date</Badge>
@@ -323,43 +345,47 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                     </small>
                   )}
                 </div>
-                <div className="tools actions">
-                  {target && (
-                    <button className="act-ghost sm" onClick={() => navigate({ page: 'module', ...target })}>
-                      <ArrowUpRight />
-                      Open
-                    </button>
-                  )}
-                  {m.status === 'pending_approval' || installable(m, dockerAvailable) ? (
-                    <button className="act-primary sm" onClick={() => setOpen({ kind: 'review', module: m })}>
-                      {installable(m, dockerAvailable) ? <Download /> : <ShieldCheck />}
-                      {installable(m, dockerAvailable) ? 'Review & install' : 'Review permissions'}
-                    </button>
-                  ) : (
-                    <button className="act-ghost sm" onClick={() => setOpen({ kind: 'review', module: m })}>
-                      <KeyRound />
-                      Permissions
-                    </button>
-                  )}
-                  {managed && m.status !== 'pending_approval' && (
-                    <button className="act-ghost sm" disabled={busy} onClick={() => setOpen({ kind: 'config', module: m })}>
-                      <SlidersHorizontal />
-                      Configure
-                    </button>
-                  )}
-                  {managed && (
+                {managed ? (
+                  <div className="moduleActions">
+                    {target ? (
+                      <button className="act-ghost sm" onClick={() => navigate({ page: 'module', ...target })}>
+                        <ArrowUpRight />
+                        Open
+                      </button>
+                    ) : (
+                      <span className="slot-empty" aria-hidden="true" />
+                    )}
+                    {m.status === 'pending_approval' ? (
+                      <button className="act-primary sm" onClick={() => setOpen({ kind: 'review', module: m })}>
+                        <ShieldCheck />
+                        Review
+                      </button>
+                    ) : (
+                      <button className="act-ghost sm" onClick={() => setOpen({ kind: 'review', module: m })}>
+                        <KeyRound />
+                        Permissions
+                      </button>
+                    )}
+                    {m.status !== 'pending_approval' ? (
+                      <button className="act-ghost sm" disabled={busy} onClick={() => setOpen({ kind: 'config', module: m })}>
+                        <SlidersHorizontal />
+                        Configure
+                      </button>
+                    ) : (
+                      <span className="slot-empty" aria-hidden="true" />
+                    )}
                     <button className="act-ghost sm" onClick={() => setOpen({ kind: 'logs', module: m })}>
                       <ScrollText />
                       Logs
                     </button>
-                  )}
-                  {managed && running && (
-                    <button className="act-secondary sm" disabled={busy} onClick={() => act(m, 'restart', () => api.restartModule(m.id))}>
-                      <RotateCw />
-                      {pending('restart') ? 'Restarting…' : 'Restart'}
-                    </button>
-                  )}
-                  {managed && (
+                    {running ? (
+                      <button className="act-secondary sm" disabled={busy} onClick={() => act(m, 'restart', () => api.restartModule(m.id))}>
+                        <RotateCw />
+                        {pending('restart') ? 'Restarting…' : 'Restart'}
+                      </button>
+                    ) : (
+                      <span className="slot-empty" aria-hidden="true" />
+                    )}
                     <button
                       className={forceRequired || (upd?.update_available && !blockedByCore) ? 'act-primary sm' : 'act-secondary sm'}
                       disabled={busy || blockedByCore}
@@ -369,20 +395,17 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                       <RefreshCw />
                       {pending('update') ? 'Updating…' : forceRequired ? 'Force update' : 'Update'}
                     </button>
-                  )}
-                  {managed && running && (
-                    <button className="act-secondary sm" disabled={busy} onClick={() => act(m, 'stop', () => api.stopModule(m.id))}>
-                      <Square />
-                      {pending('stop') ? 'Stopping…' : 'Stop'}
-                    </button>
-                  )}
-                  {managed && !running && (
-                    <button className="act-positive sm" disabled={busy} onClick={() => act(m, 'start', () => api.startModule(m.id))}>
-                      <Play />
-                      {pending('start') ? 'Starting…' : 'Start'}
-                    </button>
-                  )}
-                  {managed && (
+                    {running ? (
+                      <button className="act-secondary sm" disabled={busy} onClick={() => act(m, 'stop', () => api.stopModule(m.id))}>
+                        <Square />
+                        {pending('stop') ? 'Stopping…' : 'Stop'}
+                      </button>
+                    ) : (
+                      <button className="act-positive sm" disabled={busy} onClick={() => act(m, 'start', () => api.startModule(m.id))}>
+                        <Play />
+                        {pending('start') ? 'Starting…' : 'Start'}
+                      </button>
+                    )}
                     <button
                       className="iconBtn danger"
                       disabled={busy}
@@ -392,8 +415,28 @@ export function ModulesSection({ modules, nav, dockerAvailable, dockerError, ref
                     >
                       <Trash2 />
                     </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="tools actions end">
+                    {target && (
+                      <button className="act-ghost sm" onClick={() => navigate({ page: 'module', ...target })}>
+                        <ArrowUpRight />
+                        Open
+                      </button>
+                    )}
+                    {m.status === 'pending_approval' || installable(m, dockerAvailable) ? (
+                      <button className="act-primary sm" onClick={() => setOpen({ kind: 'review', module: m })}>
+                        {installable(m, dockerAvailable) ? <Download /> : <ShieldCheck />}
+                        {installable(m, dockerAvailable) ? 'Review & install' : 'Review permissions'}
+                      </button>
+                    ) : (
+                      <button className="act-ghost sm" onClick={() => setOpen({ kind: 'review', module: m })}>
+                        <KeyRound />
+                        Permissions
+                      </button>
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}

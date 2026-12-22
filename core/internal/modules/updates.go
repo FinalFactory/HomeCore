@@ -255,7 +255,6 @@ func (m *Manager) checkSingleModuleUpdate(ctx context.Context, mod *ModuleRecord
 		ModuleID:            mod.ID,
 		Name:                mod.Name,
 		InstalledVersion:    mod.InstalledVersion,
-		AvailableVersion:    mod.Version,
 		RequiredCoreVersion: strings.TrimSpace(mod.Manifest.Dependencies.CoreVersion),
 		CurrentImage:        mod.Container.Image,
 		Compatibility:       string(sdk.CoreCompatOK),
@@ -266,6 +265,18 @@ func (m *Manager) checkSingleModuleUpdate(ctx context.Context, mod *ModuleRecord
 		return st
 	}
 	st.TargetImage = targetImage
+
+	// Determine AvailableVersion without showing a stale/lower catalog version
+	// when a floating tag (like :latest) already runs a newer build.
+	if tagVer := versionFromImageTag(targetImage); tagVer != "" {
+		st.AvailableVersion = tagVer
+	} else if modVer := cleanVersionLabel(mod.Version); modVer != "" {
+		if st.InstalledVersion == "" {
+			st.AvailableVersion = modVer
+		} else if cmp, err := sdk.CompareSemver(modVer, st.InstalledVersion); err == nil && cmp > 0 {
+			st.AvailableVersion = modVer
+		}
+	}
 
 	// 1. Check whether the currently installed container is too old for the running Core.
 	installedCoreReq := strings.TrimSpace(mod.Container.CoreVersion)

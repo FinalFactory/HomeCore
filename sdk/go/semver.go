@@ -181,6 +181,20 @@ func ValidateCoreVersionConstraint(constraint string) error {
 	return err
 }
 
+// CompareSemver compares two semver strings (with optional leading "v").
+// Returns -1 if a < b, 0 if a == b, and 1 if a > b.
+func CompareSemver(a, b string) (int, error) {
+	va, err := parseSemver(a)
+	if err != nil {
+		return 0, err
+	}
+	vb, err := parseSemver(b)
+	if err != nil {
+		return 0, err
+	}
+	return compareSemver(va, vb), nil
+}
+
 // CheckCoreVersion compares the running Core semver against a module's
 // dependencies.core_version constraint (e.g. ">=0.2.0 <0.3.0").
 // An empty constraint is always compatible.

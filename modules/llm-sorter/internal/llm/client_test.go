@@ -124,6 +124,16 @@ func TestProviderError(t *testing.T) {
 	}
 }
 
+func TestOllamaModelNotFoundError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, `{"error":"secret internal"}`, 404) }))
+	defer server.Close()
+	c := Client{Config: Config{Provider: "ollama", Endpoint: server.URL, Model: "qwen3.5:4b"}}
+	_, err := c.Classify(context.Background(), mail)
+	if err == nil || !strings.Contains(err.Error(), "not found in Ollama") || !strings.Contains(err.Error(), "ollama pull qwen3.5:4b") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("unexpected 404 error: %v", err)
+	}
+}
+
 func TestThinkingMode(t *testing.T) {
 	for _, provider := range []string{"ollama", "openai"} {
 		for _, disable := range []bool{false, true} {

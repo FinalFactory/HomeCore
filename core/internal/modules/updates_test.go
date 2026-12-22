@@ -318,3 +318,73 @@ func TestInstalledVersionAndCoreCompatibilityEnforcement(t *testing.T) {
 		t.Fatalf("expected auto-check disabled after toggle")
 	}
 }
+
+func TestCheckModuleUpdatesOmitsStaleCatalogAvailableVersion(t *testing.T) {
+	f := newFakeDocker()
+	// Calendar is running v0.2.4 on :latest while Core's bundled module.yaml still declares 0.2.1.
+	f.containers["c-cal"] = &fakeContainer{
+		ID:    "c-cal",
+		Name:  "/homecore-mod-calendar",
+		Image: "ghcr.io/finalfactory/homecore-calendar:latest",
+		State: "running",
+		Labels: map[string]string{
+			labelManaged:    "true",
+			labelModuleID:   "core.calendar",
+			labelOCIVersion: "v0.2.4",
+		},
+	}
+
+	baseHandler := f.handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if r.Method == http.MethodGet && strings.HasPrefix(p, "/distribution/") && strings.HasSuffix(p, "/json") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Descriptor": map[string]any{"digest": "sha256:newlatestdigest"},
+			})
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasPrefix(p, "/images/") && strings.HasSuffix(p, "/json") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"RepoDigests": []string{"ghcr.io/finalfactory/homecore-calendar@sha256:olddigest"},
+			})
+			return
+		}
+		baseHandler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	mgr := NewManager(nil, nil, srv.URL)
+	mgr.coreVersion = "0.2.5"
+	mgr.cache = map[string]*ModuleRecord{
+		"core.calendar": {
+			ID:      "core.calendar",
+			Name:    "Calendar",
+			Version: "0.2.1",
+			Status:  "active",
+			Manifest: sdk.Manifest{
+				ID:      "core.calendar",
+				Name:    "Calendar",
+				Version: "0.2.1",
+				Runtime: sdk.RuntimeConfig{Type: "container", Image: "ghcr.io/finalfactory/homecore-calendar:latest", Port: 8082},
+			},
+		},
+	}
+
+	report, err := mgr.CheckModuleUpdates(context.Background())
+	if err != nil {
+		t.Fatalf("CheckModuleUpdates: %v", err)
+	}
+	if len(report.Results) != 1 {
+		t.Fatalf("expected 1 result, got %+v", report.Results)
+	}
+	got := report.Results[0]
+	if !got.UpdateAvailable {
+		t.Fatalf("expected UpdateAvailable=true for changed :latest digest: %+v", got)
+	}
+	if got.InstalledVersion != "0.2.4" {
+		t.Fatalf("expected InstalledVersion=0.2.4, got %+v", got)
+	}
+	if got.AvailableVersion != "" {
+		t.Fatalf("expected empty AvailableVersion when catalog (0.2.1) <= installed (0.2.4), got %q", got.AvailableVersion)
+	}
+}

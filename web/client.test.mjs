@@ -29,6 +29,7 @@ import {
   sameRoute,
   searchTarget,
   secondsLeft,
+  updateBadgeLabel,
   validContainerName,
 } from './src/client.ts';
 import { encodeQr, maxQrVersion, qrCapacity, qrPath, qrQuietZone } from './src/qr.ts';
@@ -747,4 +748,15 @@ test('the skin message carries resolved tokens for a module frame', () => {
   assert.equal('color' in message.vars, false, 'only custom properties travel');
   assert.equal('--space-1' in message.vars, false, 'unresolved tokens are omitted');
   assert.equal(skinMessage({ ...root, dataset: {} }, { getPropertyValue: () => '' }).scheme, 'dark');
+});
+
+test('updateBadgeLabel never shows a lower or equal version than installed', () => {
+  assert.equal(updateBadgeLabel('0.2.4', '0.2.1'), 'Update available');
+  assert.equal(updateBadgeLabel('0.2.4', '0.2.4'), 'Update available');
+  assert.equal(updateBadgeLabel('0.2.4', ''), 'Update available');
+  assert.equal(updateBadgeLabel('0.2.4', undefined), 'Update available');
+  assert.equal(updateBadgeLabel('0.2.4', '0.2.6'), 'Update v0.2.6');
+  assert.equal(updateBadgeLabel('v0.2.0-rc.1', 'v0.2.0'), 'Update v0.2.0');
+  assert.equal(updateBadgeLabel('0.2.0', '0.2.0-rc.2'), 'Update available');
+  assert.equal(updateBadgeLabel(undefined, '0.2.6'), 'Update v0.2.6');
 });
