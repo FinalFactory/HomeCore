@@ -1,10 +1,13 @@
 package modules
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -128,8 +131,12 @@ func (m *Manager) ProxyHandler() http.Handler {
 			return
 		}
 
+		transport := m.proxyTransport
+		if transport == nil && m.http != nil {
+			transport = m.http.Transport
+		}
 		proxy := httputil.ReverseProxy{
-			Transport: m.http.Transport,
+			Transport: transport,
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				req := pr.Out
 				req.URL.Path = "/" + path
@@ -158,7 +165,12 @@ func (m *Manager) ProxyHandler() http.Handler {
 			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 				log.Printf("proxy to %s: %v", id, err)
-				proxyError(w, 502, "module "+id+" unreachable")
+				var netErr net.Error
+				if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+					proxyError(w, http.StatusGatewayTimeout, "module "+id+" timed out waiting for a response")
+					return
+				}
+				proxyError(w, http.StatusBadGateway, "module "+id+" unreachable")
 			},
 		}
 		proxy.ServeHTTP(w, r)

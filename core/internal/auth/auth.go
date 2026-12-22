@@ -246,6 +246,10 @@ func (s *Service) RequireAuth(next http.Handler) http.Handler {
 	})
 }
 
+func ContextWithUser(ctx context.Context, u *User) context.Context {
+	return context.WithValue(ctx, userCtxKey, u)
+}
+
 func UserFromContext(ctx context.Context) *User {
 	u, _ := ctx.Value(userCtxKey).(*User)
 	return u

@@ -65,9 +65,10 @@ type Manager struct {
 	opts        RuntimeOptions
 	coreVersion string
 	mu          sync.RWMutex
-	cache       map[string]*ModuleRecord
-	http        *http.Client
-	reloadMu    sync.Mutex
+	cache          map[string]*ModuleRecord
+	http           *http.Client
+	proxyTransport http.RoundTripper
+	reloadMu       sync.Mutex
 	updateMu    sync.RWMutex
 	lastReport  *UpdateCheckReport
 	autoCheck   *bool
@@ -85,9 +86,15 @@ func NewManager(db *pgxpool.Pool, privKey ed25519.PrivateKey, dockerSock string)
 			Transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
 				TLSHandshakeTimeout:   5 * time.Second,
-				ResponseHeaderTimeout: 15 * time.Second,
+				ResponseHeaderTimeout: 5 * time.Second,
 				IdleConnTimeout:       90 * time.Second,
 			},
+		},
+		proxyTransport: &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 3 * time.Minute,
+			IdleConnTimeout:       90 * time.Second,
 		},
 	}
 }
