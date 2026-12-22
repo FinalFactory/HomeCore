@@ -1,0 +1,4 @@
+fints==5.0.1
+mt-940==5.1.3
+sepaxml==2.7.0
+defusedxml==0.7.1

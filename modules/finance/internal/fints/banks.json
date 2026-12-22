@@ -1,0 +1,7 @@
+{
+ "76050101":{"name":"Sparkasse Nürnberg","bic":"SSKNDE77XXX","url":"https://banking-by1.s-fints-pt-by.de/fints30"},
+ "70150000":{"name":"Stadtsparkasse München","bic":"SSKMDEMMXXX","url":"https://banking-by6.s-fints-pt-by.de/fints30"},
+ "10050000":{"name":"Berliner Sparkasse","bic":"BELADEBEXXX","url":"https://banking-be3.s-fints-pt-be.de/fints30"},
+ "37050198":{"name":"Sparkasse KölnBonn","bic":"COLSDE33XXX","url":"https://banking-rl7.s-fints-pt-rl.de/fints30"},
+ "20050550":{"name":"Hamburger Sparkasse","bic":"HASPDEHHXXX","url":"https://banking-hh7.s-fints-pt-hh.de/fints30"}
+}

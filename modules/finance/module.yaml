@@ -1,0 +1,58 @@
+id: core.finance
+name: Finance Hub
+version: 0.1.0
+description: Unified personal & business bank sync (Sparkasse FinTS, PayPal, MoR/CSV), analytics, and local LLM auto-tagging.
+
+runtime:
+  type: container
+  image: ghcr.io/finalfactory/homecore-finance:latest
+  endpoint: http://finance:8085
+  port: 8085
+  health_path: /healthz
+  resources:
+    memory_limit_mb: 256
+    gpu: false
+
+dependencies:
+  core_version: ">=0.2.0 <0.3.0"
+  database: true
+  blob_store: true
+
+permissions:
+  api:
+    - notifications:send
+    - approvals:create
+  events:
+    publish:
+      - finance.tx.ingested
+      - finance.tx.updated
+      - finance.tx.business_flagged
+      - finance.sync.tan_required
+      - finance.sync.error
+      - notify.push
+    subscribe:
+      - approvals.resolved
+  network:
+    egress:
+      - description: German FinTS/HBCI bank servers (Sparkasse etc.), PayPal API, and configured local Ollama LLM
+        ports: [443, 11434]
+        configurable_host: true
+  secrets:
+    - finance_bank_credentials
+    - finance_paypal_credentials
+
+search:
+  enabled: true
+  endpoint: /search
+
+ui:
+  settings_path: /ui/?view=settings
+  widget:
+    enabled: true
+    endpoint: /widget
+    title: Finance Hub
+  nav_items:
+    - label: Finance
+      icon: wallet
+      path: /m/core.finance/ui/
+      mobile_mode: webview
