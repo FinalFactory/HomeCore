@@ -1,6 +1,6 @@
 id: core.finance
 name: Finance Hub
-version: 0.1.0
+version: 0.3.0
 description: Unified personal & business bank sync (Sparkasse FinTS, PayPal, MoR/CSV), analytics, and local LLM auto-tagging.
 
 runtime:
@@ -14,7 +14,7 @@ runtime:
     gpu: false
 
 dependencies:
-  core_version: ">=0.2.0 <0.3.0"
+  core_version: ">=0.3.0 <0.4.0"
   database: true
   blob_store: true
 

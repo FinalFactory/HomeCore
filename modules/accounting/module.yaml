@@ -1,6 +1,6 @@
 id: core.accounting
 name: German Accounting (EÜR & USt)
-version: 0.1.0
+version: 0.3.0
 description: GoBD-hardened German EÜR & VAT accounting with 1-click Kleinunternehmer/Regelbesteuerung switch, E-Rechnung (XRechnung/ZUGFeRD), Buhl Steuer Kennzahl export, and pseudonymized AI audit bridge.
 
 runtime:
@@ -14,7 +14,7 @@ runtime:
     gpu: false
 
 dependencies:
-  core_version: ">=0.2.0 <0.3.0"
+  core_version: ">=0.3.0 <0.4.0"
   modules:
     - id: core.finance
       version: ">=0.1.0"

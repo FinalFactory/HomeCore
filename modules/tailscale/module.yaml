@@ -1,6 +1,6 @@
 id: core.tailscale
 name: Tailscale
-version: 0.2.1
+version: 0.3.0
 runtime:
   type: container
   image: ghcr.io/finalfactory/homecore-tailscale:latest
@@ -8,7 +8,7 @@ runtime:
   port: 8084
   health_path: /healthz
 dependencies:
-  core_version: ">=0.2.0 <0.3.0"
+  core_version: ">=0.2.0 <0.4.0"
 permissions:
   secrets: [tailscale_auth_key]
   network:

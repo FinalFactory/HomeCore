@@ -4,4 +4,4 @@ package version
 // AppVersion is the Core release. Release builds may override it at link time:
 //
 //	go build -ldflags "-X github.com/homecore/homecore/core/internal/version.AppVersion=1.2.3"
-var AppVersion = "0.2.1"
+var AppVersion = "0.3.0"
