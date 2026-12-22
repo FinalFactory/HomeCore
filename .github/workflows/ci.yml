@@ -34,11 +34,14 @@ jobs:
           go-version-file: go.work
           cache-dependency-path: '**/go.sum'
       - name: Vet and race-test workspace modules
+        env:
+          FINANCE_TEST_DATABASE_URL: postgres://postgres:homecore@localhost:5432/homecore_test?sslmode=disable
+          ACCOUNTING_TEST_URL: postgres://postgres:homecore@localhost:5432/homecore_test?sslmode=disable
         run: |
           set -euo pipefail
-          for module in sdk/go core modules/mail modules/calendar modules/llm-sorter modules/tailscale; do
+          for module in sdk/go core modules/mail modules/calendar modules/llm-sorter modules/tailscale modules/finance modules/accounting; do
             echo "::group::$module"
-            (cd "$module" && go vet ./... && go test -race ./...)
+            (cd "$module" && go vet ./... && go test -race -p 1 ./...)
             echo "::endgroup::"
           done
 

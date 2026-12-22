@@ -163,11 +163,79 @@ services:
     networks:
       - homecore-net
 
+  finance:
+    image: ${HOMECORE_REGISTRY:?}/homecore-finance:${HOMECORE_TAG:-v0.2.1}
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: "core.finance"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    environment:
+      CORE_URL: http://core:8080
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
+      NATS_URL: nats://core:4222
+      HOMECORE_MASTER_KEY: ${HOMECORE_MASTER_KEY:?}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b}
+      FINANCE_SYNC_INTERVAL_HOURS: ${FINANCE_SYNC_INTERVAL_HOURS:-6}
+      FINANCE_OLLAMA_ENABLED: ${FINANCE_OLLAMA_ENABLED:-true}
+      FINANCE_DATA_DIR: /data/finance
+    volumes:
+      - finance_data:/data/finance
+    networks:
+      - homecore-net
+
+  accounting:
+    image: ${HOMECORE_REGISTRY:?}/homecore-accounting:${HOMECORE_TAG:-v0.2.1}
+    restart: unless-stopped
+    labels:
+      homecore.managed: "true"
+      homecore.module.id: "core.accounting"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+      finance:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8086/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    environment:
+      CORE_URL: http://core:8080
+      DATABASE_URL: postgres://homecore:${POSTGRES_PASSWORD:?}@postgres:5432/homecore?sslmode=disable
+      NATS_URL: nats://core:4222
+      HOMECORE_INTERNAL_SECRET: ${HOMECORE_INTERNAL_SECRET:?}
+      FINANCE_URL: http://finance:8085
+      MAIL_URL: http://mail:8081
+      ACCOUNTING_VAULT_DIR: /data/accounting-vault
+    volumes:
+      - accounting_vault:/data/accounting-vault
+    networks:
+      - homecore-net
+
 volumes:
   ts_state:
   pg_data:
   nats_data:
   mail_blobs:
+  finance_data:
+  accounting_vault:
 
 networks:
   homecore-net:

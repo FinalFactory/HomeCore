@@ -2,7 +2,9 @@ go 1.27.4
 
 use (
 	./core
+	./modules/accounting
 	./modules/calendar
+	./modules/finance
 	./modules/llm-sorter
 	./modules/mail
 	./modules/tailscale
