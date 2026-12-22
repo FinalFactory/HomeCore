@@ -1,0 +1,145 @@
+{
+  "year": 2026,
+  "fields": {
+    "income": [
+      "111",
+      "Betriebseinnahmen als Kleinunternehmer",
+      "8195",
+      "4185"
+    ],
+    "taxable": [
+      "112",
+      "Umsatzsteuerpflichtige Betriebseinnahmen",
+      "8400",
+      "4400"
+    ],
+    "foreign": [
+      "103",
+      "Steuerfreie und nicht steuerbare Betriebseinnahmen",
+      "8336",
+      "4336"
+    ],
+    "vat": [
+      "140",
+      "Vereinnahmte Umsatzsteuer",
+      "1776",
+      "3806"
+    ],
+    "expense": [
+      "183",
+      "Übrige unbeschränkt abziehbare Betriebsausgaben",
+      "4900",
+      "6300"
+    ],
+    "fee": [
+      "183",
+      "Plattformprovision",
+      "4970",
+      "6855"
+    ],
+    "input": [
+      "185",
+      "Gezahlte Vorsteuerbeträge",
+      "1576",
+      "1406"
+    ],
+    "vat_payment": [
+      "186",
+      "An das Finanzamt gezahlte Umsatzsteuer",
+      "1780",
+      "3820"
+    ],
+    "asset_afa": [
+      "130",
+      "AfA auf bewegliche Wirtschaftsgüter",
+      "4830",
+      "6220"
+    ],
+    "gwg": [
+      "132",
+      "Geringwertige Wirtschaftsgüter",
+      "4855",
+      "6260"
+    ],
+    "equipment": [
+      "183",
+      "Ausstattung",
+      "4980",
+      "6845"
+    ],
+    "service": [
+      "183",
+      "Dienstleistungen",
+      "4900",
+      "6300"
+    ],
+    "privateinlage": [
+      "126",
+      "Einlagen",
+      "1890",
+      "2180"
+    ],
+    "privatentnahme": [
+      "125",
+      "Entnahmen",
+      "1800",
+      "2100"
+    ],
+    "ust_19": [
+      "81",
+      "Umsätze 19 %"
+    ],
+    "ust_7": [
+      "86",
+      "Umsätze 7 %"
+    ],
+    "eu_b2b_rc_out": [
+      "21",
+      "Sonstige Leistungen im EU-Ausland"
+    ],
+    "ust_0_export": [
+      "45",
+      "Übrige nicht steuerbare Umsätze"
+    ],
+    "rc_13b_eu_in": [
+      "46",
+      "EU-Leistungen § 13b"
+    ],
+    "rc_13b_noneu_in": [
+      "84",
+      "Andere Leistungen § 13b"
+    ],
+    "rcEU": [
+      "47",
+      "Steuer § 13b EU"
+    ],
+    "rcOther": [
+      "85",
+      "Steuer § 13b Drittland"
+    ],
+    "vorsteuer": [
+      "66",
+      "Abziehbare Vorsteuer"
+    ],
+    "rcInput": [
+      "67",
+      "Vorsteuer § 13b"
+    ],
+    "balance": [
+      "83",
+      "Zahllast / Erstattung"
+    ],
+    "zm": [
+      "ZM",
+      "Innergemeinschaftliche Leistungen"
+    ],
+    "oss_eu_b2c": [
+      "OSS",
+      "EU-Fernverkäufe"
+    ],
+    "asset": [
+      "AVEÜR",
+      "Abschreibung im Wirtschaftsjahr"
+    ]
+  }
+}

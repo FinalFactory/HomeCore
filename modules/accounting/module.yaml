@@ -1,0 +1,63 @@
+id: core.accounting
+name: German Accounting (EÜR & USt)
+version: 0.1.0
+description: GoBD-hardened German EÜR & VAT accounting with 1-click Kleinunternehmer/Regelbesteuerung switch, E-Rechnung (XRechnung/ZUGFeRD), Buhl Steuer Kennzahl export, and pseudonymized AI audit bridge.
+
+runtime:
+  type: container
+  image: ghcr.io/finalfactory/homecore-accounting:latest
+  endpoint: http://accounting:8086
+  port: 8086
+  health_path: /healthz
+  resources:
+    memory_limit_mb: 256
+    gpu: false
+
+dependencies:
+  core_version: ">=0.2.0 <0.3.0"
+  modules:
+    - id: core.finance
+      version: ">=0.1.0"
+  database: true
+  blob_store: true
+
+permissions:
+  api:
+    - finance:read_business_feed
+    - mail:read_list
+    - mail:read_body
+    - mail:read_attachments
+    - mail:send
+    - approvals:create
+    - notifications:send
+  events:
+    subscribe:
+      - finance.tx.business_flagged
+      - finance.tx.updated
+      - mail.received
+      - mail.enriched
+      - approvals.resolved
+    publish:
+      - accounting.booking.posted
+      - accounting.audit.alert
+      - accounting.invoice.issued
+      - notify.push
+  network:
+    egress: [] # Zero direct internet egress! Purely internal; VIES VAT checks optional later, AI runs via Core Assistant.
+  secrets: []
+
+search:
+  enabled: true
+  endpoint: /search
+
+ui:
+  settings_path: /ui/?view=settings
+  widget:
+    enabled: true
+    endpoint: /widget
+    title: Accounting
+  nav_items:
+    - label: Accounting
+      icon: landmark
+      path: /m/core.accounting/ui/
+      mobile_mode: webview
