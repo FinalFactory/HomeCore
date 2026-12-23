@@ -2,11 +2,23 @@ name: Publish Docker images
 
 on:
   push:
-    tags: ['v*']
+    tags:
+      - 'v*'
+      - 'core-v*'
+      - 'mail-v*'
+      - 'calendar-v*'
+      - 'llm-sorter-v*'
+      - 'tailscale-v*'
+      - 'finance-v*'
+      - 'accounting-v*'
   workflow_dispatch:
     inputs:
+      modules:
+        description: 'Comma-separated targets (core,mail,calendar,llm-sorter,tailscale,finance,accounting), "all", or "auto"'
+        required: false
+        default: 'auto'
       tag:
-        description: 'Image tag to publish (defaults to ref name)'
+        description: 'Optional version tag override (e.g. v0.3.3)'
         required: false
         default: ''
 
@@ -15,26 +27,205 @@ permissions:
   packages: write
 
 jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_targets: ${{ steps.plan.outputs.has_targets }}
+      summary: ${{ steps.plan.outputs.summary }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect changed targets and per-module versions
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          INPUT_MODULES: ${{ inputs.modules }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          TARGETS = {
+              "core": {
+                  "dockerfile": "core/Dockerfile",
+                  "prefixes": ("core/", "web/", "skins/", "sdk/go/"),
+                  "exact": ("go.work", "go.work.sum"),
+                  "regex": (r"^modules/[^/]+/module\.yaml$",),
+              },
+              "mail": {
+                  "dockerfile": "modules/mail/Dockerfile",
+                  "prefixes": ("modules/mail/", "sdk/go/"),
+                  "exact": (),
+                  "regex": (),
+              },
+              "calendar": {
+                  "dockerfile": "modules/calendar/Dockerfile",
+                  "prefixes": ("modules/calendar/", "sdk/go/"),
+                  "exact": (),
+                  "regex": (),
+              },
+              "llm-sorter": {
+                  "dockerfile": "modules/llm-sorter/Dockerfile",
+                  "prefixes": ("modules/llm-sorter/", "sdk/go/"),
+                  "exact": (),
+                  "regex": (),
+              },
+              "tailscale": {
+                  "dockerfile": "modules/tailscale/Dockerfile",
+                  "prefixes": ("modules/tailscale/", "sdk/go/"),
+                  "exact": (),
+                  "regex": (),
+              },
+              "finance": {
+                  "dockerfile": "modules/finance/Dockerfile",
+                  "prefixes": ("modules/finance/", "sdk/go/"),
+                  "exact": (),
+                  "regex": (),
+              },
+              "accounting": {
+                  "dockerfile": "modules/accounting/Dockerfile",
+                  "prefixes": ("modules/accounting/", "sdk/go/"),
+                  "exact": (),
+                  "regex": (),
+              },
+          }
+          ORDER = list(TARGETS.keys())
+
+          def read_core_version():
+              with open("core/internal/version/version.go", "r", encoding="utf-8") as f:
+                  m = re.search(r'AppVersion\s*=\s*"([^"]+)"', f.read())
+              if not m:
+                  raise RuntimeError("Could not parse AppVersion from core/internal/version/version.go")
+              return m.group(1).strip().lstrip("v")
+
+          def read_module_version(name):
+              path = f"modules/{name}/module.yaml"
+              with open(path, "r", encoding="utf-8") as f:
+                  for line in f:
+                      m = re.match(r'^\s*version:\s*"?([^"#\s]+)"?', line)
+                      if m:
+                          return m.group(1).strip().lstrip("v")
+              raise RuntimeError(f"Could not parse version from {path}")
+
+          def target_version(name, scoped_target=None, scoped_ver=None, repo_tag=None):
+              if scoped_target == name and scoped_ver:
+                  return scoped_ver.lstrip("v")
+              if name == "core":
+                  if repo_tag and repo_tag.startswith("v"):
+                      return repo_tag[1:]
+                  return read_core_version()
+              ver = read_module_version(name)
+              # Propagate prerelease suffix (e.g. -rc.1) when building from a prerelease repo tag.
+              if repo_tag and "-" in repo_tag and "-" not in ver:
+                  ver = ver + "-" + repo_tag.split("-", 1)[1]
+              return ver
+
+          def git(*args):
+              try:
+                  return subprocess.check_output(["git", *args], text=True, stderr=subprocess.DEVNULL).strip()
+              except subprocess.CalledProcessError:
+                  return ""
+
+          def changed_targets_since_prev_tag(ref_name):
+              tags = [t for t in git("tag", "--merged", "HEAD^", "--sort=-v:refname", "v*").splitlines() if t and t != ref_name]
+              if not tags:
+                  print("No previous v* tag found; building all targets.")
+                  return list(ORDER)
+              prev = tags[0]
+              files = [f for f in git("diff", "--name-only", f"{prev}..HEAD").splitlines() if f]
+              print(f"Comparing {prev}..HEAD ({len(files)} changed files):")
+              for f in files:
+                  print(f"  - {f}")
+              selected = []
+              for name in ORDER:
+                  cfg = TARGETS[name]
+                  matched = False
+                  for f in files:
+                      if f in cfg["exact"] or any(f.startswith(p) for p in cfg["prefixes"]) or any(re.match(rx, f) for rx in cfg["regex"]):
+                          matched = True
+                          break
+                  if matched:
+                      selected.append(name)
+              return selected
+
+          event = os.environ.get("EVENT_NAME", "")
+          ref_name = (os.environ.get("INPUT_TAG") or os.environ.get("REF_NAME") or "").strip()
+          input_modules = (os.environ.get("INPUT_MODULES") or "").strip()
+          owner = os.environ.get("REPO_OWNER", "").lower()
+
+          scoped_target = None
+          scoped_ver = None
+          for name in ORDER:
+              prefix = f"{name}-v"
+              if ref_name.startswith(prefix):
+                  scoped_target = name
+                  scoped_ver = ref_name[len(name) + 1:]
+                  break
+
+          if event == "workflow_dispatch" and input_modules and input_modules.lower() != "auto":
+              if input_modules.lower() == "all":
+                  selected = list(ORDER)
+              else:
+                  selected = [m.strip() for m in input_modules.split(",") if m.strip()]
+                  invalid = [m for m in selected if m not in TARGETS]
+                  if invalid:
+                      sys.exit(f"Unknown target(s): {', '.join(invalid)}")
+          elif scoped_target:
+              selected = [scoped_target]
+          else:
+              selected = changed_targets_since_prev_tag(ref_name)
+
+          matrix = []
+          summary_lines = []
+          for name in selected:
+              ver = target_version(
+                  name,
+                  scoped_target=scoped_target,
+                  scoped_ver=scoped_ver,
+                  repo_tag=ref_name if ref_name.startswith("v") else None,
+              )
+              matrix.append({
+                  "name": name,
+                  "dockerfile": TARGETS[name]["dockerfile"],
+                  "version": ver,
+              })
+              summary_lines.append(f"- `ghcr.io/{owner}/homecore-{name}:v{ver}`")
+
+          ver_part = scoped_ver if scoped_target else ref_name
+          prerelease = "true" if ("-" in ver_part) else "false"
+          print("Selected build matrix:", json.dumps(matrix, indent=2))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"matrix={json.dumps(matrix)}\n")
+              out.write(f"has_targets={'true' if matrix else 'false'}\n")
+              out.write(f"prerelease={prerelease}\n")
+              out.write("summary<<EOF\n")
+              if summary_lines:
+                  out.write("\n".join(summary_lines) + "\n")
+              else:
+                  out.write("- *(No container images changed in this release.)*\n")
+              out.write("EOF\n")
+          PY
+
   publish:
+    needs: detect
+    if: needs.detect.outputs.has_targets == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: core
-            dockerfile: core/Dockerfile
-          - name: mail
-            dockerfile: modules/mail/Dockerfile
-          - name: calendar
-            dockerfile: modules/calendar/Dockerfile
-          - name: llm-sorter
-            dockerfile: modules/llm-sorter/Dockerfile
-          - name: tailscale
-            dockerfile: modules/tailscale/Dockerfile
-          - name: finance
-            dockerfile: modules/finance/Dockerfile
-          - name: accounting
-            dockerfile: modules/accounting/Dockerfile
+        include: ${{ fromJson(needs.detect.outputs.matrix) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -47,21 +238,19 @@ jobs:
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
 
-      - name: Build and push ${{ matrix.name }} image
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
+      - name: Build and push ${{ matrix.name }} (v${{ matrix.version }})
         run: |
           set -euo pipefail
           owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
-          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          ver="${{ matrix.version }}"
+          tag="v${ver}"
           image="ghcr.io/${owner}/homecore-${{ matrix.name }}"
 
           tags=("--tag" "${image}:${tag}")
           # Tag :rc for prereleases, and move :latest only for clean semver releases
-          if [[ "$tag" == *-* ]]; then
+          if [[ "$ver" == *-* ]]; then
             tags+=("--tag" "${image}:rc")
-          fi
-          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          elif [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             tags+=("--tag" "${image}:latest")
           fi
 
@@ -78,7 +267,7 @@ jobs:
           docker buildx build \
             --platform linux/amd64 \
             --file "${{ matrix.dockerfile }}" \
-            --build-arg "APP_VERSION=${tag#v}" \
+            --build-arg "APP_VERSION=${ver}" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.version=${tag}" \
@@ -88,40 +277,31 @@ jobs:
             .
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: publish
+    needs: [detect, publish]
+    if: always() && startsWith(github.ref, 'refs/tags/') && needs.detect.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Prepare release notes
+        env:
+          IMAGE_SUMMARY: ${{ needs.detect.outputs.summary }}
         run: |
           set -euo pipefail
           owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           tag="${GITHUB_REF_NAME}"
-          if [[ "$tag" == *-* ]]; then
-            echo "IS_PRERELEASE=true" >> "$GITHUB_ENV"
-          else
-            echo "IS_PRERELEASE=false" >> "$GITHUB_ENV"
-          fi
           cat <<EOF > release-notes.md
-          ## Container Images (\`ghcr.io/${owner}\`)
+          ## Updated Container Images (\`ghcr.io/${owner}\`)
 
-          - \`ghcr.io/${owner}/homecore-core:${tag}\`
-          - \`ghcr.io/${owner}/homecore-mail:${tag}\`
-          - \`ghcr.io/${owner}/homecore-calendar:${tag}\`
-          - \`ghcr.io/${owner}/homecore-llm-sorter:${tag}\`
-          - \`ghcr.io/${owner}/homecore-tailscale:${tag}\`
-          - \`ghcr.io/${owner}/homecore-finance:${tag}\`
-          - \`ghcr.io/${owner}/homecore-accounting:${tag}\`
+          ${IMAGE_SUMMARY}
 
           Deploy with [deploy/docker-compose.prod.yml](https://github.com/${GITHUB_REPOSITORY}/blob/${tag}/deploy/docker-compose.prod.yml).
           EOF
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85af677262 # v2
         with:
           name: HomeCore ${{ github.ref_name }}
           body_path: release-notes.md
           generate_release_notes: true
-          prerelease: ${{ env.IS_PRERELEASE }}
+          prerelease: ${{ needs.detect.outputs.prerelease == 'true' }}
