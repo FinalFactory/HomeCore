@@ -2,8 +2,21 @@ import { $, api, esc, fields, notice, run, stamp } from "./skin.js";
 
 const config = $("#config"),
   f = config.elements;
+const DEFAULT_CATEGORIES = [
+  { name: "package", description: "Shipping notifications, parcel tracking, deliveries" },
+  { name: "invoice", description: "Bills, invoices, receipts, payment confirmations" },
+  { name: "appointment", description: "Meetings, bookings, calendar invites, travel reservations" },
+  { name: "security_code", description: "2FA codes, OTPs, login alerts, password resets" },
+  { name: "newsletter", description: "Marketing, digests, product updates, subscriptions" },
+  { name: "personal", description: "Direct messages from people, friends, family, colleagues" },
+  { name: "spam", description: "Unsolicited spam, scams, phishing, prize or lottery frauds" },
+  { name: "other", description: "Everything that does not fit another category" },
+];
+
 let state,
   drafts,
+  categories = [],
+  savedSnapshot = "",
   revision = 0,
   activityID,
   pullTimer,
@@ -50,6 +63,74 @@ function invalidate() {
   revision++;
   $("#feedback").textContent = "";
   $("#pull").className = "";
+  updateDirtyState();
+}
+
+function snapshot() {
+  return JSON.stringify({
+    provider: f.provider.value,
+    endpoint: f.endpoint.value.trim(),
+    model: f.model.value.trim(),
+    fast: !!f.fast.checked,
+    categories: categories.map((c) => ({
+      name: (c.name || "").trim().toLowerCase(),
+      description: (c.description || "").trim(),
+    })),
+  });
+}
+
+function updateDirtyState() {
+  if (!savedSnapshot) return;
+  $("#unsaved-hint").hidden = snapshot() === savedSnapshot;
+}
+
+function renderCategories() {
+  const list = $("#cat-list");
+  $("#cat-count").textContent = categories.length + " configured";
+  list.innerHTML = "";
+  categories.forEach((cat, idx) => {
+    const row = document.createElement("div");
+    row.className = "cat-row";
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.required = true;
+    nameInput.spellcheck = false;
+    nameInput.placeholder = "category_name";
+    nameInput.maxLength = 40;
+    nameInput.value = cat.name || "";
+    nameInput.setAttribute("aria-label", "Category name");
+    nameInput.oninput = () => {
+      categories[idx].name = nameInput.value;
+      updateDirtyState();
+    };
+
+    const descInput = document.createElement("input");
+    descInput.type = "text";
+    descInput.placeholder = "Description / hint for the AI (optional)";
+    descInput.maxLength = 200;
+    descInput.value = cat.description || "";
+    descInput.setAttribute("aria-label", "Category description");
+    descInput.oninput = () => {
+      categories[idx].description = descInput.value;
+      updateDirtyState();
+    };
+
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "cat-rm";
+    rm.textContent = "×";
+    rm.title = "Remove category";
+    rm.setAttribute("aria-label", "Remove " + (cat.name || "category"));
+    rm.disabled = categories.length <= 1;
+    rm.onclick = () => {
+      categories.splice(idx, 1);
+      renderCategories();
+      updateDirtyState();
+    };
+
+    row.append(nameInput, descInput, rm);
+    list.append(row);
+  });
 }
 function provider() {
   const cloud = f.provider.value === "openai";
@@ -81,7 +162,15 @@ function initialize(c) {
   f.provider.value = c.provider;
   f.fast.checked = !!c.disable_thinking;
   f.consent.checked = c.privacy_warning_acknowledged;
+  categories = (
+    Array.isArray(c.categories) && c.categories.length
+      ? c.categories
+      : DEFAULT_CATEGORIES
+  ).map((cat) => ({ name: cat.name || "", description: cat.description || "" }));
+  renderCategories();
   provider();
+  savedSnapshot = snapshot();
+  updateDirtyState();
   for (const el of [
     f.provider,
     $("#save"),
@@ -89,6 +178,9 @@ function initialize(c) {
     $("#pull"),
     $("#probe"),
     $("#test button"),
+    $("#cat-add"),
+    $("#cat-reset"),
+    $("#cat-save"),
   ])
     el.disabled = false;
 }
@@ -115,19 +207,41 @@ function payload() {
     model: f.model.value.trim(),
     disable_thinking: !cloud && f.fast.checked,
     privacy_warning_acknowledged: cloud && f.consent.checked,
+    categories: categories.map((c) => ({
+      name: (c.name || "").trim().toLowerCase().replace(/\s+/g, "_"),
+      description: (c.description || "").trim(),
+    })),
   };
   if (cloud && (f.key.value || f.clear.checked))
     data.api_key = f.clear.checked ? "" : f.key.value;
   return data;
 }
 
-config.onsubmit = run(async () => {
+async function saveAll(message) {
+  if (!config.reportValidity() || !$("#categories").reportValidity()) return;
   const c = await api("config", "PUT", payload());
   f.key.value = "";
   status(await api("status"));
   initialize(c);
-  notice("Settings saved");
-});
+  notice(message);
+}
+
+config.onsubmit = run(() => saveAll("Settings saved"));
+$("#categories").onsubmit = run(() => saveAll("Categories saved"));
+
+$("#cat-add").onclick = () => {
+  categories.push({ name: "", description: "" });
+  renderCategories();
+  updateDirtyState();
+  const inputs = $("#cat-list").querySelectorAll(".cat-row input");
+  if (inputs.length >= 2) inputs[inputs.length - 2].focus();
+};
+
+$("#cat-reset").onclick = () => {
+  categories = DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+  renderCategories();
+  updateDirtyState();
+};
 
 $("#fetch").onclick = run(async () => {
   if (!f.endpoint.reportValidity()) return;

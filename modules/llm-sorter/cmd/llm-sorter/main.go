@@ -190,7 +190,9 @@ func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 	})
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(s.client().Config)
+		cfg := s.client().Config
+		cfg.Categories = cfg.EffectiveCategories()
+		json.NewEncoder(w).Encode(cfg)
 	})
 	mux.HandleFunc("PUT /config", func(w http.ResponseWriter, r *http.Request) {
 		if !admin(w, r) {
@@ -201,6 +203,19 @@ func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 			return
 		}
 		c := input.Config
+		if len(c.Categories) > 0 {
+			norm, err := llm.NormalizeCategories(c.Categories)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			c.Categories = norm
+		} else {
+			// Preserve existing custom categories if omitted by an older client.
+			s.mu.RLock()
+			c.Categories = append([]llm.Category(nil), s.config.Categories...)
+			s.mu.RUnlock()
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		key, sealed := s.apiKey, s.sealedKey
@@ -223,7 +238,9 @@ func (s *service) routes(keys *sdk.PublicKeyProvider) http.Handler {
 		s.config = c
 		s.apiKey, s.sealedKey = key, sealed
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(c)
+		respCfg := c
+		respCfg.Categories = respCfg.EffectiveCategories()
+		json.NewEncoder(w).Encode(respCfg)
 	})
 	mux.HandleFunc("POST /classify", func(w http.ResponseWriter, r *http.Request) {
 		if claims := sdk.ClaimsFromContext(r.Context()); claims == nil || !claims.IsAdmin() {

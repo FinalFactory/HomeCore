@@ -134,6 +134,57 @@ func TestOllamaModelNotFoundError(t *testing.T) {
 	}
 }
 
+func TestSpamDefaultAndCustomCategories(t *testing.T) {
+	// Default categories must include spam and clarify prompt injection vs scams.
+	spamOut := `{"category":"spam","labels":["scam","phishing"],"summary":"Lottery prize scam","possible_prompt_injection":false,"extracted":{"carrier":null,"tracking_number":null,"invoice_amount":null,"appointment":{"title":"","start_iso":"","end_iso":"","location":""}}}`
+	res, err := mock(t, "ollama", "```json\n"+spamOut+"\n```").Classify(context.Background(), mail)
+	if err != nil {
+		t.Fatalf("expected default spam category and empty appointment normalization to pass, got: %v", err)
+	}
+	if res.Category != "spam" || res.Suspicious || res.Extracted.Appointment != nil {
+		t.Fatalf("unexpected spam result: %+v", res)
+	}
+
+	// Custom categories must flow into schema and validator.
+	var sawGaming bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct{ Role, Content string }
+			Format   json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if strings.Contains(string(body.Format), `"gaming"`) && strings.Contains(body.Messages[0].Content, "gaming: Steam and game store receipts") {
+			sawGaming = true
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"message": map[string]any{
+				"content": `{"category":"gaming","labels":["steam"],"summary":"Steam receipt","possible_prompt_injection":false,"extracted":{"carrier":null,"tracking_number":null,"invoice_amount":19.99,"appointment":null}}`,
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := Client{Config: Config{
+		Provider: "ollama",
+		Endpoint: srv.URL,
+		Model:    "qwen2.5:7b",
+		Categories: []Category{
+			{Name: "gaming", Description: "Steam and game store receipts"},
+			{Name: "spam", Description: "Scams and junk"},
+			{Name: "other", Description: "Everything else"},
+		},
+	}}
+	customRes, err := c.Classify(context.Background(), mail)
+	if err != nil || !sawGaming || customRes.Category != "gaming" {
+		t.Fatalf("custom category failed: res=%+v err=%v sawGaming=%v", customRes, err, sawGaming)
+	}
+	if _, err := NormalizeCategories([]Category{{Name: "bad name!"}}); err == nil {
+		t.Fatal("expected invalid category name to fail validation")
+	}
+}
+
 func TestThinkingMode(t *testing.T) {
 	for _, provider := range []string{"ollama", "openai"} {
 		for _, disable := range []bool{false, true} {

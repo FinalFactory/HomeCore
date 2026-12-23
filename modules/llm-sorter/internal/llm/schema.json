@@ -3,7 +3,7 @@
   "additionalProperties": false,
   "required": ["category", "labels", "summary", "possible_prompt_injection", "extracted"],
   "properties": {
-    "category": {"type": "string", "enum": ["package", "invoice", "appointment", "security_code", "newsletter", "personal", "other"]},
+    "category": {"type": "string", "enum": ["package", "invoice", "appointment", "security_code", "newsletter", "personal", "spam", "other"]},
     "labels": {"type": "array", "items": {"type": "string"}},
     "summary": {"type": "string"},
     "possible_prompt_injection": {"type": "boolean"},

@@ -99,8 +99,11 @@
             <span class="badge">Classifier test</span>
           </div>
           <small
-            >Uses the saved provider. Samples stay out of activity and create no
-            approvals.</small
+            >Uses the saved provider &amp; categories. Samples stay out of
+            activity and create no approvals.</small
+          >
+          <small id="unsaved-hint" class="warn" hidden
+            >You have unsaved settings — save before testing.</small
           >
           <label
             >Subject<input
@@ -118,6 +121,25 @@
           <div id="result" aria-live="polite"></div>
         </form>
       </div>
+      <form class="card stack" id="categories">
+        <div class="row between">
+          <div class="row">
+            <h2>Categories</h2>
+            <small id="cat-count"></small>
+          </div>
+          <div class="row">
+            <button type="button" id="cat-add" disabled>+ Add category</button>
+            <button type="button" id="cat-reset" disabled>Reset defaults</button>
+            <button id="cat-save" class="primary" disabled>Save categories</button>
+          </div>
+        </div>
+        <small
+          >Define the categories the classifier can assign. Short descriptions
+          guide the model (for example, what counts as <code>spam</code> or a
+          custom bucket like <code>gaming</code> or <code>work</code>).</small
+        >
+        <div id="cat-list" class="stack"></div>
+      </form>
       <section class="card stack">
         <div class="row between">
           <h2>Recent classifications</h2>
