@@ -299,9 +299,18 @@ jobs:
           EOF
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85af677262 # v2
-        with:
-          name: HomeCore ${{ github.ref_name }}
-          body_path: release-notes.md
-          generate_release_notes: true
-          prerelease: ${{ needs.detect.outputs.prerelease == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IS_PRERELEASE: ${{ needs.detect.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          flags=(--title "HomeCore ${tag}" --notes-file release-notes.md --generate-notes)
+          if [[ "${IS_PRERELEASE}" == "true" ]]; then
+            flags+=(--prerelease)
+          fi
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            gh release edit "${tag}" --title "HomeCore ${tag}" --notes-file release-notes.md
+          else
+            gh release create "${tag}" "${flags[@]}"
+          fi
