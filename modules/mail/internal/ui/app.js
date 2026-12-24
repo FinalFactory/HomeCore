@@ -32,15 +32,19 @@ const FOLDERS = [
   ["starred", "Starred", "star"],
   ["sent", "Sent", "send"],
   ["archived", "Archive", "archive"],
+  ["spam", "Spam", "spam"],
   ["trash", "Trash", "trash"],
   ["all", "All mail", "mails"],
 ];
 let accounts = [],
   providers = [],
+  labelList = [],
+  spamCount = 0,
   editingProviderId = null,
   selectProviderAfterSave = false,
   filter = "",
   filterGroup = null,
+  activeLabel = "",
   view = "inbox",
   selected,
   version = 0,
@@ -707,10 +711,51 @@ function unreadTotal() {
 }
 function renderFolders() {
   const unread = unreadTotal();
-  $("#folders").innerHTML = FOLDERS.map(
-    ([id, label, glyph]) =>
-      `<button type="button" data-view="${id}" aria-pressed="${view === id}" title="${label}">${icon(glyph)}<span class="name">${label}</span>${id === "inbox" && unread ? count(unread) : ""}</button>`,
-  ).join("");
+  $("#folders").innerHTML = FOLDERS.map(([id, label, glyph]) => {
+    const badge =
+      id === "inbox" && unread
+        ? count(unread)
+        : id === "spam" && spamCount
+          ? count(spamCount)
+          : "";
+    return `<button type="button" data-view="${id}" aria-pressed="${!activeLabel && view === id}" title="${label}">${icon(glyph)}<span class="name">${label}</span>${badge}</button>`;
+  }).join("");
+}
+function renderLabelsNav() {
+  const heading = $("#labelsHeading");
+  const nav = $("#labelsNav");
+  if (!heading || !nav) return;
+  const visible = labelList.length > 0;
+  heading.hidden = !visible;
+  nav.hidden = !visible;
+  if (!visible) {
+    nav.innerHTML = "";
+    return;
+  }
+  nav.innerHTML = labelList
+    .map((l) => {
+      const tip = l.unread
+        ? `${l.name} (${l.unread} unread, ${l.count} total)`
+        : `${l.name} (${l.count})`;
+      return `<button type="button" data-label-view="${esc(l.name)}" aria-pressed="${activeLabel === l.name}" title="${esc(tip)}">${icon("tag")}<span class="name">${esc(l.name)}</span>${count(l.count)}</button>`;
+    })
+    .join("");
+}
+async function loadLabels() {
+  if (settings) return;
+  const q = new URLSearchParams();
+  if (filter) q.set("account_id", filter);
+  else if (filterGroup?.ids?.length) q.set("account_ids", filterGroup.ids.join(","));
+  try {
+    const data = await api("labels" + (q.toString() ? "?" + q : ""));
+    labelList = Array.isArray(data?.labels) ? data.labels : [];
+    spamCount = Number(data?.spam_count || 0);
+  } catch {
+    labelList = [];
+    spamCount = 0;
+  }
+  renderFolders();
+  renderLabelsNav();
 }
 function renderAccounts() {
   const dups = duplicateLabelSet();
@@ -927,6 +972,7 @@ const actions = {
   mark_read: "Mark read",
   star: "Star",
   archive: "Archive",
+  mark_spam: "Move to Spam",
   notify_high: "High priority notification",
   suppress_push: "Suppress push notifications",
 };
@@ -937,6 +983,9 @@ const conditionFields = {
   subject: "Subject",
   body: "Body",
   has_attachment: "Has attachment",
+  ai_category: "AI category",
+  ai_label: "AI label",
+  label: "Label",
 };
 const operators = {
   contains: "contains",
@@ -1145,8 +1194,10 @@ function listHead() {
   const q = search.value.trim();
   const one = messages.length === 1 && !hasMore;
   const total = messages.length + (hasMore ? "+ " : " ");
-  const unread = view === "inbox" && !q ? unreadTotal() : 0;
-  const where = FOLDERS.find(([id]) => id === view)[1];
+  const unread = !activeLabel && view === "inbox" && !q ? unreadTotal() : 0;
+  const where = activeLabel
+    ? "Label · " + activeLabel
+    : (FOLDERS.find(([id]) => id === view)?.[1] || "Inbox");
   const activeAcct = filter ? accounts.find((a) => a.id === filter) : null;
   const who = activeAcct
     ? accountDisplayName(activeAcct)
@@ -1200,6 +1251,9 @@ async function loadMessages(append = false) {
     account_id: filter,
     offset: append ? messages.length : 0,
   });
+  if (activeLabel) {
+    query.set("label", activeLabel);
+  }
   if (!filter && filterGroup?.ids?.length) {
     query.set("account_ids", filterGroup.ids.join(","));
   }
@@ -1814,6 +1868,7 @@ function renderDetail(m, html = !!m.body_html?.trim()) {
       <span class="sep"></span>
       ${tool(`data-flag="is_starred" aria-pressed="${!!m.is_starred}"`, "star", m.is_starred ? "Unstar" : "Star", "aux" + (m.is_starred ? " starred" : ""))}
       ${tool('data-flag="is_archived"', m.is_archived ? "inbox" : "archive", m.is_archived ? "Unarchive" : "Archive", "aux")}
+      ${tool('data-flag="is_spam"', m.is_spam ? "inbox" : "spam", m.is_spam ? "Not spam" : "Mark as Spam", "aux", m.is_spam ? "Not spam" : "Spam")}
       ${tool(`data-flag="is_read" ${pendingRead.has(m.id) ? "disabled" : ""}`, m.is_read ? "mail" : "mail-open", m.is_read ? "Mark unread" : "Mark read", "aux")}
       ${tool('data-flag="is_deleted"', m.is_deleted ? "restore" : "trash", m.is_deleted ? "Restore from Trash" : "Move to Trash", "aux", m.is_deleted ? "Restore" : "Trash")}
       ${m.is_deleted ? tool('id="purge"', "trash", "Delete permanently", "aux danger", "Delete forever") : ""}
@@ -1919,14 +1974,19 @@ async function updateMessage(m, patch) {
     if (copy) Object.assign(copy, patch);
   const leavesView =
     "is_deleted" in patch ||
-    "is_archived" in patch ||
-    (view === "starred" && patch.is_starred === false);
+    "is_spam" in patch ||
+    ("is_archived" in patch && !activeLabel) ||
+    (!activeLabel && view === "starred" && patch.is_starred === false) ||
+    (activeLabel && "labels" in patch && !(patch.labels || []).includes(activeLabel));
   if (open) {
     if (leavesView || patch.is_read === false) closeReader();
     else renderDetail(open, !$("#mailHTML").hidden);
   }
   if (leavesView || "is_read" in patch) await refresh();
-  else rows();
+  else {
+    rows();
+    if ("labels" in patch) await loadLabels();
+  }
 }
 const pendingRead = new Set();
 let opening;
@@ -2073,7 +2133,7 @@ $("#filters").onclick = run(async (e) => {
     filterGroup = { key: match.key, label: match.label, ids: match.ids };
     clearReader();
     renderAccounts();
-    await loadMessages();
+    await Promise.all([loadLabels(), loadMessages()]);
     return;
   }
   if (!("id" in b.dataset)) return;
@@ -2081,14 +2141,25 @@ $("#filters").onclick = run(async (e) => {
   filterGroup = null;
   clearReader();
   renderAccounts();
-  await loadMessages();
+  await Promise.all([loadLabels(), loadMessages()]);
 });
 $("#folders").onclick = run(async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
+  activeLabel = "";
   view = b.dataset.view;
   clearReader();
   renderFolders();
+  renderLabelsNav();
+  await loadMessages();
+});
+$("#labelsNav").onclick = run(async (e) => {
+  const b = e.target.closest("button[data-label-view]");
+  if (!b) return;
+  activeLabel = b.dataset.labelView;
+  clearReader();
+  renderFolders();
+  renderLabelsNav();
   await loadMessages();
 });
 let debounce;
@@ -2127,7 +2198,7 @@ async function refresh(preferProviderID) {
   }
   accounts = (await api("accounts")).accounts;
   renderAccounts();
-  await loadMessages();
+  await Promise.all([loadLabels(), loadMessages()]);
   if (deepItem) {
     const id = deepItem;
     deepItem = null;
@@ -2174,7 +2245,7 @@ if (settings) {
       const aData = await api("accounts");
       accounts = aData.accounts || [];
       renderAccounts();
-      await loadMessages();
+      await Promise.all([loadLabels(), loadMessages()]);
       if (listEl) listEl.scrollTop = scrollTop;
     } catch {
       /* ignore transient background refresh errors */

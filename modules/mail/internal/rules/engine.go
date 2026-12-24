@@ -8,7 +8,7 @@ import (
 )
 
 type Condition struct {
-	Field    string `json:"field"`    // account | from | to | subject | body | has_attachment
+	Field    string `json:"field"`    // account | from | to | subject | body | has_attachment | ai_category | ai_label | label
 	Operator string `json:"operator"` // contains | equals | regex | is_true
 	Value    string `json:"value"`
 }
@@ -18,6 +18,7 @@ type Actions struct {
 	MarkRead     bool     `json:"mark_read,omitempty"`
 	Star         bool     `json:"star,omitempty"`
 	Archive      bool     `json:"archive,omitempty"`
+	MarkSpam     bool     `json:"mark_spam,omitempty"`
 	NotifyHigh   bool     `json:"notify_high,omitempty"`
 	SuppressPush bool     `json:"suppress_push,omitempty"`
 }
@@ -33,6 +34,17 @@ type Rule struct {
 	SafetyMode string      `json:"safety_mode"` // auto | approve
 }
 
+// UsesAI reports whether this rule depends on AI enrichment or message labels,
+// meaning it should be evaluated after Mail Sorter enriches the message.
+func (r Rule) UsesAI() bool {
+	for _, c := range r.Conditions {
+		if c.Field == "ai_category" || c.Field == "ai_label" || c.Field == "label" {
+			return true
+		}
+	}
+	return false
+}
+
 type MessageInput struct {
 	AccountEmail  string
 	From          string
@@ -40,6 +52,9 @@ type MessageInput struct {
 	Subject       string
 	Body          string
 	HasAttachment bool
+	AICategory    string
+	AILabels      []string
+	Labels        []string
 }
 
 type Outcome struct {
@@ -47,6 +62,7 @@ type Outcome struct {
 	MarkRead     bool
 	Star         bool
 	Archive      bool
+	MarkSpam     bool
 	NotifyHigh   bool
 	SuppressPush bool
 	MatchedRules []string
@@ -72,7 +88,7 @@ func (r Rule) Validate() error {
 				return errors.New("attachment conditions require a boolean")
 			}
 			continue
-		case "account", "from", "to", "subject", "body":
+		case "account", "from", "to", "subject", "body", "ai_category", "ai_label", "label":
 		default:
 			return errors.New("invalid condition field")
 		}
@@ -116,6 +132,9 @@ func Evaluate(rules []Rule, msg MessageInput) Outcome {
 		if r.Actions.Archive {
 			out.Archive = true
 		}
+		if r.Actions.MarkSpam {
+			out.MarkSpam = true
+		}
 		if r.Actions.NotifyHigh {
 			out.NotifyHigh = true
 		}
@@ -143,10 +162,43 @@ func matchesRule(r Rule, msg MessageInput) bool {
 	}
 }
 
+func matchText(op, target, value string) bool {
+	tLower := strings.ToLower(target)
+	vLower := strings.ToLower(value)
+	switch op {
+	case "equals":
+		return tLower == vLower
+	case "regex":
+		re, err := regexp.Compile("(?i)" + value)
+		if err != nil {
+			return false
+		}
+		return re.MatchString(target)
+	default: // "contains"
+		return strings.Contains(tLower, vLower)
+	}
+}
+
 func matchesCondition(c Condition, msg MessageInput) bool {
 	if c.Field == "has_attachment" {
 		want := strings.ToLower(c.Value) != "false"
 		return msg.HasAttachment == want
+	}
+	if c.Field == "ai_label" {
+		for _, lbl := range msg.AILabels {
+			if matchText(c.Operator, lbl, c.Value) {
+				return true
+			}
+		}
+		return false
+	}
+	if c.Field == "label" {
+		for _, lbl := range msg.Labels {
+			if matchText(c.Operator, lbl, c.Value) {
+				return true
+			}
+		}
+		return false
 	}
 	var target string
 	switch c.Field {
@@ -160,21 +212,10 @@ func matchesCondition(c Condition, msg MessageInput) bool {
 		target = msg.Subject
 	case "body":
 		target = msg.Body
+	case "ai_category":
+		target = msg.AICategory
 	default:
 		return false
 	}
-	tLower := strings.ToLower(target)
-	vLower := strings.ToLower(c.Value)
-	switch c.Operator {
-	case "equals":
-		return tLower == vLower
-	case "regex":
-		re, err := regexp.Compile("(?i)" + c.Value)
-		if err != nil {
-			return false
-		}
-		return re.MatchString(target)
-	default: // "contains"
-		return strings.Contains(tLower, vLower)
-	}
+	return matchText(c.Operator, target, c.Value)
 }

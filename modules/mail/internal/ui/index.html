@@ -184,6 +184,15 @@
       <symbol id="i-shield" viewBox="0 0 24 24">
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </symbol>
+      <symbol id="i-tag" viewBox="0 0 24 24">
+        <path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" />
+        <circle cx="7.5" cy="7.5" r=".5" fill="currentColor" />
+      </symbol>
+      <symbol id="i-spam" viewBox="0 0 24 24">
+        <polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2" />
+        <line x1="12" x2="12" y1="8" y2="12" />
+        <line x1="12" x2="12.01" y1="16" y2="16" />
+      </symbol>
     </svg>
 
     <div role="status" id="notice" hidden></div>
@@ -196,6 +205,8 @@
           </button>
           <h3 class="label">Folders</h3>
           <nav id="folders" aria-label="Folders"></nav>
+          <h3 class="label" id="labelsHeading" hidden>Labels</h3>
+          <nav id="labelsNav" aria-label="Labels" hidden></nav>
           <div class="railHead">
             <h3 class="label">Accounts</h3>
             <select

@@ -439,8 +439,14 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 
 	sanitizedHTML := htmlsafe.Sanitize(rawHTML.String(), cidImages)
 	plain, snippet := messageText(bodyPlain.String(), sanitizedHTML)
-	// Evaluate Tier-1 deterministic rules.
-	outcome := rules.Evaluate(activeRules, rules.MessageInput{
+	// Evaluate Tier-1 deterministic rules (non-AI rules run on ingest; AI/label rules run after enrichment).
+	var ingestRules []rules.Rule
+	for _, r := range activeRules {
+		if !r.UsesAI() {
+			ingestRules = append(ingestRules, r)
+		}
+	}
+	outcome := rules.Evaluate(ingestRules, rules.MessageInput{
 		AccountEmail:  acc.EmailAddress,
 		From:          fromAddr,
 		To:            strings.Join(toAddrs, ", "),
@@ -479,18 +485,18 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 			id, account_id, folder, imap_uid, message_id_hdr, in_reply_to, thread_key,
 			from_addr, from_name, to_addrs, to_addrs_text, cc_addrs,
 			subject, snippet, body_plain, body_html,
-			is_read, is_starred, is_archived, labels, has_attachments, raw_blob_sha, received_at,uidvalidity,backfill,auth_spf,auth_dkim,auth_dmarc
+			is_read, is_starred, is_archived, is_spam, labels, has_attachments, raw_blob_sha, received_at,uidvalidity,backfill,auth_spf,auth_dkim,auth_dmarc
 		) VALUES (
 			$1, $2, 'INBOX', $3, $4, $5, $6,
 			$7, $8, $9, $10, $11,
 			$12, $13, $14, $15,
-			$16, $17, $18, $19, $20, $21, $22,$23,$24,$25,$26,$27
+			$16, $17, $18, $19, $20, $21, $22,$23,$24,$25,$26,$27,$28
 		) ON CONFLICT (account_id, folder,uidvalidity, imap_uid) DO NOTHING
 	`,
 		id, acc.ID, uid, msgIDHdr, inReplyTo, threadKey,
 		fromAddr, fromName, toAddrs, strings.Join(toAddrs, " "), ccAddrs,
 		subject, snippet, plain, sanitizedHTML,
-		isRead, isStarred, outcome.Archive, labels, len(attachments) > 0, sha, date, acc.UIDValidity, backfill, auth.SPF, auth.DKIM, auth.DMARC,
+		isRead, isStarred, outcome.Archive, outcome.MarkSpam, labels, len(attachments) > 0, sha, date, acc.UIDValidity, backfill, auth.SPF, auth.DKIM, auth.DMARC,
 	)
 	if err != nil {
 		return err
@@ -517,7 +523,7 @@ func (m *Manager) ingestMessage(ctx context.Context, acc *Account, uid int64, ra
 	default:
 	}
 	if m.js != nil && !backfill {
-		if !isRead && !outcome.SuppressPush && time.Since(date) < 10*time.Minute {
+		if !isRead && !outcome.SuppressPush && !outcome.MarkSpam && time.Since(date) < 10*time.Minute {
 			prio := "normal"
 			if outcome.NotifyHigh {
 				prio = "high"

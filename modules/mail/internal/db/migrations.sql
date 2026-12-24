@@ -145,3 +145,17 @@ WHERE provider_id IS NULL AND (provider = 'gmail' OR lower(imap_host) = 'imap.gm
 
 ALTER TABLE mail_accounts
     ADD COLUMN IF NOT EXISTS account_group TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE mail_messages
+    ADD COLUMN IF NOT EXISTS is_spam BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_mail_labels ON mail_messages USING GIN (labels);
+
+-- Ensure previously enriched messages carry their AI category as a real label.
+UPDATE mail_messages
+SET labels = array_append(labels, lower(trim(llm_category)))
+WHERE enriched_at IS NOT NULL
+  AND llm_category IS NOT NULL
+  AND trim(llm_category) <> ''
+  AND lower(trim(llm_category)) <> 'other'
+  AND NOT (lower(trim(llm_category)) = ANY(labels));

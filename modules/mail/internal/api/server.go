@@ -53,6 +53,7 @@ func (s *Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 	mux.HandleFunc("POST /accounts/{id}/sync", s.handleTriggerSync)
 
 	mux.HandleFunc("POST /assistant/preview/read_message", s.previewMessage)
+	mux.HandleFunc("GET /labels", s.handleListLabels)
 	mux.HandleFunc("GET /messages", s.handleListMessages)
 	mux.HandleFunc("GET /messages/{id}", s.handleGetMessage)
 	mux.HandleFunc("GET /messages/{id}/attachments/{attID}", s.handleAttachment)
@@ -68,7 +69,7 @@ func (s *Server) Routes(keys *sdk.PublicKeyProvider) http.Handler {
 
 	mux.HandleFunc("GET /search", s.handleGlobalSearch)
 	return sdk.RequireModuleEd25519(keys, "core.mail", sdk.ServiceRoutes(mux, map[string]string{
-		"GET /accounts": "mail:read_list", "GET /messages": "mail:read_list", "GET /search": "mail:read_list",
+		"GET /accounts": "mail:read_list", "GET /labels": "mail:read_list", "GET /messages": "mail:read_list", "GET /search": "mail:read_list",
 		"GET /messages/{id}": "mail:read_body", "GET /messages/{id}/attachments/{attID}": "mail:read_attachments", "POST /send": "mail:send",
 	}))
 }
@@ -103,7 +104,7 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		SELECT a.id, a.label, a.account_group, a.email_address, a.color, a.provider, a.provider_id,
 		       a.imap_host, a.imap_port, a.smtp_host, a.smtp_port,
 		       a.username, a.sync_mode, a.enabled, a.last_sync_at, a.last_error,
-		       COALESCE((SELECT COUNT(*) FROM mail_messages m WHERE m.account_id = a.id AND m.folder='INBOX' AND m.is_read = FALSE AND m.is_deleted = FALSE AND m.is_archived = FALSE), 0)
+		       COALESCE((SELECT COUNT(*) FROM mail_messages m WHERE m.account_id = a.id AND m.folder='INBOX' AND m.is_read = FALSE AND m.is_deleted = FALSE AND m.is_archived = FALSE AND m.is_spam = FALSE), 0)
 		FROM mail_accounts a ORDER BY a.created_at ASC
 	`)
 	if err != nil {
@@ -166,16 +167,83 @@ type messageSummary struct {
 	IsStarred      bool      `json:"is_starred"`
 	IsDeleted      bool      `json:"is_deleted"`
 	IsArchived     bool      `json:"is_archived"`
+	IsSpam         bool      `json:"is_spam"`
+	LLMCategory    string    `json:"llm_category,omitempty"`
 	Labels         []string  `json:"labels"`
 	HasAttachments bool      `json:"has_attachments"`
 	ReceivedAt     time.Time `json:"received_at"`
+}
+
+type labelSummary struct {
+	Name   string `json:"name"`
+	Count  int    `json:"count"`
+	Unread int    `json:"unread"`
+}
+
+func (s *Server) handleListLabels(w http.ResponseWriter, r *http.Request) {
+	accountID := strings.TrimSpace(r.URL.Query().Get("account_id"))
+	accountIDsRaw := strings.TrimSpace(r.URL.Query().Get("account_ids"))
+	args := []any{}
+	where := []string{"m.is_deleted = FALSE", "m.is_spam = FALSE"}
+	argIdx := 1
+	if accountID != "" {
+		where = append(where, "m.account_id = $"+strconv.Itoa(argIdx))
+		args = append(args, accountID)
+		argIdx++
+	} else if accountIDsRaw != "" {
+		ids := make([]string, 0)
+		for _, part := range strings.Split(accountIDsRaw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				ids = append(ids, p)
+			}
+		}
+		if len(ids) > 0 {
+			where = append(where, "m.account_id = ANY($"+strconv.Itoa(argIdx)+"::text[])")
+			args = append(args, ids)
+			argIdx++
+		}
+	}
+
+	rows, err := s.db.Query(r.Context(), `
+		SELECT lbl, COUNT(*)::int, COUNT(*) FILTER (WHERE NOT m.is_read)::int
+		FROM mail_messages m, unnest(m.labels) AS lbl
+		WHERE `+strings.Join(where, " AND ")+` AND lbl <> ''
+		GROUP BY lbl
+		ORDER BY lower(lbl) ASC
+	`, args...)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "mail unavailable")
+		return
+	}
+	defer rows.Close()
+	out := make([]labelSummary, 0)
+	for rows.Next() {
+		var l labelSummary
+		if err := rows.Scan(&l.Name, &l.Count, &l.Unread); err == nil {
+			out = append(out, l)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, 500, "mail unavailable")
+		return
+	}
+
+	var spamCount int
+	spamWhere := []string{"m.is_deleted = FALSE", "m.is_spam = TRUE"}
+	if len(where) > 2 {
+		spamWhere = append(spamWhere, where[2:]...)
+	}
+	_ = s.db.QueryRow(r.Context(), `SELECT COUNT(*)::int FROM mail_messages m WHERE `+strings.Join(spamWhere, " AND "), args...).Scan(&spamCount)
+
+	writeJSON(w, http.StatusOK, map[string]any{"labels": out, "spam_count": spamCount})
 }
 
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	accountID := strings.TrimSpace(r.URL.Query().Get("account_id"))
 	accountIDsRaw := strings.TrimSpace(r.URL.Query().Get("account_ids"))
-	view := strings.TrimSpace(r.URL.Query().Get("view")) // inbox | starred | archived | sent | trash | all
+	labelFilter := strings.TrimSpace(r.URL.Query().Get("label"))
+	view := strings.TrimSpace(r.URL.Query().Get("view")) // inbox | starred | archived | sent | spam | trash | all
 	limit := 50
 	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 && l <= 200 {
 		limit = l
@@ -185,18 +253,27 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	where := []string{"m.is_deleted = FALSE"}
 	argIdx := 1
 
-	switch view {
-	case "trash":
-		where = []string{"m.is_deleted = TRUE"}
-	case "starred":
-		where = append(where, "m.is_starred = TRUE")
-	case "archived":
-		where = append(where, "m.is_archived = TRUE")
-	case "sent":
-		where = append(where, "m.folder = 'SENT'")
-	case "all":
-	default:
-		where = append(where, "m.is_archived = FALSE", "m.folder = 'INBOX'")
+	if labelFilter != "" {
+		where = append(where, "m.is_spam = FALSE", "$"+strconv.Itoa(argIdx)+" = ANY(m.labels)")
+		args = append(args, labelFilter)
+		argIdx++
+	} else {
+		switch view {
+		case "trash":
+			where = []string{"m.is_deleted = TRUE"}
+		case "spam":
+			where = append(where, "m.is_spam = TRUE")
+		case "starred":
+			where = append(where, "m.is_spam = FALSE", "m.is_starred = TRUE")
+		case "archived":
+			where = append(where, "m.is_spam = FALSE", "m.is_archived = TRUE")
+		case "sent":
+			where = append(where, "m.is_spam = FALSE", "m.folder = 'SENT'")
+		case "all":
+			where = append(where, "m.is_spam = FALSE")
+		default:
+			where = append(where, "m.is_archived = FALSE", "m.is_spam = FALSE", "m.folder = 'INBOX'")
+		}
 	}
 
 	if accountID != "" {
@@ -219,7 +296,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	if q != "" {
 		// pg_trgm accelerated ILIKE substring search ("Holz" -> "Holzleiste")
 		p := "$" + strconv.Itoa(argIdx)
-		where = append(where, "(m.subject ILIKE "+p+" OR m.body_plain ILIKE "+p+" OR m.from_addr ILIKE "+p+" OR m.from_name ILIKE "+p+" OR m.snippet ILIKE "+p+" OR m.to_addrs_text ILIKE "+p+")")
+		where = append(where, "(m.subject ILIKE "+p+" OR m.body_plain ILIKE "+p+" OR m.from_addr ILIKE "+p+" OR m.from_name ILIKE "+p+" OR m.snippet ILIKE "+p+" OR m.to_addrs_text ILIKE "+p+" OR array_to_string(m.labels, ' ') ILIKE "+p+")")
 		args = append(args, sdk.LikePattern(q))
 		argIdx++
 	}
@@ -232,7 +309,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	sqlQuery := `
 		SELECT m.id, m.account_id, a.email_address, a.color, m.folder,
 		       m.from_addr, m.from_name, m.to_addrs, m.subject, m.snippet,
-		       m.is_read, m.is_starred, m.is_deleted, m.is_archived, m.labels, m.has_attachments, m.received_at,m.possible_prompt_injection
+		       m.is_read, m.is_starred, m.is_deleted, m.is_archived, m.is_spam, COALESCE(m.llm_category,''), m.labels, m.has_attachments, m.received_at,m.possible_prompt_injection
 		FROM mail_messages m
 		JOIN mail_accounts a ON a.id = m.account_id
 		WHERE ` + strings.Join(where, " AND ") + `
@@ -251,7 +328,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		var m messageSummary
 		if err := rows.Scan(&m.ID, &m.AccountID, &m.AccountEmail, &m.AccountColor, &m.Folder,
 			&m.FromAddr, &m.FromName, &m.ToAddrs, &m.Subject, &m.Snippet,
-			&m.IsRead, &m.IsStarred, &m.IsDeleted, &m.IsArchived, &m.Labels, &m.HasAttachments, &m.ReceivedAt, &m.Suspicious); err == nil {
+			&m.IsRead, &m.IsStarred, &m.IsDeleted, &m.IsArchived, &m.IsSpam, &m.LLMCategory, &m.Labels, &m.HasAttachments, &m.ReceivedAt, &m.Suspicious); err == nil {
 			out = append(out, m)
 		}
 	}
@@ -315,7 +392,7 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 	err := s.db.QueryRow(r.Context(), `
 		SELECT m.id, m.account_id, a.email_address, a.color, m.folder,
 		       m.from_addr, m.from_name, m.to_addrs, m.subject, m.snippet,
-		       m.is_read, m.is_starred, m.is_deleted, m.is_archived, m.labels, m.has_attachments, m.received_at,m.possible_prompt_injection,
+		       m.is_read, m.is_starred, m.is_deleted, m.is_archived, m.is_spam, COALESCE(m.llm_category,''), m.labels, m.has_attachments, m.received_at,m.possible_prompt_injection,
 		       m.message_id_hdr, m.cc_addrs, m.body_plain, m.body_html,m.bcc_addrs, m.raw_blob_sha,
  json_build_object('spf',m.auth_spf,'dkim',m.auth_dkim,'dmarc',m.auth_dmarc),
  CASE WHEN m.enriched_at IS NOT NULL THEN json_build_object('category',m.llm_category,'summary',m.llm_summary,'labels',m.llm_labels,
@@ -326,7 +403,7 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 	`, id).Scan(
 		&detail.ID, &detail.AccountID, &detail.AccountEmail, &detail.AccountColor, &detail.Folder,
 		&detail.FromAddr, &detail.FromName, &detail.ToAddrs, &detail.Subject, &detail.Snippet,
-		&detail.IsRead, &detail.IsStarred, &detail.IsDeleted, &detail.IsArchived, &detail.Labels, &detail.HasAttachments, &detail.ReceivedAt, &detail.Suspicious,
+		&detail.IsRead, &detail.IsStarred, &detail.IsDeleted, &detail.IsArchived, &detail.IsSpam, &detail.LLMCategory, &detail.Labels, &detail.HasAttachments, &detail.ReceivedAt, &detail.Suspicious,
 		&detail.MessageIDHdr, &detail.CcAddrs, &detail.BodyPlain, &detail.BodyHTML, &detail.BccAddrs, &rawBlobSHA, &detail.AuthResults, &detail.Enrichment,
 	)
 	if err != nil {
@@ -370,6 +447,7 @@ func (s *Server) handlePatchMessage(w http.ResponseWriter, r *http.Request) {
 		IsStarred  *bool    `json:"is_starred"`
 		IsArchived *bool    `json:"is_archived"`
 		IsDeleted  *bool    `json:"is_deleted"`
+		IsSpam     *bool    `json:"is_spam"`
 		Labels     []string `json:"labels"`
 	}
 	if err := sdk.DecodeJSON(w, r, 1<<20, &req); err != nil {
@@ -396,7 +474,8 @@ func (s *Server) handlePatchMessage(w http.ResponseWriter, r *http.Request) {
 	_, err = s.db.Exec(r.Context(), `UPDATE mail_messages SET
 is_read=COALESCE($2,is_read),is_starred=COALESCE($3,is_starred),
 is_archived=COALESCE($4,is_archived),is_deleted=COALESCE($5,is_deleted),
-labels=COALESCE($6,labels) WHERE id=$1`, id, req.IsRead, req.IsStarred, req.IsArchived, req.IsDeleted, req.Labels)
+is_spam=COALESCE($6,is_spam),
+labels=COALESCE($7,labels) WHERE id=$1`, id, req.IsRead, req.IsStarred, req.IsArchived, req.IsDeleted, req.IsSpam, req.Labels)
 	if err != nil {
 		writeErr(w, 500, "mail unavailable")
 		return
@@ -629,8 +708,8 @@ func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 		SELECT m.id, m.subject, m.from_addr, m.snippet, m.received_at,
 		       GREATEST(similarity(m.subject, $1), similarity(m.body_plain, $1)) AS score
 		FROM mail_messages m
-		WHERE m.is_deleted = FALSE
-		  AND (m.subject ILIKE $2 OR m.body_plain ILIKE $2 OR m.from_addr ILIKE $2 OR m.from_name ILIKE $2 OR m.snippet ILIKE $2 OR m.to_addrs_text ILIKE $2)
+		WHERE m.is_deleted = FALSE AND m.is_spam = FALSE
+		  AND (m.subject ILIKE $2 OR m.body_plain ILIKE $2 OR m.from_addr ILIKE $2 OR m.from_name ILIKE $2 OR m.snippet ILIKE $2 OR m.to_addrs_text ILIKE $2 OR array_to_string(m.labels, ' ') ILIKE $2)
 		ORDER BY score DESC, m.received_at DESC
 		LIMIT 30
 	`, q, like)
