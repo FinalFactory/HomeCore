@@ -365,13 +365,13 @@ func (m *Manager) EnforceCoreCompatibility(ctx context.Context) ([]ModuleUpdateR
 		}
 		// Ensure target update is compatible with this Core before force-updating.
 		if req := strings.TrimSpace(rec.Manifest.Dependencies.CoreVersion); req != "" {
-			if targetCompat, err := sdk.CheckCoreVersion(coreVer, req); err == nil && targetCompat == sdk.CoreCompatTooLow {
+			if targetCompat, err := sdk.CheckCoreVersion(coreVer, req); err == nil && targetCompat != sdk.CoreCompatOK {
 				out = append(out, ModuleUpdateResult{
 					ModuleID: id,
 					Name:     rec.Name,
 					Updated:  false,
 					Forced:   true,
-					Error:    fmt.Sprintf("cannot force-update %s: target requires Core %s (running v%s)", rec.Name, req, coreVer),
+					Error:    fmt.Sprintf("cannot force-update %s: target only supports Core %s (running v%s)", rec.Name, req, coreVer),
 				})
 				continue
 			}
