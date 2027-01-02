@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/finalfactory/finalcloud/modules/finance/internal/db"
 	"github.com/finalfactory/finalcloud/modules/finance/internal/ingest"
+	"github.com/finalfactory/finalcloud/modules/finance/internal/tagger"
 	sdk "github.com/finalfactory/finalcloud/sdk/go"
 	"github.com/jackc/pgx/v5"
 )
@@ -248,7 +250,7 @@ func (s Server) resetTransaction(r *http.Request) (any, error) {
 		}
 	}
 	clearFields := req.ClearFields == nil || *req.ClearFields
-	if err := s.tagger().RetagOne(r.Context(), id, clearFields); err != nil {
+	if err := s.tagger().ResetOne(r.Context(), id, clearFields); err != nil {
 		return nil, msgErr{code: 502, msg: err.Error()}
 	}
 	return s.one(r.Context(), `select to_jsonb(t)-'business' from finance_entries t where id=$1`, id)
@@ -257,6 +259,9 @@ func (s Server) resetTransaction(r *http.Request) (any, error) {
 func (s Server) retagTransaction(r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	if err := s.tagger().RetagOne(r.Context(), id, false); err != nil {
+		if errors.Is(err, tagger.ErrNotConfigured) {
+			return nil, msgErr{code: 400, msg: err.Error()}
+		}
 		return nil, msgErr{code: 502, msg: err.Error()}
 	}
 	return s.one(r.Context(), `select to_jsonb(t)-'business' from finance_entries t where id=$1`, id)
@@ -376,6 +381,9 @@ func (s Server) bulkTransactions(r *http.Request) (any, error) {
 		updated = cmd.RowsAffected()
 		_, _, _ = s.tagger().RunRules(ctx, false)
 	case "retag":
+		if !s.tagger().IsReady(ctx) {
+			return nil, msgErr{code: 400, msg: tagger.ErrNotConfigured.Error()}
+		}
 		if _, err := s.Pool.Exec(ctx, `
 			UPDATE finance_transactions
 			SET llm_status = 'pending', llm_confidence = NULL, possible_prompt_injection = FALSE,

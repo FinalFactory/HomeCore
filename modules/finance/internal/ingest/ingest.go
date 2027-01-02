@@ -86,7 +86,7 @@ func Apply(ctx context.Context, tx pgx.Tx, account string, entries []Entry) (Rep
 		var id, status string
 		err := tx.QueryRow(ctx, `select id,status from finance_transactions where account_id=$1 and
  (fingerprint=$2 or ($3::text<>'' and bank_reference=$3) or
- (status='pending' and $4='booked' and amount_cents=$5 and currency=$6 and abs(booking_date-$7::text::date)<=4))
+ (status='pending' and $4='booked' and amount_cents=$5 and currency=$6 and abs(booking_date-$7::text::date)<=10))
  order by (fingerprint=$2) desc,(bank_reference=$3) desc nulls last,abs(booking_date-$7::text::date),id limit 1 for update`, account, fingerprint, e.Reference, e.Status, e.Amount, e.Currency, e.Date).Scan(&id, &status)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return r, err

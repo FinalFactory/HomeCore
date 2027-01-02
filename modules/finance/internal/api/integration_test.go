@@ -343,6 +343,104 @@ func TestSplitCashflow(t *testing.T) {
 	}
 }
 
+func TestMerchantProfileAndDuplicateLevels(t *testing.T) {
+	f := setup(t)
+	a := f.account("private", "DE11")
+	today := time.Now().UTC().Format(time.DateOnly)
+
+	// Two Amazon orders with same amount but different order text & bank references.
+	f.call("POST", "/transactions", object{
+		"account_id": a, "counterparty_name": "Amazon", "amount_cents": -1999,
+		"booking_date": today, "status": "booked", "bank_reference": "ORD-111", "purpose": "AMZN Mktp DE 302-1111111",
+	}, 200)
+	f.call("POST", "/transactions", object{
+		"account_id": a, "counterparty_name": "Amazon", "amount_cents": -1999,
+		"booking_date": today, "status": "booked", "bank_reference": "ORD-222", "purpose": "AMZN Mktp DE 302-2222222",
+	}, 200)
+
+	countDupes := func() int {
+		raw := f.call("GET", "/analytics?range=this_month", nil, 200)
+		var out struct {
+			Insights []struct {
+				Kind string `json:"kind"`
+			} `json:"insights"`
+		}
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, item := range out.Insights {
+			if item.Kind == "duplicate" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Default ("normal") flags same amount within 3 days.
+	if n := countDupes(); n != 1 {
+		t.Fatalf("normal level: expected 1 duplicate alert, got %d", n)
+	}
+
+	// Lower Amazon to "relaxed" (require identical purpose text & non-conflicting reference).
+	f.call("PUT", "/merchants/profile", object{
+		"display_name": "Amazon", "duplicate_check_level": "relaxed", "notes": "Multiple orders same price",
+	}, 200)
+	if n := countDupes(); n != 0 {
+		t.Fatalf("relaxed level with different text/refs: expected 0 duplicate alerts, got %d", n)
+	}
+
+	// Adding a genuine double charge with identical text and no conflicting reference MUST still trigger under "relaxed".
+	f.call("POST", "/transactions", object{
+		"account_id": a, "counterparty_name": "Amazon", "amount_cents": -1999,
+		"booking_date": today, "status": "booked", "bank_reference": "", "purpose": "AMZN Mktp DE 302-1111111",
+	}, 200)
+	if n := countDupes(); n == 0 {
+		t.Fatalf("relaxed level with identical text: expected duplicate alert, got 0")
+	}
+
+	// Turning Amazon duplicate check "off" suppresses all duplicate alerts for it.
+	f.call("PUT", "/merchants/profile", object{
+		"display_name": "Amazon", "duplicate_check_level": "off",
+	}, 200)
+	if n := countDupes(); n != 0 {
+		t.Fatalf("off level: expected 0 duplicate alerts, got %d", n)
+	}
+
+	// Profile endpoint returns saved settings + lifetime stats + recent transactions.
+	profRaw := f.call("GET", "/merchants/profile?name=Amazon", nil, 200)
+	if !strings.Contains(profRaw, `"duplicate_check_level":"off"`) || !strings.Contains(profRaw, `"tx_count":3`) {
+		t.Fatalf("unexpected merchant profile response: %s", profRaw)
+	}
+}
+
+func TestResetOverrideAndRetagWithoutAIProvider(t *testing.T) {
+	f := setup(t)
+	f.Server.Tagger = &tagger.Tagger{
+		Pool:    f.Pool,
+		Box:     f.Box,
+		Gateway: sdk.NewAIClient("http://core:8080", "test-token"),
+		URL:     "http://host.docker.internal:11434",
+	}
+	f.handler = f.Server.Routes(sdk.NewStaticKeyProvider(f.key.Public().(ed25519.PublicKey)))
+
+	a := f.account("private", "DE11")
+	id := f.entry(a, "Cafe", -450, "2026-01-05", "", "booked", "")
+	f.call("PATCH", "/transactions/"+id, object{"normalized_merchant": "My Cafe"}, 200)
+
+	// Reset override must succeed cleanly (200) without dialing host.docker.internal:11434.
+	f.call("POST", "/transactions/"+id+"/reset", object{"clear_fields": true}, 200)
+	if st := f.scalar("select llm_status from finance_transactions where id=$1", id); st == "manual_override" {
+		t.Fatalf("expected manual_override cleared, got %s", st)
+	}
+
+	// Explicit Re-run AI without a configured provider must return 400 (not 502 connection refused).
+	body := f.call("POST", "/transactions/"+id+"/retag", object{}, 400)
+	if !strings.Contains(body, "not configured") {
+		t.Fatalf("expected helpful not-configured message, got %s", body)
+	}
+}
+
 func TestManifest(t *testing.T) {
 	m, err := sdk.LoadManifest("../../module.yaml")
 	if err != nil || m.ID != "core.finance" || m.Runtime.Port != 8085 || m.Runtime.HealthPath != "/healthz" {

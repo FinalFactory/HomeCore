@@ -38,7 +38,7 @@ def camt(data, pending=False):
         side = "Cdtr" if debit else "Dbtr"
         party = ".//RltdPties/" + side
         purpose = " ".join(x.text or "" for x in n.findall(".//RmtInf/Ustrd"))
-        status = n.findtext("Sts/Cd") or n.findtext("Sts")
+        status = (n.findtext("Sts/Cd") or n.findtext("Sts") or "").strip().upper()
         yield dict(
             amount_cents=cents(n.findtext("Amt")) * (-1 if debit else 1),
             currency=n.find("Amt").get("Ccy"),

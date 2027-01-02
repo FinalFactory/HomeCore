@@ -122,6 +122,11 @@ var properties = object{
 
 var invalid = errors.New("invalid local model response")
 
+// ErrNotConfigured is returned when an explicit AI action is requested without an AI provider.
+var ErrNotConfigured = errors.New("AI auto-tagging is not configured. Select an AI provider and model in Rules & AI first (add providers in Core → Settings → AI).")
+
+const legacyDefaultOllamaURL = "http://host.docker.internal:11434"
+
 func (t *Tagger) httpClient() *http.Client {
 	if t.Client != nil {
 		return t.Client
@@ -130,10 +135,14 @@ func (t *Tagger) httpClient() *http.Client {
 }
 
 func (t *Tagger) LoadSettings(ctx context.Context) (AISettings, error) {
+	defaultOllamaURL := strings.TrimRight(strings.TrimSpace(t.URL), "/")
+	if t.Gateway != nil && t.Gateway.Configured() && defaultOllamaURL == legacyDefaultOllamaURL {
+		defaultOllamaURL = ""
+	}
 	s := AISettings{
 		Enabled:         true,
 		Provider:        "ollama",
-		OllamaURL:       t.URL,
+		OllamaURL:       defaultOllamaURL,
 		OllamaModel:     t.Model,
 		OpenAIModel:     "gpt-4o-mini",
 		AutoTagOnImport: true,
@@ -257,10 +266,22 @@ func (t *Tagger) resolve(ctx context.Context) (resolvedConfig, error) {
 			}
 		}
 	} else {
-		cfg.URL = s.OllamaURL
+		cfg.URL = strings.TrimRight(strings.TrimSpace(s.OllamaURL), "/")
+		if t.Gateway != nil && t.Gateway.Configured() && cfg.URL == legacyDefaultOllamaURL {
+			cfg.URL = ""
+		}
 		cfg.Model = s.OllamaModel
 	}
 	return cfg, nil
+}
+
+// IsReady reports whether an AI provider is enabled and ready to process requests.
+func (t *Tagger) IsReady(ctx context.Context) bool {
+	cfg, err := t.resolve(ctx)
+	if err != nil {
+		return false
+	}
+	return cfg.ready(t.Gateway)
 }
 
 func (cfg resolvedConfig) ready(gateway *sdk.AIClient) bool {
@@ -736,7 +757,7 @@ func (t *Tagger) StartBatch(includeSkipped, onlyUntagged bool, limit int) (int, 
 		return 0, err
 	}
 	if !cfg.ready(t.Gateway) {
-		return 0, errors.New("AI auto-tagging is not configured. Select an AI provider and model in Rules & AI first (add providers in Core → Settings → AI).")
+		return 0, ErrNotConfigured
 	}
 	t.mu.Lock()
 	if t.state.Running {
@@ -823,8 +844,9 @@ func (t *Tagger) StartBatch(includeSkipped, onlyUntagged bool, limit int) (int, 
 	return len(ids), nil
 }
 
-// RetagOne resets llm_status to pending for a single transaction and immediately runs rules + AI on it.
-func (t *Tagger) RetagOne(ctx context.Context, id string, clearManualFields bool) error {
+// ResetOne clears manual override (and optionally manual fields), re-applies rules,
+// and runs AI best-effort if a provider is configured without failing the reset if AI is unreachable.
+func (t *Tagger) ResetOne(ctx context.Context, id string, clearManualFields bool) error {
 	if clearManualFields {
 		_, err := t.Pool.Exec(ctx, `
 			UPDATE finance_transactions
@@ -852,9 +874,36 @@ func (t *Tagger) RetagOne(ctx context.Context, id string, clearManualFields bool
 	if err != nil {
 		return err
 	}
-	if !cfg.Enabled || cfg.URL == "" {
-		// Still apply rules even if AI is not configured.
+	if !cfg.ready(t.Gateway) {
+		// Still apply deterministic rules even when AI is not configured.
 		_, _, err = t.apply(ctx, cfg, id, nil)
+		return err
+	}
+	if err := t.Batch(ctx, []string{id}); err != nil {
+		log.Printf("finance reset best-effort AI retag failed for %s: %v", id, err)
+	}
+	return nil
+}
+
+// RetagOne resets llm_status to pending for a single transaction and immediately runs rules + AI on it.
+func (t *Tagger) RetagOne(ctx context.Context, id string, clearManualFields bool) error {
+	if clearManualFields {
+		return t.ResetOne(ctx, id, true)
+	}
+	cfg, err := t.resolve(ctx)
+	if err != nil {
+		return err
+	}
+	if !cfg.ready(t.Gateway) {
+		return ErrNotConfigured
+	}
+	_, err = t.Pool.Exec(ctx, `
+		UPDATE finance_transactions
+		SET llm_status = 'pending', llm_confidence = NULL, possible_prompt_injection = FALSE,
+		    updated_at = clock_timestamp()
+		WHERE id = $1
+	`, id)
+	if err != nil {
 		return err
 	}
 	return t.Batch(ctx, []string{id})
@@ -885,7 +934,7 @@ func (t *Tagger) Consume(ctx context.Context, js nats.JetStreamContext) {
 			}
 			cfg, _ := t.resolve(ctx)
 			var batchErr error
-			if cfg.AutoTagOnImport || !cfg.Enabled || cfg.URL == "" {
+			if cfg.AutoTagOnImport || !cfg.ready(t.Gateway) {
 				batchErr = t.Batch(ctx, ids)
 			}
 			for _, m := range msgs {

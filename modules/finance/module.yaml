@@ -1,6 +1,6 @@
 id: core.finance
 name: Finance Hub
-version: 0.5.1
+version: 0.5.2
 description: Unified personal & business bank sync (FinTS 3.0, PayPal, MoR/CSV), deep category & IBAN analytics, budgets, rules, and local/cloud LLM auto-tagging.
 
 runtime:
@@ -14,7 +14,7 @@ runtime:
     gpu: false
 
 dependencies:
-  core_version: ">=0.4.0 <0.5.0"
+  core_version: ">=0.4.0 <1.0.0"
   database: true
   blob_store: true
 

@@ -96,6 +96,13 @@ CREATE TABLE IF NOT EXISTS finance_recurring (
  next_due date NOT NULL, confirmed boolean NOT NULL DEFAULT false, price_change boolean NOT NULL DEFAULT false,
  UNIQUE(account_id,name,currency)
 );
+CREATE TABLE IF NOT EXISTS finance_merchant_profiles (
+ merchant_key text PRIMARY KEY CHECK(trim(merchant_key) <> '' AND merchant_key = lower(trim(merchant_key))),
+ display_name text NOT NULL CHECK(trim(display_name) <> ''),
+ duplicate_check_level text NOT NULL DEFAULT 'normal' CHECK(duplicate_check_level IN ('strict','normal','relaxed','off')),
+ notes text NOT NULL DEFAULT '',
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS finance_tan_sessions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), connection_id uuid NOT NULL REFERENCES finance_connections ON DELETE CASCADE,
  encrypted_paused_blob text NOT NULL, challenge_text text NOT NULL, challenge_hhduc text,

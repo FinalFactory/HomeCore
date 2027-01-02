@@ -2875,6 +2875,104 @@ kbd {
   border-top: 1px solid var(--border);
   margin: 8px 0;
 }
+
+/* Merchant Profile modal & duplicate detection selector */
+dialog.wide {
+  width: min(94vw, 680px);
+}
+.linkBtn {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text-strong);
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 3px;
+}
+.linkBtn:hover {
+  color: var(--accent);
+}
+.cprowMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 6px;
+}
+.mpBody {
+  padding: 0 var(--space-5) var(--space-5);
+}
+.dupGrid {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+.dupOpt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-base);
+  cursor: pointer;
+  transition:
+    border-color var(--fast),
+    background var(--fast);
+}
+.dupOpt:hover {
+  background: var(--surface-hover);
+}
+.dupOpt.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface-panel));
+}
+.dupOpt input[type="radio"] {
+  margin-top: 2px;
+}
+.dupOpt b {
+  display: block;
+  color: var(--text-strong);
+  font-size: var(--type-meta);
+}
+.dupOpt small {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--type-caption);
+}
+.mpRecent {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+.mpTxList {
+  display: grid;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.mpTxRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.mpTxRow:first-child {
+  border-top: 0;
+}
+.mpTxRow .pu {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-body);
+  font-size: var(--type-meta);
+}
 @media (max-width: 760px) {
   .statStrip {
     grid-template-columns: repeat(2, minmax(0, 1fr));

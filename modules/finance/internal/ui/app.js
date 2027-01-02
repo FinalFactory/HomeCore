@@ -27,6 +27,50 @@ const RELEVANCE_OPTIONS = [
   ["privateinlage", "Privateinlage"],
   ["privatentnahme", "Privatentnahme"],
 ];
+const DUP_CHECK_LEVELS = [
+  [
+    "strict",
+    "High (Strict)",
+    "Flag same amount from this merchant within 7 days, even if text differs.",
+  ],
+  [
+    "normal",
+    "Normal (Default)",
+    "Flag same amount from this merchant within 3 days.",
+  ],
+  [
+    "relaxed",
+    "Low (Same text required)",
+    "Only flag within 3 days when purpose text is identical and reference IDs don't differ. Recommended for Amazon & multi-item stores.",
+  ],
+  [
+    "off",
+    "Off (Disabled)",
+    "Never flag duplicate-charge alerts for this merchant.",
+  ],
+];
+const dupLevelShort = (lvl) =>
+  lvl === "strict"
+    ? "Dup: High"
+    : lvl === "relaxed"
+      ? "Dup: Low (same text)"
+      : lvl === "off"
+        ? "Dup: Off"
+        : "";
+const llmStatusLabel = (t) =>
+  t.llm_status === "manual_override"
+    ? "Manual override"
+    : t.llm_status === "tagged"
+      ? `AI · ${Math.round((t.llm_confidence || 0) * 100)}%`
+      : t.llm_status === "skipped"
+        ? "Rule / skipped"
+        : "AI: untagged";
+const llmStatusTone = (t) =>
+  t.llm_status === "manual_override"
+    ? "in"
+    : t.llm_status === "tagged"
+      ? "ai"
+      : "";
 const CAT_COLORS = [
   "#55d39a",
   "#7ec8ff",
@@ -126,8 +170,9 @@ function deltaBadge(curr, prev, invert = false) {
   return `<span class="bd ${good ? "ok" : "dg"}">${pct > 0 ? "+" : ""}${pct}% vs prev</span>`;
 }
 
-function openModal(title, bodyHtml) {
+function openModal(title, bodyHtml, wide = false) {
   const dlg = $("#modalDialog");
+  dlg.classList.toggle("wide", Boolean(wide));
   dlg.innerHTML = `<div class="dlg"><header><h2 class="grow">${title}</h2><button type="button" class="btn icon" data-close aria-label="Close">${icon("x")}</button></header>${bodyHtml}</div>`;
   dlg.showModal();
 }
@@ -500,13 +545,16 @@ function dashboard() {
     `<header><h2>Top counterparties &amp; IBANs</h2><span class="grow"></span>${action("go-analytics", "IBAN Explorer →", "sm ghost", "counterparties")}</header>` +
     (topCps
       .map(
-        (cp) => `<button type="button" class="cprow clickrow" data-act="drill-cp" data-iban="${esc(cp.iban)}" data-merchant="${esc(cp.name)}">
-          <div class="grow"><b>${esc(cp.name)}</b><small class="mono">${cp.iban ? esc(fmtIban(cp.iban)) : esc(cp.top_category_name || "No IBAN")} · ${cp.tx_count} tx</small></div>
-          <div class="cpNums">
-            ${cp.expense_cents ? `<span class="am neg">−${money(cp.expense_cents, cur)}</span>` : ""}
-            ${cp.income_cents ? `<span class="am pos">+${money(cp.income_cents, cur)}</span>` : ""}
-          </div>
-        </button>`,
+        (cp) => `<div class="cprow">
+          <button type="button" class="cprowMain clickrow" data-act="merchant-profile" data-iban="${esc(cp.iban)}" data-merchant="${esc(cp.name)}" title="Open merchant profile & duplicate check settings">
+            <div class="grow"><b>${esc(cp.name)}${dupLevelShort(cp.duplicate_check_level) ? " " + badge(dupLevelShort(cp.duplicate_check_level), "in") : ""}</b><small class="mono">${cp.iban ? esc(fmtIban(cp.iban)) : esc(cp.top_category_name || "No IBAN")} · ${cp.tx_count} tx</small></div>
+            <div class="cpNums">
+              ${cp.expense_cents ? `<span class="am neg">−${money(cp.expense_cents, cur)}</span>` : ""}
+              ${cp.income_cents ? `<span class="am pos">+${money(cp.income_cents, cur)}</span>` : ""}
+            </div>
+          </button>
+          <button type="button" class="btn sm ghost" data-act="drill-cp" data-iban="${esc(cp.iban)}" data-merchant="${esc(cp.name)}" title="Filter transactions">Tx</button>
+        </div>`,
       )
       .join("") || empty("No counterparties in this range"));
 
@@ -534,6 +582,7 @@ function dashboard() {
           ${icon(item.severity === "warning" ? "alert" : "info")}
           <div class="grow"><b>${esc(item.title)}</b><small>${esc(item.detail)}</small></div>
           ${item.amount_cents ? amount(item.amount_cents, cur) : ""}
+          ${item.kind === "duplicate" && item.merchant ? `<button type="button" class="btn sm ghost" data-act="merchant-profile" data-merchant="${esc(item.merchant)}" title="Adjust duplicate detection sensitivity for ${esc(item.merchant)}">${icon("sliders")} Check</button>` : ""}
           ${item.tx_id ? action("open-tx", "View", "sm ghost", item.tx_id) : ""}
         </div>`,
       )
@@ -699,7 +748,10 @@ function renderAnalytics() {
                 .map(
                   (cp) => `<tr>
                     <td>
-                      <b>${esc(cp.name)}</b>
+                      <div class="row smGap wrap">
+                        <button type="button" class="linkBtn" data-act="merchant-profile" data-iban="${esc(cp.iban)}" data-merchant="${esc(cp.name)}">${esc(cp.name)}</button>
+                        ${dupLevelShort(cp.duplicate_check_level) ? badge(dupLevelShort(cp.duplicate_check_level), "in") : ""}
+                      </div>
                       <div class="row smGap">${
                         cp.iban
                           ? `<code class="mono muted">${esc(fmtIban(cp.iban))}</code><button type="button" class="btn icon xs" data-act="copy-iban" data-id="${esc(cp.iban)}" title="Copy IBAN">${icon("copy")}</button>`
@@ -714,7 +766,8 @@ function renderAnalytics() {
                     <td class="r"><small>${money(cp.avg_cents, cur)}</small></td>
                     <td class="nowrap"><small>${esc(cp.first_date)}<br>→ ${esc(cp.last_date)}</small></td>
                     <td class="r nowrap">
-                      <button type="button" class="btn sm ghost" data-act="drill-cp" data-iban="${esc(cp.iban)}" data-merchant="${esc(cp.name)}">Transactions</button>
+                      <button type="button" class="btn sm ghost" data-act="merchant-profile" data-iban="${esc(cp.iban)}" data-merchant="${esc(cp.name)}" title="Open merchant profile & duplicate detection settings">${icon("sliders")} Profile</button>
+                      <button type="button" class="btn sm ghost" data-act="drill-cp" data-iban="${esc(cp.iban)}" data-merchant="${esc(cp.name)}">Tx</button>
                       <button type="button" class="btn sm ghost" data-act="rule-from-cp" data-iban="${esc(cp.iban)}" data-merchant="${esc(cp.name)}" title="Create auto-tagging rule">${icon("pin")} Rule</button>
                     </td>
                   </tr>`,
@@ -853,6 +906,7 @@ function renderAnalytics() {
                 ${icon(item.severity === "warning" ? "alert" : "info")}
                 <div class="grow"><b>${esc(item.title)}</b><small>${esc(item.detail)}</small></div>
                 ${item.amount_cents ? amount(item.amount_cents, cur) : ""}
+                ${item.kind === "duplicate" && item.merchant ? `<button type="button" class="btn sm" data-act="merchant-profile" data-merchant="${esc(item.merchant)}" title="Adjust duplicate detection sensitivity for ${esc(item.merchant)}">${icon("sliders")} Adjust check</button>` : ""}
                 ${item.tx_id ? action("open-tx", "Inspect transaction", "sm", item.tx_id) : ""}
               </div>`,
             )
@@ -1031,7 +1085,7 @@ function renderTxRows() {
             <div class="c-m"><div class="cp"><span>${esc(t.normalized_merchant || t.counterparty_name || "—")}</span>${t.counterparty_iban ? `<small class="mono muted">${esc(t.counterparty_iban.slice(-6))}</small>` : ""}</div><div class="pu">${esc(t.purpose)}</div></div>
             <div class="c-a">${esc(find(accounts, t.account_id)?.name)}</div>
             <div class="c-c"><span>${esc(cat?.name || "Untagged")}</span>${t.llm_status === "tagged" ? badge("AI", "ai") : t.llm_status === "manual_override" ? badge("Manual", "in") : ""}</div>
-            <div class="c-b">${badge(t.account_scope, t.account_scope === "business" ? "b" : t.account_scope === "mixed" ? "xf" : "p")}${t.business_relevance !== "none" ? badge(t.business_relevance === "auto_business" ? "Business" : t.business_relevance === "split" ? `Split ${t.business_share_bps / 100}%` : t.business_relevance, "xf") : ""}${t.status === "pending" ? badge("Pending", "wn") : ""}</div>
+            <div class="c-b">${badge(t.account_scope, t.account_scope === "business" ? "b" : t.account_scope === "mixed" ? "xf" : "p")}${t.business_relevance !== "none" ? badge(t.business_relevance === "auto_business" ? "Business" : t.business_relevance === "split" ? `Split ${t.business_share_bps / 100}%` : t.business_relevance, "xf") : ""}${t.status === "pending" ? badge("Bank pending", "wn") : ""}</div>
             <div class="c-amt">${amount(t.amount_cents, t.currency)}${t.fee_cents ? `<small>Fee ${money(t.fee_cents, t.currency)}</small>` : ""}</div>
           </button>
         </div>`;
@@ -1066,23 +1120,21 @@ async function inspect(id) {
   const initialBps = isSplit ? (t.business_share_bps ?? 5000) : 0;
   const isManual = t.llm_status === "manual_override";
 
+  const merchantLabel = t.normalized_merchant || t.counterparty_name || "";
   el.innerHTML = `<header>
       <div class="row"><small class="grow">${t.booking_date}${t.value_date && t.value_date !== t.booking_date ? ` (val ${t.value_date})` : ""} · ${esc(acct?.name || "")}</small>${acct ? action("edit-account", icon("edit"), "icon sm", acct.id) : ""}${action("close", icon("x"), "icon")}</div>
-      <h2>${esc(t.normalized_merchant || t.counterparty_name || "Transaction")}</h2>
+      <div class="row smGap wrap">
+        <h2 class="grow">${esc(merchantLabel || "Transaction")}</h2>
+        ${merchantLabel ? `<button type="button" class="btn sm ghost" data-act="merchant-profile" data-merchant="${esc(merchantLabel)}" data-iban="${esc(t.counterparty_iban || "")}" title="Open merchant profile & duplicate check settings">${icon("sliders")} Merchant profile</button>` : ""}
+      </div>
       <div class="big">${amount(t.amount_cents, t.currency)}</div>
-      ${t.counterparty_iban ? `<div class="row smGap"><code class="mono muted">${esc(fmtIban(t.counterparty_iban))}</code><button type="button" class="btn icon xs" data-act="copy-iban" data-id="${esc(t.counterparty_iban)}" title="Copy IBAN">${icon("copy")}</button><button type="button" class="btn sm ghost" data-act="drill-cp" data-iban="${esc(t.counterparty_iban)}" data-merchant="${esc(t.normalized_merchant || t.counterparty_name || "")}">All from IBAN</button></div>` : ""}
+      ${t.counterparty_iban ? `<div class="row smGap"><code class="mono muted">${esc(fmtIban(t.counterparty_iban))}</code><button type="button" class="btn icon xs" data-act="copy-iban" data-id="${esc(t.counterparty_iban)}" title="Copy IBAN">${icon("copy")}</button><button type="button" class="btn sm ghost" data-act="drill-cp" data-iban="${esc(t.counterparty_iban)}" data-merchant="${esc(merchantLabel)}">All from IBAN</button></div>` : ""}
       <p>${esc(t.purpose)}</p>
     </header>
     <div class="ibody">
       <div class="row wrap">
-        ${badge(
-          t.llm_status === "manual_override"
-            ? "Manual override"
-            : t.llm_status === "tagged"
-              ? `AI · ${Math.round((t.llm_confidence || 0) * 100)}%`
-              : t.llm_status,
-          t.llm_status === "manual_override" ? "in" : "ai",
-        )}
+        ${t.status === "pending" ? badge("Bank pending", "wn") : badge("Booked", "ok")}
+        ${badge(llmStatusLabel(t), llmStatusTone(t))}
         ${t.possible_prompt_injection ? badge("Possible prompt injection", "dg") : ""}
         ${t.linked_transfer_tx_id ? action("inspect", "Linked transfer", "sm", t.linked_transfer_tx_id) : ""}
       </div>
@@ -1342,8 +1394,112 @@ function renderRulesAndAI() {
 }
 
 // ============================================================================
-// MODALS: Account Editor, Category Editor, Rule Editor, Manual Entry
+// MODALS: Merchant Profile, Account Editor, Category Editor, Rule Editor, Manual Entry
 // ============================================================================
+async function openMerchantProfile(name, iban = "") {
+  const q = new URLSearchParams();
+  if (name) q.set("name", name);
+  if (iban) q.set("iban", iban);
+  const data = await api("merchants/profile?" + q.toString());
+  const prof = data.profile;
+  const st = data.stats;
+  const recent = data.recent_transactions || [];
+  const cur = st.currency || "EUR";
+  const primaryIban = (st.ibans || [])[0] || iban || "";
+
+  openModal(
+    `Merchant profile · ${esc(prof.display_name)}`,
+    `<div class="mpBody stack">
+      <div class="row wrap smGap">
+        ${st.top_category_name ? badge(st.top_category_name, "in") : badge("Uncategorized")}
+        ${(st.ibans || [])
+          .map(
+            (ib) =>
+              `<code class="mono muted">${esc(fmtIban(ib))}</code><button type="button" class="btn icon xs" data-act="copy-iban" data-id="${esc(ib)}" title="Copy IBAN">${icon("copy")}</button>`,
+          )
+          .join("")}
+        <span class="grow"></span>
+        <button type="button" class="btn sm ghost" data-act="mp-drill-tx" data-iban="${esc(primaryIban)}" data-merchant="${esc(prof.display_name)}">All transactions</button>
+        <button type="button" class="btn sm ghost" data-act="mp-create-rule" data-iban="${esc(primaryIban)}" data-merchant="${esc(prof.display_name)}">${icon("pin")} Create rule</button>
+      </div>
+      <div class="statStrip">
+        <div><small>Total spent</small><b class="neg">${st.expense_cents ? "−" + money(st.expense_cents, cur) : "—"}</b></div>
+        <div><small>Received</small><b class="pos">${st.income_cents ? "+" + money(st.income_cents, cur) : "—"}</b></div>
+        <div><small>Net</small><b>${money(st.net_cents, cur)}</b></div>
+        <div><small>${st.tx_count} tx · Avg/tx</small><b>${money(st.avg_cents, cur)}</b></div>
+      </div>
+      <form id="merchantProfileForm" class="stack">
+        <div class="field">
+          <span>Duplicate transaction detection sensitivity</span>
+          <small>Controls how strictly Finance Hub flags possible double charges for <b>${esc(prof.display_name)}</b> in Insights.</small>
+          <div class="dupGrid">
+            ${DUP_CHECK_LEVELS.map(
+              ([val, title, desc]) => `<label class="dupOpt ${prof.duplicate_check_level === val ? "on" : ""}">
+                <input type="radio" name="duplicate_check_level" value="${val}" ${prof.duplicate_check_level === val ? "checked" : ""}>
+                <div><b>${esc(title)}</b><small>${esc(desc)}</small></div>
+              </label>`,
+            ).join("")}
+          </div>
+        </div>
+        <label class="field">
+          <span>Notes (optional)</span>
+          <input type="text" name="notes" value="${esc(prof.notes || "")}" placeholder="e.g. Amazon multi-item orders often share identical amounts" maxlength="500" autocomplete="off">
+        </label>
+        <div class="row">
+          <small class="grow">${st.first_date ? `Active ${esc(st.first_date)} → ${esc(st.last_date)}` : "No booked history yet"}</small>
+          <button type="button" class="btn" data-close>Close</button>
+          <button class="btn primary">Save profile</button>
+        </div>
+      </form>
+      ${
+        recent.length
+          ? `<div class="mpRecent">
+              <h3>Recent transactions (${recent.length})</h3>
+              <div class="mpTxList">${recent
+                .map(
+                  (tx) => `<button type="button" class="mpTxRow clickrow" data-act="mp-open-tx" data-id="${esc(tx.id)}">
+                    <small class="nowrap">${esc(tx.booking_date)}</small>
+                    <div class="grow">
+                      <div class="pu">${esc(tx.purpose || tx.account_name)}</div>
+                      <small class="muted">${esc(tx.account_name)}${tx.status === "pending" ? " · Bank pending" : ""}</small>
+                    </div>
+                    ${amount(tx.amount_cents, tx.currency)}
+                  </button>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+    </div>`,
+    true,
+  );
+
+  const form = $("#merchantProfileForm");
+  form.querySelectorAll('input[name="duplicate_check_level"]').forEach((inp) => {
+    inp.onchange = () => {
+      form.querySelectorAll(".dupOpt").forEach((lbl) => lbl.classList.remove("on"));
+      inp.closest(".dupOpt")?.classList.add("on");
+    };
+  });
+  form.onsubmit = run(async (e) => {
+    const f = e.target;
+    const picked = f.querySelector('input[name="duplicate_check_level"]:checked')?.value || "normal";
+    await api("merchants/profile", "PUT", {
+      merchant_key: prof.merchant_key,
+      display_name: prof.display_name,
+      duplicate_check_level: picked,
+      notes: f.elements.notes.value.trim(),
+    });
+    closeModal();
+    if (view === "overview" || view === "analytics") {
+      await fetchAnalytics();
+      if (view === "analytics") renderAnalytics();
+      else dashboard();
+    }
+    notice(`Saved merchant profile for "${prof.display_name}"`);
+  });
+}
+
 function openAccountModal(id) {
   const a = find(accounts, id);
   if (!a) return;
@@ -1884,6 +2040,30 @@ document.addEventListener("click", (e) => {
               await load();
               notice("Rule deleted");
             }
+            break;
+          case "merchant-profile":
+            await openMerchantProfile(el.dataset.merchant || "", el.dataset.iban || "");
+            break;
+          case "mp-drill-tx":
+            closeModal();
+            await drillToTransactions(
+              el.dataset.merchant
+                ? { merchant: el.dataset.merchant }
+                : { iban: el.dataset.iban || "" },
+            );
+            break;
+          case "mp-create-rule":
+            closeModal();
+            openRuleModal("", {
+              iban: el.dataset.iban || "",
+              substring: el.dataset.iban ? "" : el.dataset.merchant || "",
+              merchant: el.dataset.merchant || "",
+            });
+            break;
+          case "mp-open-tx":
+            closeModal();
+            await navigate("tx");
+            await inspect(id);
             break;
           case "rule-from-cp":
             openRuleModal("", {

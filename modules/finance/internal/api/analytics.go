@@ -121,6 +121,7 @@ func (s Server) analytics(r *http.Request) (any, error) {
 			       coalesce(nullif(trim(e.counterparty_iban),''), '') AS iban,
 			       coalesce(nullif(trim(e.counterparty_bic),''), '') AS bic,
 			       coalesce(e.purpose, '') AS purpose,
+			       coalesce(trim(e.bank_reference), '') AS bank_reference,
 			       e.linked_transfer_tx_id,
 			       e.amount_cents::numeric + coalesce(e.fee_cents, 0) AS total_raw,
 			       coalesce(e.fee_cents, 0) AS fee_cents,
@@ -357,20 +358,21 @@ func (s Server) analytics(r *http.Request) (any, error) {
 
 	// 4. Counterparty / IBAN Analytics
 	type cpRow struct {
-		Key             string `json:"key"`
-		GroupKind       string `json:"group_kind"`
-		Name            string `json:"name"`
-		IBAN            string `json:"iban"`
-		BIC             string `json:"bic"`
-		TxCount         int    `json:"tx_count"`
-		ExpenseCents    int64  `json:"expense_cents"`
-		IncomeCents     int64  `json:"income_cents"`
-		NetCents        int64  `json:"net_cents"`
-		AvgCents        int64  `json:"avg_cents"`
-		FirstDate       string `json:"first_date"`
-		LastDate        string `json:"last_date"`
-		TopCategoryID   string `json:"top_category_id"`
-		TopCategoryName string `json:"top_category_name"`
+		Key                 string `json:"key"`
+		GroupKind           string `json:"group_kind"`
+		Name                string `json:"name"`
+		IBAN                string `json:"iban"`
+		BIC                 string `json:"bic"`
+		TxCount             int    `json:"tx_count"`
+		ExpenseCents        int64  `json:"expense_cents"`
+		IncomeCents         int64  `json:"income_cents"`
+		NetCents            int64  `json:"net_cents"`
+		AvgCents            int64  `json:"avg_cents"`
+		FirstDate           string `json:"first_date"`
+		LastDate            string `json:"last_date"`
+		TopCategoryID       string `json:"top_category_id"`
+		TopCategoryName     string `json:"top_category_name"`
+		DuplicateCheckLevel string `json:"duplicate_check_level"`
 	}
 	groupExpr := `CASE WHEN iban <> '' THEN 'iban:' || iban ELSE 'name:' || lower(merchant_name) END`
 	if groupBy == "merchant" {
@@ -398,9 +400,11 @@ func (s Server) analytics(r *http.Request) (any, error) {
 		SELECT g.grp_key, g.grp_kind, g.name, g.iban, g.bic, g.tx_count,
 		       g.expense_cents, g.income_cents, g.net_cents, g.avg_cents,
 		       g.first_date, g.last_date,
-		       coalesce(g.top_cat_id::text, ''), coalesce(c.name, '')
+		       coalesce(g.top_cat_id::text, ''), coalesce(c.name, ''),
+		       coalesce(mp.duplicate_check_level, 'normal')
 		FROM grouped g
 		LEFT JOIN finance_categories c ON c.id = g.top_cat_id
+		LEFT JOIN finance_merchant_profiles mp ON mp.merchant_key = lower(trim(g.name))
 		ORDER BY greatest(g.expense_cents, g.income_cents) DESC, g.tx_count DESC
 		LIMIT 200
 	`, scope, currency, accountID, rng.From, rng.To)
@@ -411,7 +415,7 @@ func (s Server) analytics(r *http.Request) (any, error) {
 		var cp cpRow
 		if cpRows.Scan(&cp.Key, &cp.GroupKind, &cp.Name, &cp.IBAN, &cp.BIC, &cp.TxCount,
 			&cp.ExpenseCents, &cp.IncomeCents, &cp.NetCents, &cp.AvgCents,
-			&cp.FirstDate, &cp.LastDate, &cp.TopCategoryID, &cp.TopCategoryName) == nil {
+			&cp.FirstDate, &cp.LastDate, &cp.TopCategoryID, &cp.TopCategoryName, &cp.DuplicateCheckLevel) == nil {
 			counterparties = append(counterparties, cp)
 		}
 	}
@@ -489,12 +493,14 @@ func (s Server) analytics(r *http.Request) (any, error) {
 
 	// 7. Deterministic Insights & Anomaly Detection
 	type insightItem struct {
-		Kind     string `json:"kind"`
-		Severity string `json:"severity"`
-		Title    string `json:"title"`
-		Detail   string `json:"detail"`
-		TxID     string `json:"tx_id,omitempty"`
-		Amount   int64  `json:"amount_cents,omitempty"`
+		Kind                string `json:"kind"`
+		Severity            string `json:"severity"`
+		Title               string `json:"title"`
+		Detail              string `json:"detail"`
+		TxID                string `json:"tx_id,omitempty"`
+		Merchant            string `json:"merchant,omitempty"`
+		DuplicateCheckLevel string `json:"duplicate_check_level,omitempty"`
+		Amount              int64  `json:"amount_cents,omitempty"`
 	}
 	insights := make([]insightItem, 0)
 	// Budget overruns (current month)
@@ -509,30 +515,52 @@ func (s Server) analytics(r *http.Request) (any, error) {
 			})
 		}
 	}
-	// Possible duplicate charges in period (same account, exact amount < 0, same merchant within 3 days)
+	// Possible duplicate charges in period, honoring each merchant's duplicate_check_level:
+	//   strict  = same account, amount, merchant within 7 days
+	//   normal  = same account, amount, merchant within 3 days (default)
+	//   relaxed = same account, amount, merchant within 3 days AND identical purpose text (and non-conflicting bank reference)
+	//   off     = disabled for this merchant
 	if dRows, err := s.Pool.Query(ctx, scopedBase+`
-		SELECT a.id::text, a.merchant_name, a.booking_date::text, a.net_cents
+		SELECT a.id::text, a.merchant_name, a.booking_date::text, a.net_cents,
+		       coalesce(mp.duplicate_check_level, 'normal') AS dup_level
 		FROM period_entries a
+		LEFT JOIN finance_merchant_profiles mp ON mp.merchant_key = lower(trim(a.merchant_name))
 		JOIN period_entries b ON b.account_id = a.account_id
 		  AND b.id > a.id
 		  AND b.net_cents = a.net_cents
 		  AND a.net_cents < 0
-		  AND lower(b.merchant_name) = lower(a.merchant_name)
-		  AND abs(b.booking_date - a.booking_date) <= 3
+		  AND lower(trim(b.merchant_name)) = lower(trim(a.merchant_name))
+		  AND (
+		    (coalesce(mp.duplicate_check_level, 'normal') = 'strict' AND abs(b.booking_date - a.booking_date) <= 7)
+		    OR (coalesce(mp.duplicate_check_level, 'normal') = 'normal' AND abs(b.booking_date - a.booking_date) <= 3)
+		    OR (coalesce(mp.duplicate_check_level, 'normal') = 'relaxed'
+		        AND abs(b.booking_date - a.booking_date) <= 3
+		        AND lower(regexp_replace(trim(coalesce(a.purpose, '')), '\s+', ' ', 'g')) =
+		            lower(regexp_replace(trim(coalesce(b.purpose, '')), '\s+', ' ', 'g'))
+		        AND (a.bank_reference = '' OR b.bank_reference = '' OR a.bank_reference = b.bank_reference))
+		  )
 		ORDER BY a.booking_date DESC
-		LIMIT 5
+		LIMIT 8
 	`, scope, currency, accountID, rng.From, rng.To); err == nil {
 		for dRows.Next() {
-			var tid, merch, dt string
+			var tid, merch, dt, dupLevel string
 			var amt int64
-			if dRows.Scan(&tid, &merch, &dt, &amt) == nil {
+			if dRows.Scan(&tid, &merch, &dt, &amt, &dupLevel) == nil {
+				detail := "Same amount charged twice within 3 days around " + dt + "."
+				if dupLevel == "strict" {
+					detail = "Same amount charged twice within 7 days around " + dt + " (strict check)."
+				} else if dupLevel == "relaxed" {
+					detail = "Same amount and identical text charged twice within 3 days around " + dt + "."
+				}
 				insights = append(insights, insightItem{
-					Kind:     "duplicate",
-					Severity: "warning",
-					Title:    "Possible duplicate charge: " + merch,
-					Detail:   "Same amount charged twice within 3 days around " + dt + ".",
-					TxID:     tid,
-					Amount:   amt,
+					Kind:                "duplicate",
+					Severity:            "warning",
+					Title:               "Possible duplicate charge: " + merch,
+					Detail:              detail,
+					TxID:                tid,
+					Merchant:            merch,
+					DuplicateCheckLevel: dupLevel,
+					Amount:              amt,
 				})
 			}
 		}

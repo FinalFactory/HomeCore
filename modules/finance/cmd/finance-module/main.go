@@ -73,7 +73,11 @@ func main() {
 		Model:   env("OLLAMA_MODEL", "qwen3.5:4b"),
 	}
 	if enabled, _ := strconv.ParseBool(env("FINANCE_OLLAMA_ENABLED", "true")); enabled {
-		local.URL = os.Getenv("OLLAMA_URL")
+		if rawURL := os.Getenv("OLLAMA_URL"); rawURL != "" {
+			if !local.Gateway.Configured() || rawURL != "http://host.docker.internal:11434" {
+				local.URL = rawURL
+			}
+		}
 	}
 	go bank.Schedule(ctx, h)
 	go db.Publish(ctx, pool, js)
